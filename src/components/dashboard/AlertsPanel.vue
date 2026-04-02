@@ -4,11 +4,7 @@
       <div class="card-header">
         <span class="header-icon">🔔</span>
         <span class="header-title">智能提醒</span>
-        <el-badge :value="alerts.length" :max="99" class="alert-badge" v-if="alerts.length > 0">
-          <template #default>
-            <span class="badge-text">{{ alerts.length }}</span>
-          </template>
-        </el-badge>
+        <el-badge :value="alerts.length" :max="99" :hidden="alerts.length === 0" />
       </div>
     </template>
     
@@ -25,35 +21,50 @@
           <div class="alert-title">{{ alert.title }}</div>
           <div class="alert-desc">{{ alert.desc }}</div>
         </div>
-        <span class="alert-action" v-if="alert.action">
-          <el-button text size="small" @click.stop="handleAlertAction(alert)">
-            {{ alert.action.text }}
-          </el-button>
-        </span>
+        <el-button 
+          v-if="alert.action" 
+          text 
+          size="small" 
+          @click.stop="handleAlertAction(alert)"
+        >
+          {{ alert.actionText || '处理' }}
+        </el-button>
       </div>
     </div>
     
-    <el-empty v-else description="一切正常 ✨" :image-size="60">
-      <template #image>
-        <span style="font-size: 40px">✨</span>
-      </template>
-    </el-empty>
+    <el-empty v-else description="一切正常 ✨" :image-size="60" />
   </el-card>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { useOpenClawStore } from '../../stores/openclaw'
+import dayjs from 'dayjs'
 
+const router = useRouter()
 const store = useOpenClawStore()
+
 const alerts = ref([])
+
+// 获取提醒图标
+function getAlertIcon(type) {
+  const icons = {
+    info: '💡',
+    warning: '⚠️',
+    error: '🚨',
+    time: '⏰',
+    success: '✅'
+  }
+  return icons[type] || '📌'
+}
 
 // 检查提醒
 function checkAlerts() {
   const newAlerts = []
   
   // 检查今日是否创建笔记
-  const today = new Date().toISOString().split('T')[0]
+  const today = dayjs().format('YYYY-MM-DD')
   const memoryFiles = store.workspaceFiles?.memory || {}
   const todayContent = memoryFiles[`${today}.md`]
   
@@ -62,7 +73,8 @@ function checkAlerts() {
       type: 'info',
       title: '今日还未创建工作笔记',
       desc: '点击创建今日的第一条记录',
-      action: { text: '立即创建', route: '/memory-daily' }
+      actionText: '立即创建',
+      action: { route: '/memory-daily' }
     })
   }
   
@@ -80,12 +92,25 @@ function checkAlerts() {
   }
   
   // 时段提醒
-  const hour = new Date().getHours()
-  if (hour === 14) {
+  const now = dayjs()
+  const hour = now.hour()
+  
+  if (hour === 9 || hour === 14) {
     newAlerts.push({
       type: 'time',
-      title: '下午茶时间',
-      desc: '休息一下，保持精力充沛',
+      title: hour === 9 ? '早安，新的一天！' : '下午好，注意休息',
+      desc: hour === 9 ? '保持高效工作状态' : '适当休息保持精力',
+      action: null
+    })
+  }
+  
+  // 模拟系统检查
+  const gatewayRunning = Math.random() > 0.1
+  if (!gatewayRunning) {
+    newAlerts.push({
+      type: 'error',
+      title: 'Gateway 连接异常',
+      desc: '建议检查网络连接或重启服务',
       action: null
     })
   }
@@ -93,28 +118,17 @@ function checkAlerts() {
   alerts.value = newAlerts
 }
 
-// 获取提醒图标
-function getAlertIcon(type) {
-  const icons = {
-    info: '💡',
-    warning: '⚠️',
-    error: '❌',
-    time: '⏰'
-  }
-  return icons[type] || '📌'
-}
-
 // 处理提醒点击
 function handleAlert(alert) {
   if (alert.action?.route) {
-    window.location.href = '#' + alert.action.route.replace('/', '')
+    router.push(alert.action.route)
   }
 }
 
 // 处理提醒操作
 function handleAlertAction(alert) {
   if (alert.action?.route) {
-    window.location.href = '#' + alert.action.route.replace('/', '')
+    router.push(alert.action.route)
   }
 }
 
@@ -135,11 +149,11 @@ onMounted(() => {
 }
 
 .header-icon {
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .header-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: #1f2937;
   flex: 1;
@@ -147,14 +161,6 @@ onMounted(() => {
 
 .alert-badge {
   margin-left: auto;
-}
-
-.badge-text {
-  font-size: 12px;
-  background: #fef2f2;
-  color: #ef4444;
-  padding: 2px 8px;
-  border-radius: 10px;
 }
 
 .alerts-list {
@@ -167,12 +173,14 @@ onMounted(() => {
 
 .alert-item {
   display: flex;
+  align-items: center;
   gap: 10px;
   padding: 10px 12px;
   background: #fafafa;
   border-radius: 8px;
   cursor: pointer;
   transition: all 0.2s;
+  border-left: 3px solid #e5e7eb;
 }
 
 .alert-item:hover {
@@ -180,23 +188,23 @@ onMounted(() => {
 }
 
 .alert-item.alert-info {
-  border-left: 3px solid #3b82f6;
+  border-left-color: #3b82f6;
 }
 
 .alert-item.alert-warning {
-  border-left: 3px solid #f59e0b;
+  border-left-color: #f59e0b;
 }
 
 .alert-item.alert-error {
-  border-left: 3px solid #ef4444;
+  border-left-color: #ef4444;
 }
 
 .alert-item.alert-time {
-  border-left: 3px solid #8b5cf6;
+  border-left-color: #8b5cf6;
 }
 
 .alert-icon {
-  font-size: 18px;
+  font-size: 16px;
   flex-shrink: 0;
 }
 
@@ -206,7 +214,7 @@ onMounted(() => {
 }
 
 .alert-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: #374151;
   margin-bottom: 2px;
@@ -215,15 +223,6 @@ onMounted(() => {
 .alert-desc {
   font-size: 11px;
   color: #9ca3af;
-}
-
-.alert-action {
-  flex-shrink: 0;
-}
-
-.alert-action .el-button {
-  padding: 4px 8px;
-  font-size: 11px;
 }
 
 :deep(.el-empty__description p) {

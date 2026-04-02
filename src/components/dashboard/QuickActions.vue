@@ -107,7 +107,6 @@ import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import { useOpenClawStore } from '../../stores/openclaw'
-
 import { ElMessage } from 'element-plus'
 
 const router = useRouter()
@@ -241,7 +240,7 @@ function handleSearch() {
   }
 }
 
-// 监听路由变化，记录访问
+// 监听路由变化， 记录访问
 watch(() => router.currentRoute.value.path, (path) => {
   if (path !== '/' && path !== '/dashboard') {
     saveRecentItem({
