@@ -15,6 +15,7 @@
             :editable="false"
             size="small"
             class="date-picker"
+            @change="onDateChange"
           />
         </div>
         <span class="task-count">已完成 {{ completedCount }} 项</span>
@@ -86,11 +87,11 @@
             <div class="detail-value">{{ currentTask.section }}</div>
           </div>
         </div>
-        <div class="detail-row">
+        <div class="detail-row" v-if="currentTask.description">
           <span class="detail-icon">📝</span>
           <div class="detail-content">
             <div class="detail-label">任务描述</div>
-            <div class="detail-value desc-value">{{ currentTask.description || '暂无详细描述' }}</div>
+            <div class="detail-value desc-value">{{ currentTask.description }}</div>
           </div>
         </div>
         <div class="detail-row">
@@ -111,19 +112,26 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useOpenClawStore } from '../../stores/openclaw'
 
 const openclawStore = useOpenClawStore()
 const dialogVisible = ref(false)
 const currentTask = ref(null)
-const selectedDate = ref(new Date())
+
+// 日期选择器 - 初始化为今天，格式为 YYYY-MM-DD 字符串
+const today = new Date()
+const selectedDate = ref(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`)
 
 // 从 memory 文件解析已完成的任务
 const tasks = computed(() => {
-  const dateStr = formatDate(selectedDate.value)
-  const notes = openclawStore.workspaceFiles.memory || {}
+  const dateStr = selectedDate.value
+  const notes = openclawStore.workspaceFiles?.memory || {}
   const dateContent = notes[`${dateStr}.md`]
+  
+  console.log('DateStr:', dateStr)
+  console.log('Available files:', Object.keys(notes))
+  console.log('Content:', dateContent ? dateContent.substring(0, 200) : 'NOT FOUND')
   
   if (!dateContent) return []
   
@@ -132,26 +140,23 @@ const tasks = computed(() => {
 
 // 空状态提示
 const emptyMessage = computed(() => {
-  const today = formatDate(new Date())
-  const selected = formatDate(selectedDate.value)
-  if (selected === today) {
-    return '今天还没有完成任务记录，开始工作后完成的任务会显示在这里'
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  if (selectedDate.value === todayStr) {
+    return '今天还没有完成任务记录'
   }
-  return `${selectedDate.value.getMonth() + 1}月${selectedDate.value.getDate()}日暂无工作记录`
+  const parts = selectedDate.value.split('-')
+  return `${parseInt(parts[1])}月${parseInt(parts[2])}日暂无工作记录`
 })
 
 // 已完成任务数量
 const completedCount = computed(() => tasks.value.length)
 
-// 格式化日期为 YYYY-MM-DD
-function formatDate(date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
+// 日期变化处理
+function onDateChange(val) {
+  console.log('Date changed to:', val)
 }
 
-// 解析已完成的任务（只要 - [x] 的）
+// 解析已完成的任务（只要 - [x] 的，不包括 - [ ] 待办）
 function parseCompletedTasks(content) {
   const lines = content.split('\n')
   const completedTasks = []
@@ -159,7 +164,8 @@ function parseCompletedTasks(content) {
   let taskIndex = 0
   let currentDescription = []
   
-  lines.forEach((line, lineIndex) => {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
     const trimmed = line.trim()
     
     // 记录当前章节
@@ -170,39 +176,49 @@ function parseCompletedTasks(content) {
       currentSection = trimmed.replace('### ', '')
       currentDescription = []
     } 
-    // 只解析已完成的任务
+    // 只解析已完成的任务（必须是 - [x] 开头，带时间的）
     else if (trimmed.startsWith('- [x]')) {
       // 保存上一个任务的描述
-      if (taskIndex > 0 && completedTasks[taskIndex - 1]) {
-        completedTasks[taskIndex - 1].description = currentDescription.join('\n').trim() || null
+      if (taskIndex > 0 && completedTasks.length > 0) {
+        const lastTask = completedTasks[completedTasks.length - 1]
+        if (currentDescription.length > 0) {
+          lastTask.description = currentDescription.join('\n').trim()
+        }
       }
       
-      const rawTitle = trimmed.replace('- [x] ', '')
+      const rawTitle = trimmed.substring(5).trim() // 去掉 '- [x]'
       const parsed = parseTimeFromTitle(rawTitle)
       
-      taskIndex++
-      currentDescription = []
-      
-      completedTasks.push({
-        id: taskIndex,
-        startTime: parsed.startTime || '00:00',
-        endTime: parsed.endTime,
-        title: parsed.title,
-        durationText: calculateDuration(parsed.startTime, parsed.endTime),
-        section: currentSection,
-        description: null,
-        rawLine: trimmed
-      })
+      // 必须有时间才显示（过滤掉没有时间的已完成项）
+      if (parsed.startTime) {
+        taskIndex++
+        currentDescription = []
+        
+        completedTasks.push({
+          id: taskIndex,
+          startTime: parsed.startTime,
+          endTime: parsed.endTime,
+          title: parsed.title,
+          durationText: calculateDuration(parsed.startTime, parsed.endTime),
+          section: currentSection,
+          description: null
+        })
+      }
     }
-    // 收集任务下方的描述内容（缩进的文本或列表项）
-    else if (taskIndex > 0 && (trimmed.startsWith('- ') || trimmed.startsWith('  '))) {
-      currentDescription.push(trimmed.replace(/^  /, '').replace(/^- /, '• '))
+    // 收集任务下方的描述内容（缩进的文本）
+    else if (trimmed.startsWith('- ') && !trimmed.startsWith('- [ ]') && !trimmed.startsWith('- [x]') && taskIndex > 0) {
+      // 这是任务下的子项描述
+      const descLine = trimmed.substring(2).trim()
+      if (descLine && completedTasks.length > 0) {
+        currentDescription.push('• ' + descLine)
+      }
     }
-  })
+  }
   
   // 保存最后一个任务的描述
-  if (taskIndex > 0 && completedTasks[taskIndex - 1]) {
-    completedTasks[taskIndex - 1].description = currentDescription.join('\n').trim() || null
+  if (taskIndex > 0 && completedTasks.length > 0 && currentDescription.length > 0) {
+    const lastTask = completedTasks[completedTasks.length - 1]
+    lastTask.description = currentDescription.join('\n').trim()
   }
   
   // 按开始时间排序
@@ -217,7 +233,7 @@ function parseCompletedTasks(content) {
 
 // 解析时间格式
 function parseTimeFromTitle(title) {
-  // 匹配 "09:00-10:30 任务内容"
+  // 匹配 "09:00-10:30 任务内容" 或 "09:40-10:05 任务内容"
   const timeRangeMatch = title.match(/^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(.+)$/)
   // 匹配 "09:00 任务内容"
   const timeMatch = title.match(/^(\d{1,2}:\d{2})\s+(.+)$/)
@@ -293,7 +309,7 @@ function showTaskDetail(task) {
 }
 
 .date-picker {
-  width: 120px;
+  width: 130px;
 }
 
 .task-count {
