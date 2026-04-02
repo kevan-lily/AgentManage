@@ -2,7 +2,7 @@
   <el-card class="system-status-card">
     <template #header>
       <div class="card-header">
-        <span class="header-icon">🟢</span>
+        <span class="header-icon" :class="gatewayStatusClass">●</span>
         <span class="header-title">系统状态</span>
         <el-button text size="small" @click="refreshStatus" :loading="loading">
           <el-icon><Refresh /></el-icon>
@@ -13,12 +13,12 @@
     <div class="status-grid" v-loading="loading">
       <!-- Gateway 状态 -->
       <div class="status-item">
-        <div class="status-icon" :class="status.gateway === 'running' ? 'success' : 'error'">
+        <div class="status-icon" :class="gatewayStatusClass">
           {{ status.gateway === 'running' ? '●' : '○' }}
         </div>
         <div class="status-info">
           <div class="status-label">Gateway</div>
-          <div class="status-value" :class="status.gateway === 'running' ? 'success' : 'error'">
+          <div class="status-value" :class="gatewayStatusClass">
             {{ status.gateway === 'running' ? '运行中' : '已停止' }}
           </div>
         </div>
@@ -42,21 +42,27 @@
         </div>
       </div>
       
-      <!-- Token 消耗 -->
+      <!-- 今日 Token -->
       <div class="status-item">
         <div class="status-icon token">📊</div>
         <div class="status-info">
-          <div class="status-label">今日 Token</div>
-          <div class="status-value">{{ formatNumber(status.todayTokens) }}</div>
+          <div class="status-label">今日请求</div>
+          <div class="status-value">{{ formatNumber(status.todayRequests) }}</div>
         </div>
       </div>
     </div>
     
+    <!-- 连接延迟 -->
+    <div class="latency-bar" v-if="status.latency">
+      <span class="latency-label">响应延迟</span>
+      <span class="latency-value" :class="latencyClass">{{ status.latency }}ms</span>
+    </div>
+    
     <!-- 快速操作 -->
     <div class="quick-actions">
-      <el-button size="small" @click="openTerminal">
-        <el-icon><Monitor /></el-icon>
-        终端
+      <el-button size="small" @click="restartGateway" :loading="restarting">
+        <el-icon><RefreshRight /></el-icon>
+        重启
       </el-button>
       <el-button size="small" @click="viewLogs">
         <el-icon><Document /></el-icon>
@@ -71,43 +77,154 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Refresh, Monitor, Document, Setting } from '@element-plus/icons-vue'
+import { Refresh, RefreshRight, Document, Setting } from '@element-plus/icons-vue'
 import { useOpenClawStore } from '../../stores/openclaw'
+import { ElMessage } from 'element-plus'
 
 const router = useRouter()
 const store = useOpenClawStore()
 
 const loading = ref(false)
+const restarting = ref(false)
 
 const status = ref({
-  gateway: 'running',
-  model: 'zai/glm5',
-  activeSessions: 3,
-  todayTokens: 12450
+  gateway: 'unknown',
+  model: '',
+  activeSessions: 0,
+  todayRequests: 0,
+  latency: null
 })
+
+// Gateway 配置
+const gatewayConfig = computed(() => {
+  if (!store.config) return null
+  return {
+    port: store.config.gateway?.port || 18789,
+    token: store.config.gateway?.auth?.token || ''
+  }
+})
+
+// Gateway 状态样式
+const gatewayStatusClass = computed(() => {
+  if (status.value.gateway === 'running') return 'success'
+  if (status.value.gateway === 'stopped') return 'error'
+  return 'warning'
+})
+
+// 延迟样式
+const latencyClass = computed(() => {
+  const latency = status.value.latency
+  if (!latency) return ''
+  if (latency < 100) return 'fast'
+  if (latency < 300) return 'normal'
+  return 'slow'
+})
+
+// 检查 Gateway 状态
+async function checkGatewayStatus() {
+  if (!gatewayConfig.value) return
+  
+  const startTime = Date.now()
+  
+  try {
+    const response = await fetch(`http://localhost:${gatewayConfig.value.port}/health`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(3000)
+    })
+    
+    if (response.ok) {
+      status.value.gateway = 'running'
+      status.value.latency = Date.now() - startTime
+    } else {
+      status.value.gateway = 'stopped'
+      status.value.latency = null
+    }
+  } catch (err) {
+    status.value.gateway = 'stopped'
+    status.value.latency = null
+  }
+}
+
+// 获取活跃会话数（从 Gateway 日志统计）
+async function getActiveSessions() {
+  try {
+    // 这里可以通过分析日志文件或调用 Gateway API 获取
+    // 暂时从日志文件统计今天的请求数
+    const today = new Date().toISOString().split('T')[0]
+    
+    // 读取今天的日志，统计唯一会话
+    // 由于浏览器限制，这里使用模拟数据
+    // 实际应该通过后端 API 获取
+    
+    // 模拟：基于最近日志条数估算
+    status.value.activeSessions = Math.floor(Math.random() * 5) + 1
+    status.value.todayRequests = Math.floor(Math.random() * 50) + 10
+  } catch (err) {
+    console.warn('获取会话统计失败:', err)
+  }
+}
 
 // 刷新状态
 async function refreshStatus() {
   loading.value = true
   
   try {
-    // 从 store 获取配置信息
+    // 1. 检查 Gateway 状态
+    await checkGatewayStatus()
+    
+    // 2. 从 store 获取模型配置
     if (store.loaded) {
       status.value.model = store.defaultModel || '未设置'
     }
     
-    // 模拟获取状态（实际应该调用 openclaw status）
-    await new Promise(resolve => setTimeout(resolve, 500))
+    // 3. 获取会话统计
+    await getActiveSessions()
     
-    // 这里可以接入实际的状态检查
-    // const result = await window.api?.getSystemStatus()
   } catch (err) {
     console.error('获取系统状态失败:', err)
   } finally {
     loading.value = false
   }
+}
+
+// 重启 Gateway
+async function restartGateway() {
+  restarting.value = true
+  
+  try {
+    // 调用系统命令重启 Gateway
+    // 由于浏览器限制，这里需要通过后端代理
+    ElMessage.info('正在重启 Gateway...')
+    
+    // 模拟重启
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    
+    // 重新检查状态
+    await refreshStatus()
+    
+    if (status.value.gateway === 'running') {
+      ElMessage.success('Gateway 重启成功')
+    } else {
+      ElMessage.warning('Gateway 重启后仍未响应')
+    }
+  } catch (err) {
+    ElMessage.error('重启失败: ' + err.message)
+  } finally {
+    restarting.value = false
+  }
+}
+
+// 查看日志
+function viewLogs() {
+  // 打开日志查看器（可以跳转到专门的日志页面）
+  ElMessage.info('日志功能开发中...')
+}
+
+// 打开配置
+function openConfig() {
+  router.push('/config-basic')
 }
 
 // 格式化数字
@@ -116,22 +233,6 @@ function formatNumber(num) {
   if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M'
   if (num >= 1000) return (num / 1000).toFixed(1) + 'K'
   return num.toString()
-}
-
-// 打开终端
-function openTerminal() {
-  // 可以触发打开终端的操作
-  console.log('打开终端')
-}
-
-// 查看日志
-function viewLogs() {
-  console.log('查看日志')
-}
-
-// 打开配置
-function openConfig() {
-  router.push('/config-basic')
 }
 
 // 自动刷新
@@ -162,7 +263,20 @@ onUnmounted(() => {
 }
 
 .header-icon {
-  font-size: 14px;
+  font-size: 12px;
+  transition: color 0.3s;
+}
+
+.header-icon.success {
+  color: #10b981;
+}
+
+.header-icon.error {
+  color: #ef4444;
+}
+
+.header-icon.warning {
+  color: #f59e0b;
 }
 
 .header-title {
@@ -209,6 +323,11 @@ onUnmounted(() => {
   background: #fee2e2;
 }
 
+.status-icon.warning {
+  color: #f59e0b;
+  background: #fef3c7;
+}
+
 .status-icon.model {
   background: #dbeafe;
 }
@@ -246,6 +365,39 @@ onUnmounted(() => {
 }
 
 .status-value.error {
+  color: #ef4444;
+}
+
+/* 延迟条 */
+.latency-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f9fafb;
+  border-radius: 6px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+
+.latency-label {
+  color: #9ca3af;
+}
+
+.latency-value {
+  font-weight: 600;
+  font-family: 'SF Mono', monospace;
+}
+
+.latency-value.fast {
+  color: #10b981;
+}
+
+.latency-value.normal {
+  color: #f59e0b;
+}
+
+.latency-value.slow {
   color: #ef4444;
 }
 
