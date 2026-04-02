@@ -2,84 +2,61 @@
   <el-card class="today-overview-card">
     <template #header>
       <div class="card-header">
-        <span class="header-icon">🎯</span>
-        <span class="header-title">今日概览</span>
+        <span class="header-icon">📊</span>
+        <span class="header-title">今日任务统计</span>
+        <span class="progress-badge" :class="progressClass">{{ progressPercent }}%</span>
       </div>
     </template>
     
-    <!-- 统计数字 -->
-    <div class="stats-row">
-      <div class="stat-item">
-        <span class="stat-value completed">{{ stats.completed }}</span>
-        <span class="stat-label">已完成</span>
+    <div class="stats-container">
+      <!-- 左侧：已完成 -->
+      <div class="stat-box completed">
+        <div class="stat-header">
+          <span class="stat-icon">✅</span>
+          <span class="stat-label">已完成</span>
+          <span class="stat-count">{{ stats.completed }}</span>
+        </div>
+        <div class="stat-tasks" v-if="completedTasks.length > 0">
+          <div class="task-item" v-for="task in completedTasks" :key="task.id">
+            <el-checkbox :model-value="true" disabled size="small" />
+            <span class="task-text">{{ task.title }}</span>
+            <span class="task-time" v-if="task.startTime">{{ task.startTime }}</span>
+          </div>
+        </div>
+        <div class="empty-hint" v-else>暂无已完成任务</div>
       </div>
-      <div class="stat-divider"></div>
-      <div class="stat-item">
-        <span class="stat-value pending">{{ stats.pending }}</span>
-        <span class="stat-label">待办</span>
-      </div>
-      <div class="stat-divider"></div>
-      <div class="stat-item">
-        <span class="stat-value total">{{ stats.total }}</span>
-        <span class="stat-label">总计</span>
+      
+      <!-- 右侧：待处理 -->
+      <div class="stat-box pending">
+        <div class="stat-header">
+          <span class="stat-icon">📋</span>
+          <span class="stat-label">待处理</span>
+          <span class="stat-count">{{ stats.pending }}</span>
+        </div>
+        <div class="stat-tasks" v-if="pendingTasks.length > 0">
+          <div class="task-item" v-for="task in pendingTasks" :key="task.id">
+            <el-checkbox disabled size="small" />
+            <span class="task-text">{{ task.title }}</span>
+          </div>
+        </div>
+        <div class="empty-hint" v-else>
+          <template v-if="stats.completed > 0">🎉 任务全部完成！</template>
+          <template v-else>暂无待办任务</template>
+        </div>
       </div>
     </div>
     
-    <!-- 进度条 -->
+    <!-- 底部进度条 -->
     <div class="progress-section">
-      <div class="progress-header">
-        <span>完成进度</span>
-        <span class="progress-percent">{{ progressPercent }}%</span>
-      </div>
       <el-progress 
         :percentage="progressPercent" 
         :stroke-width="10"
         :color="progressColor"
-        :show-text="false"
-      />
-    </div>
-    
-    <!-- 已完成列表 -->
-    <div class="task-list-section" v-if="completedTasks.length > 0">
-      <div class="list-header">
-        <span class="list-icon">✅</span>
-        <span>已完成 ({{ completedTasks.length }})</span>
-      </div>
-      <div class="task-list completed-list">
-        <div 
-          v-for="task in completedTasks" 
-          :key="task.id"
-          class="task-item completed"
-        >
-          <el-checkbox :model-value="true" disabled />
-          <span class="task-title">{{ task.title }}</span>
-          <span class="task-time" v-if="task.startTime">{{ task.startTime }}</span>
-        </div>
-      </div>
-    </div>
-    
-    <!-- 待办列表 -->
-    <div class="task-list-section" v-if="pendingTasks.length > 0">
-      <div class="list-header">
-        <span class="list-icon">📋</span>
-        <span>待办 ({{ pendingTasks.length }})</span>
-      </div>
-      <div class="task-list pending-list">
-        <div 
-          v-for="task in pendingTasks" 
-          :key="task.id"
-          class="task-item pending"
-        >
-          <el-checkbox disabled />
-          <span class="task-title">{{ task.title }}</span>
-        </div>
-      </div>
-    </div>
-    
-    <el-empty v-else-if="stats.total === 0" description="暂无今日任务" :image-size="60" />
-    <div v-else class="all-done">
-      <span class="done-icon">🎉</span>
-      <span class="done-text">今日任务已全部完成！</span>
+      >
+        <template #default="{ percentage }">
+          <span class="progress-text">总进度 {{ percentage }}%</span>
+        </template>
+      </el-progress>
     </div>
   </el-card>
 </template>
@@ -106,6 +83,16 @@ const stats = computed(() => {
   return { completed, pending, total: todayTasks.value.length }
 })
 
+// 已完成任务
+const completedTasks = computed(() => 
+  todayTasks.value.filter(t => t.completed)
+)
+
+// 待办任务
+const pendingTasks = computed(() => 
+  todayTasks.value.filter(t => !t.completed)
+)
+
 // 进度百分比
 const progressPercent = computed(() => {
   if (stats.value.total === 0) return 0
@@ -119,11 +106,12 @@ const progressColor = computed(() => {
   return '#ef4444'
 })
 
-// 已完成任务列表
-const completedTasks = computed(() => todayTasks.value.filter(t => t.completed))
-
-// 待办列表
-const pendingTasks = computed(() => todayTasks.value.filter(t => !t.completed))
+// 进度徽章样式
+const progressClass = computed(() => {
+  if (progressPercent.value >= 80) return 'success'
+  if (progressPercent.value >= 50) return 'warning'
+  return 'danger'
+})
 
 // 解析任务
 function parseTasks(content) {
@@ -166,93 +154,110 @@ function parseTimeFromTitle(title) {
 
 <style scoped>
 .today-overview-card {
-  height: 100%;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  border: none;
-  color: #fff;
-}
-
-.today-overview-card :deep(.el-card__header) {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 16px 20px;
-}
-
-.today-overview-card :deep(.el-card__body) {
-  padding: 20px;
+  width: 100%;
 }
 
 .card-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
-.header-icon { font-size: 20px; }
-.header-title { font-size: 16px; font-weight: 600; }
-
-/* 统计行 */
-.stats-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  padding: 20px 0;
-  margin-bottom: 20px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
+.header-icon {
+  font-size: 18px;
 }
 
-.stat-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
+.header-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2937;
+  flex: 1;
 }
 
-.stat-value {
-  font-size: 32px;
+.progress-badge {
+  font-size: 14px;
   font-weight: 700;
+  padding: 4px 14px;
+  border-radius: 12px;
+  color: white;
+}
+
+.progress-badge.success {
+  background: linear-gradient(135deg, #10b981, #059669);
+}
+
+.progress-badge.warning {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.progress-badge.danger {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+}
+
+/* 统计容器 */
+.stats-container {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.stat-box {
+  padding: 20px;
+  border-radius: 12px;
+  min-height: 150px;
+}
+
+.stat-box.completed {
+  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+  border: 1px solid #a7f3d0;
+}
+
+.stat-box.pending {
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  border: 1px solid #fcd34d;
+}
+
+.stat-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.stat-icon {
+  font-size: 22px;
+}
+
+.stat-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: #6b7280;
+  flex: 1;
+}
+
+.stat-count {
+  font-size: 28px;
+  font-weight: 800;
   line-height: 1;
 }
 
-.stat-value.completed { color: #a7f3d0; }
-.stat-value.pending { color: #fcd34d; }
-.stat-value.total { color: #fff; }
-
-.stat-label { font-size: 13px; opacity: 0.8; }
-
-.stat-divider {
-  width: 1px;
-  height: 40px;
-  background: rgba(255, 255, 255, 0.2);
+.stat-box.completed .stat-count {
+  color: #059669;
 }
 
-/* 进度条 */
-.progress-section { margin-bottom: 20px; }
-.progress-header {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  font-size: 14px;
-  opacity: 0.9;
+.stat-box.pending .stat-count {
+  color: #d97706;
 }
-.progress-percent { font-weight: 600; }
 
 /* 任务列表 */
-.task-list-section { margin-bottom: 16px; }
-.list-header {
+.stat-tasks {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-.list-icon { font-size: 16px; }
-
-.task-list {
-  max-height: 150px;
+  max-height: 300px;
   overflow-y: auto;
 }
 
@@ -261,40 +266,70 @@ function parseTimeFromTitle(title) {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  margin-bottom: 6px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
   transition: background 0.2s;
 }
 
-.task-item:hover { background: rgba(255, 255, 255, 0.15); }
-.task-item .task-title { flex: 1; font-size: 13px; }
-.task-item.completed .task-title { opacity: 0.8; }
-.task-item .task-time {
+.task-item:hover {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.task-text {
+  flex: 1;
+  font-size: 13px;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-time {
   font-size: 11px;
-  opacity: 0.6;
+  color: #9ca3af;
   font-family: 'SF Mono', monospace;
+  background: rgba(0, 0, 0, 0.05);
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 
-/* 全部完成 */
-.all-done {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 20px 0;
+.empty-hint {
+  font-size: 14px;
+  color: #9ca3af;
+  text-align: center;
+  padding: 30px 0;
 }
-.done-icon { font-size: 40px; }
-.done-text { font-size: 14px; opacity: 0.9; }
 
-/* 空状态 */
-:deep(.el-empty__description p) { color: rgba(255, 255, 255, 0.7); }
+/* 进度条 */
+.progress-section {
+  padding-top: 16px;
+  border-top: 1px solid #f3f4f6;
+}
 
-/* 滚动条 */
-.task-list::-webkit-scrollbar { width: 4px; }
-.task-list::-webkit-scrollbar-track { background: transparent; }
-.task-list::-webkit-scrollbar-thumb { 
-  background: rgba(255, 255, 255, 0.3); 
-  border-radius: 2px; 
+.progress-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+/* 滚动条样式 */
+.stat-tasks::-webkit-scrollbar {
+  width: 4px;
+}
+
+.stat-tasks::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stat-tasks::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.1);
+  border-radius: 2px;
+}
+
+/* 响应式 */
+@media (max-width: 768px) {
+  .stats-container {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

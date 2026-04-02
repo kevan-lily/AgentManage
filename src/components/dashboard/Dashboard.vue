@@ -10,25 +10,21 @@
     
     <!-- 已加载状态 -->
     <template v-else>
-      <!-- 欢迎区域 + 今日概览 -->
-      <el-row :gutter="20">
-        <el-col :xs="24" :lg="10">
-          <WelcomeSection />
-        </el-col>
-        <el-col :xs="24" :lg="14">
-          <TodayOverview />
-        </el-col>
-      </el-row>
+      <!-- 第一行：今日任务统计 -->
+      <div class="top-section">
+        <TodayOverview class="stats-widget" />
+      </div>
       
-      <!-- 任务时间轴 + 快捷操作 -->
-      <el-row :gutter="20" class="main-content">
-        <el-col :xs="24" :lg="16">
-          <TaskTimeline />
-        </el-col>
-        <el-col :xs="24" :lg="8">
-          <QuickActions />
-        </el-col>
-      </el-row>
+      <!-- 第二行：工作文档 + 工作轨迹 -->
+      <div class="middle-section">
+        <DocumentTree class="doc-widget" />
+        <TaskTimeline class="timeline-widget" />
+      </div>
+      
+      <!-- 第三行：快捷操作 -->
+      <div class="bottom-section">
+        <QuickActions />
+      </div>
     </template>
   </div>
 </template>
@@ -36,10 +32,10 @@
 <script setup>
 import { useOpenClawStore } from '../../stores/openclaw'
 import { FolderOpened } from '@element-plus/icons-vue'
-import WelcomeSection from './WelcomeSection.vue'
 import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
 import TodayOverview from './TodayOverview.vue'
+import DocumentTree from './DocumentTree.vue'
 
 const openclawStore = useOpenClawStore()
 
@@ -51,16 +47,40 @@ defineEmits(['load'])
   padding: 0;
   max-width: 1400px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.main-content {
-  margin-top: 20px;
+/* 第一行：今日任务统计 */
+.top-section {
+  /* 单列全宽 */
 }
 
-/* 响应式调整 */
-@media (max-width: 992px) {
-  .main-content .el-col {
-    margin-bottom: 20px;
+.stats-widget {
+  width: 100%;
+}
+
+/* 第二行：工作文档 + 工作轨迹 */
+.middle-section {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.doc-widget, .timeline-widget {
+  min-height: 400px;
+}
+
+/* 第三行：快捷操作 */
+.bottom-section {
+  /* 自动高度 */
+}
+
+/* 响应式 */
+@media (max-width: 1200px) {
+  .middle-section {
+    grid-template-columns: 1fr;
   }
 }
 </style>

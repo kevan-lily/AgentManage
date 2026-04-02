@@ -1,53 +1,45 @@
 <template>
-  <div class="welcome-section">
-    <div class="welcome-bg"></div>
+  <el-card class="welcome-card">
     <div class="welcome-content">
-      <div class="greeting">
+      <!-- 问候语 -->
+      <div class="greeting-row">
         <span class="greeting-emoji">{{ greetingEmoji }}</span>
-        <span class="greeting-text">{{ greeting }}，铠哥！</span>
-      </div>
-      <div class="date-info">
-        <span class="date-main">{{ fullDate }}</span>
-        <span class="date-lunar">{{ lunarDate }}</span>
-      </div>
-      <div class="weather-info">
-        <span class="weather-icon">{{ weatherIcon }}</span>
-        <span class="weather-text">{{ weatherText }}</span>
+        <div class="greeting-text">
+          <span class="greeting-main">{{ greeting }}，铠哥</span>
+          <span class="greeting-date">{{ shortDate }}</span>
+        </div>
       </div>
       
-      <!-- 会话统计卡片 -->
-      <div class="session-stats">
-        <div class="stats-title">📊 今日会话</div>
-        <div class="stats-grid">
-          <div class="stat-card">
-            <div class="stat-icon">💬</div>
-            <div class="stat-info">
-              <div class="stat-value">{{ sessionStats.messages }}</div>
-              <div class="stat-label">消息数</div>
-            </div>
+      <!-- 统计卡片 -->
+      <div class="stats-row">
+        <div class="stat-item">
+          <span class="stat-icon">💬</span>
+          <div class="stat-data">
+            <span class="stat-value">{{ sessionStats.messages }}</span>
+            <span class="stat-label">消息</span>
           </div>
-          <div class="stat-card">
-            <div class="stat-icon">⚡</div>
-            <div class="stat-info">
-              <div class="stat-value">{{ sessionStats.tasks }}</div>
-              <div class="stat-label">任务数</div>
-            </div>
+        </div>
+        <div class="stat-item">
+          <span class="stat-icon">⚡</span>
+          <div class="stat-data">
+            <span class="stat-value">{{ sessionStats.tasks }}</span>
+            <span class="stat-label">任务</span>
           </div>
-          <div class="stat-card">
-            <div class="stat-icon">⏱️</div>
-            <div class="stat-info">
-              <div class="stat-value">{{ sessionStats.duration }}</div>
-              <div class="stat-label">活跃时长</div>
-            </div>
+        </div>
+        <div class="stat-item">
+          <span class="stat-icon">⏱️</span>
+          <div class="stat-data">
+            <span class="stat-value">{{ sessionStats.duration }}</span>
+            <span class="stat-label">时长</span>
           </div>
         </div>
       </div>
     </div>
-  </div>
+  </el-card>
 </template>
 
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useOpenClawStore } from '../../stores/openclaw'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
@@ -56,17 +48,11 @@ dayjs.locale('zh-cn')
 
 const openclawStore = useOpenClawStore()
 
-const weather = ref({
-  icon: '☀️',
-  text: '晴 · 22°C · 空气质量优'
-})
-
-// 会话统计（从 memory 文件实时计算）
+// 会话统计
 const sessionStats = computed(() => {
   return calculateSessionStats()
 })
 
-// 计算会话统计
 function calculateSessionStats() {
   const today = dayjs().format('YYYY-MM-DD')
   const memoryFiles = openclawStore.workspaceFiles?.memory || {}
@@ -77,14 +63,11 @@ function calculateSessionStats() {
   }
   
   const result = parseTodayStats(todayContent)
-  
-  // 消息数暂时用模拟值（需要接入实际会话记录）
   result.messages = estimateMessages(result.tasks)
   
   return result
 }
 
-// 解析今日统计
 function parseTodayStats(content) {
   const lines = content.split('\n')
   let taskCount = 0
@@ -93,7 +76,6 @@ function parseTodayStats(content) {
   lines.forEach(line => {
     const trimmed = line.trim()
     
-    // 只统计已完成的任务
     if (trimmed.startsWith('- [x]')) {
       const rawTitle = trimmed.substring(5).trim()
       const parsed = parseTimeFromTitle(rawTitle)
@@ -101,7 +83,6 @@ function parseTodayStats(content) {
       if (parsed.startTime) {
         taskCount++
         
-        // 计算时长
         if (parsed.startTime && parsed.endTime) {
           const [sh, sm] = parsed.startTime.split(':').map(Number)
           const [eh, em] = parsed.endTime.split(':').map(Number)
@@ -110,14 +91,12 @@ function parseTodayStats(content) {
             totalMinutes += diff
           }
         } else if (parsed.startTime) {
-          // 单时间点，默认计 30 分钟
           totalMinutes += 30
         }
       }
     }
   })
   
-  // 格式化时长
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
   let duration = ''
@@ -137,11 +116,8 @@ function parseTodayStats(content) {
   }
 }
 
-// 解析时间格式
 function parseTimeFromTitle(title) {
-  // 匹配 "09:00-10:30 任务内容"
   const timeRangeMatch = title.match(/^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(.+)$/)
-  // 匹配 "09:00 任务内容"
   const timeMatch = title.match(/^(\d{1,2}:\d{2})\s+(.+)$/)
   
   if (timeRangeMatch) {
@@ -161,13 +137,12 @@ function parseTimeFromTitle(title) {
   return { startTime: null, endTime: null, title }
 }
 
-// 估算消息数（基于任务数，每个任务大约 3-5 条消息交互）
 function estimateMessages(taskCount) {
   if (taskCount === 0) return 0
   return taskCount * 4 + Math.floor(Math.random() * 3)
 }
 
-// 动态问候语
+// 问候语
 const greeting = computed(() => {
   const hour = dayjs().hour()
   if (hour >= 5 && hour < 12) return '早上好'
@@ -179,169 +154,102 @@ const greeting = computed(() => {
 
 const greetingEmoji = computed(() => {
   const hour = dayjs().hour()
-  if (hour >= 5 && hour < 12) return '👋'
+  if (hour >= 5 && hour < 12) return '☀️'
   if (hour >= 12 && hour < 18) return '🌤️'
   if (hour >= 18 && hour < 22) return '🌙'
   return '😴'
 })
 
-// 完整日期
-const fullDate = computed(() => {
+// 短日期
+const shortDate = computed(() => {
   const weekdays = ['日', '一', '二', '三', '四', '五', '六']
   const d = dayjs()
-  return `${d.year()}年${d.month() + 1}月${d.date()}日 星期${weekdays[d.day()]}`
-})
-
-// 农历日期（简化版）
-const lunarDate = computed(() => {
-  return '农历三月初五'
-})
-
-const weatherIcon = computed(() => weather.value.icon)
-const weatherText = computed(() => weather.value.text)
-
-onMounted(async () => {
-  // 可接入天气 API
+  return `${d.month() + 1}月${d.date()}日 周${weekdays[d.day()]}`
 })
 </script>
 
 <style scoped>
-.welcome-section {
-  position: relative;
-  padding: 24px 28px;
-  border-radius: 16px;
-  overflow: hidden;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+.welcome-card {
   height: 100%;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  border: none;
 }
 
-.welcome-bg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.06'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
-  animation: bgMove 20s linear infinite;
-}
-
-@keyframes bgMove {
-  0% { background-position: 0 0; }
-  100% { background-position: 60px 60px; }
+.welcome-card :deep(.el-card__body) {
+  padding: 20px;
+  height: 100%;
 }
 
 .welcome-content {
-  position: relative;
-  z-index: 1;
-  color: white;
-  height: 100%;
   display: flex;
   flex-direction: column;
+  gap: 20px;
+  height: 100%;
 }
 
-.greeting {
+.greeting-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: 12px;
+  color: white;
 }
 
 .greeting-emoji {
-  font-size: 28px;
-  animation: wave 2s ease-in-out infinite;
+  font-size: 36px;
+  animation: bounce 2s ease-in-out infinite;
 }
 
-@keyframes wave {
-  0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(20deg); }
-  75% { transform: rotate(-20deg); }
+@keyframes bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
 }
 
 .greeting-text {
-  font-size: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.greeting-main {
+  font-size: 20px;
   font-weight: 600;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
-.date-info {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 6px;
-}
-
-.date-main {
-  font-size: 14px;
-  opacity: 0.95;
-}
-
-.date-lunar {
+.greeting-date {
   font-size: 13px;
-  opacity: 0.8;
-  padding: 2px 8px;
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 4px;
+  opacity: 0.85;
 }
 
-.weather-info {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 16px;
-}
-
-.weather-icon {
-  font-size: 18px;
-}
-
-.weather-text {
-  font-size: 13px;
-  opacity: 0.9;
-}
-
-/* 会话统计 */
-.session-stats {
-  margin-top: auto;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(10px);
-  border-radius: 12px;
-  padding: 16px;
-}
-
-.stats-title {
-  font-size: 13px;
-  font-weight: 500;
-  margin-bottom: 12px;
-  opacity: 0.9;
-}
-
-.stats-grid {
+.stats-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
 }
 
-.stat-card {
+.stat-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
+  gap: 8px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(10px);
+  border-radius: 10px;
   transition: transform 0.2s, background 0.2s;
 }
 
-.stat-card:hover {
+.stat-item:hover {
   transform: translateY(-2px);
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .stat-icon {
   font-size: 20px;
 }
 
-.stat-info {
+.stat-data {
   display: flex;
   flex-direction: column;
+  color: white;
 }
 
 .stat-value {

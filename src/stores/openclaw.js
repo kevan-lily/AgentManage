@@ -486,6 +486,65 @@ export const useOpenClawStore = defineStore('openclaw', () => {
     }
   }
 
+  // 读取 work_doc 目录
+  async function loadWorkDocs() {
+    if (!dirHandle) return null
+    
+    try {
+      const workspaceDir = await dirHandle.getDirectoryHandle('workspace', { create: false })
+      const workDocDir = await workspaceDir.getDirectoryHandle('work_doc', { create: false })
+      
+      const docs = {}
+      
+      async function readDir(dirHandle, basePath = '') {
+        for await (const [name, handle] of dirHandle.entries()) {
+          const path = basePath ? `${basePath}/${name}` : name
+          
+          if (handle.kind === 'directory') {
+            await readDir(handle, path)
+          } else if (name.endsWith('.md')) {
+            try {
+              const file = await handle.getFile()
+              docs[path] = await file.text()
+            } catch (e) {
+              console.warn(`Failed to read ${path}`)
+            }
+          }
+        }
+      }
+      
+      await readDir(workDocDir)
+      return docs
+    } catch (e) {
+      console.warn('Failed to load work_doc:', e)
+      return null
+    }
+  }
+  
+  // 读取单个 work_doc 文件
+  async function readWorkDocFile(path) {
+    if (!dirHandle) return null
+    
+    try {
+      const workspaceDir = await dirHandle.getDirectoryHandle('workspace', { create: false })
+      const workDocDir = await workspaceDir.getDirectoryHandle('work_doc', { create: false })
+      
+      const parts = path.split('/')
+      let currentDir = workDocDir
+      
+      for (let i = 0; i < parts.length - 1; i++) {
+        currentDir = await currentDir.getDirectoryHandle(parts[i], { create: false })
+      }
+      
+      const fileHandle = await currentDir.getFileHandle(parts[parts.length - 1], { create: false })
+      const file = await fileHandle.getFile()
+      return await file.text()
+    } catch (e) {
+      console.warn(`Failed to read work_doc file ${path}:`, e)
+      return null
+    }
+  }
+  
   // 导出配置
   function exportConfig() {
     return {
@@ -530,6 +589,9 @@ export const useOpenClawStore = defineStore('openclaw', () => {
     saveWorkspaceFile,
     saveSkillFile,
     deleteWorkspaceFile,
-    exportConfig
+    exportConfig,
+    loadWorkDocs,
+    readWorkDocFile,
+    getDirHandle: () => dirHandle
   }
 })
