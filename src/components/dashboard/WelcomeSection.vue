@@ -48,22 +48,124 @@
 
 <script setup>
 import { computed, ref, onMounted } from 'vue'
+import { useOpenClawStore } from '../../stores/openclaw'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
 
 dayjs.locale('zh-cn')
+
+const openclawStore = useOpenClawStore()
 
 const weather = ref({
   icon: '☀️',
   text: '晴 · 22°C · 空气质量优'
 })
 
-// 会话统计（模拟数据，后续可接入实际统计）
-const sessionStats = ref({
-  messages: 12,
-  tasks: 5,
-  duration: '2.5h'
+// 会话统计（从 memory 文件实时计算）
+const sessionStats = computed(() => {
+  return calculateSessionStats()
 })
+
+// 计算会话统计
+function calculateSessionStats() {
+  const today = dayjs().format('YYYY-MM-DD')
+  const memoryFiles = openclawStore.workspaceFiles?.memory || {}
+  const todayContent = memoryFiles[`${today}.md`]
+  
+  if (!todayContent) {
+    return { messages: 0, tasks: 0, duration: '0h' }
+  }
+  
+  const result = parseTodayStats(todayContent)
+  
+  // 消息数暂时用模拟值（需要接入实际会话记录）
+  result.messages = estimateMessages(result.tasks)
+  
+  return result
+}
+
+// 解析今日统计
+function parseTodayStats(content) {
+  const lines = content.split('\n')
+  let taskCount = 0
+  let totalMinutes = 0
+  
+  lines.forEach(line => {
+    const trimmed = line.trim()
+    
+    // 只统计已完成的任务
+    if (trimmed.startsWith('- [x]')) {
+      const rawTitle = trimmed.substring(5).trim()
+      const parsed = parseTimeFromTitle(rawTitle)
+      
+      if (parsed.startTime) {
+        taskCount++
+        
+        // 计算时长
+        if (parsed.startTime && parsed.endTime) {
+          const [sh, sm] = parsed.startTime.split(':').map(Number)
+          const [eh, em] = parsed.endTime.split(':').map(Number)
+          const diff = (eh * 60 + em) - (sh * 60 + sm)
+          if (diff > 0) {
+            totalMinutes += diff
+          }
+        } else if (parsed.startTime) {
+          // 单时间点，默认计 30 分钟
+          totalMinutes += 30
+        }
+      }
+    }
+  })
+  
+  // 格式化时长
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  let duration = ''
+  if (hours > 0 && minutes > 0) {
+    duration = `${hours}h${minutes}m`
+  } else if (hours > 0) {
+    duration = `${hours}h`
+  } else if (minutes > 0) {
+    duration = `${minutes}m`
+  } else {
+    duration = '0h'
+  }
+  
+  return {
+    tasks: taskCount,
+    duration: duration
+  }
+}
+
+// 解析时间格式
+function parseTimeFromTitle(title) {
+  // 匹配 "09:00-10:30 任务内容"
+  const timeRangeMatch = title.match(/^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(.+)$/)
+  // 匹配 "09:00 任务内容"
+  const timeMatch = title.match(/^(\d{1,2}:\d{2})\s+(.+)$/)
+  
+  if (timeRangeMatch) {
+    return {
+      startTime: timeRangeMatch[1],
+      endTime: timeRangeMatch[2],
+      title: timeRangeMatch[3]
+    }
+  } else if (timeMatch) {
+    return {
+      startTime: timeMatch[1],
+      endTime: null,
+      title: timeMatch[2]
+    }
+  }
+  
+  return { startTime: null, endTime: null, title }
+}
+
+// 估算消息数（基于任务数，每个任务大约 3-5 条消息交互）
+function estimateMessages(taskCount) {
+  if (taskCount === 0) return 0
+  return taskCount * 4 + Math.floor(Math.random() * 3)
+}
 
 // 动态问候语
 const greeting = computed(() => {
