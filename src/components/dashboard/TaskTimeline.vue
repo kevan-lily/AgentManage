@@ -221,11 +221,11 @@ function parseCompletedTasks(content) {
     lastTask.description = currentDescription.join('\n').trim()
   }
   
-  // 按开始时间排序
+  // 按开始时间倒序排序（最新的在上面）
   completedTasks.sort((a, b) => {
     const [ah, am] = a.startTime.split(':').map(Number)
     const [bh, bm] = b.startTime.split(':').map(Number)
-    return (ah * 60 + am) - (bh * 60 + bm)
+    return (bh * 60 + bm) - (ah * 60 + am)
   })
   
   return completedTasks
