@@ -4,26 +4,8 @@
       <div class="card-header">
         <span class="header-icon">⚡</span>
         <span class="header-title">快捷操作</span>
-        <el-button text size="small" @click="showSearchDialog">
-          <el-icon><Search /></el-icon>
-          搜索
-        </el-button>
       </div>
     </template>
-    
-    <!-- 快速搜索 -->
-    <div class="search-box">
-      <el-input
-        v-model="searchQuery"
-        placeholder="快速搜索文档、记忆..."
-        @keyup.enter="handleSearch"
-        clearable
-      >
-        <template #prefix>
-          <el-icon><Search /></el-icon>
-        </template>
-      </el-input>
-    </div>
     
     <!-- 最近访问 -->
     <div class="recent-section" v-if="recentItems.length > 0">
@@ -64,58 +46,16 @@
       </div>
     </div>
   </el-card>
-  
-  <!-- 全局搜索对话框 -->
-  <el-dialog
-    v-model="searchDialogVisible"
-    title="全局搜索"
-    width="500px"
-    class="search-dialog"
-  >
-    <el-input
-      v-model="globalSearchQuery"
-      placeholder="搜索记忆、文档、配置..."
-      size="large"
-      @input="performGlobalSearch"
-    >
-      <template #prefix>
-        <el-icon><Search /></el-icon>
-      </template>
-    </el-input>
-    
-    <div class="search-results" v-if="searchResults.length > 0">
-      <div 
-        v-for="result in searchResults" 
-        :key="result.path"
-        class="search-result-item"
-        @click="goToSearchResult(result)"
-      >
-        <span class="result-icon">{{ result.icon }}</span>
-        <div class="result-content">
-          <div class="result-title">{{ result.title }}</div>
-          <div class="result-path">{{ result.path }}</div>
-        </div>
-      </div>
-    </div>
-    
-    <el-empty v-else-if="globalSearchQuery" description="未找到匹配结果" :image-size="60" />
-  </el-dialog>
 </template>
 
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Search } from '@element-plus/icons-vue'
 import { useOpenClawStore } from '../../stores/openclaw'
 import { ElMessage } from 'element-plus'
 
 const router = useRouter()
 const store = useOpenClawStore()
-
-const searchQuery = ref('')
-const searchDialogVisible = ref(false)
-const globalSearchQuery = ref('')
-const searchResults = ref([])
 
 // 最近访问记录
 const recentItems = ref([])
@@ -181,66 +121,7 @@ function createTodayNote() {
   goTo('/memory-daily')
 }
 
-// 显示搜索对话框
-function showSearchDialog() {
-  searchDialogVisible.value = true
-  globalSearchQuery.value = ''
-  searchResults.value = []
-}
-
-// 执行全局搜索
-function performGlobalSearch() {
-  const query = globalSearchQuery.value.toLowerCase().trim()
-  if (!query) {
-    searchResults.value = []
-    return
-  }
-  
-  const results = []
-  
-  // 搜索记忆文件
-  const memoryFiles = store.workspaceFiles?.memory || {}
-  Object.entries(memoryFiles).forEach(([filename, content]) => {
-    if (content.toLowerCase().includes(query)) {
-      results.push({
-        icon: '📄',
-        title: filename,
-        path: `/memory-daily`,
-        type: 'memory'
-      })
-    }
-  })
-  
-  // 搜索 MEMORY.md
-  const memory = store.workspaceFiles?.['MEMORY.md']
-  if (memory?.toLowerCase().includes(query)) {
-    results.push({
-      icon: '🧠',
-      title: '长期记忆',
-      path: '/memory-long',
-      type: 'memory'
-    })
-  }
-  
-  searchResults.value = results.slice(0, 10)
-}
-
-// 跳转到搜索结果
-function goToSearchResult(result) {
-  searchDialogVisible.value = false
-  goTo(result.path)
-}
-
-// 处理搜索
-function handleSearch() {
-  if (searchQuery.value.trim()) {
-    globalSearchQuery.value = searchQuery.value
-    showSearchDialog()
-    performGlobalSearch()
-  }
-}
-
-// 监听路由变化， 记录访问
+// 监听路由变化，记录访问
 watch(() => router.currentRoute.value.path, (path) => {
   if (path !== '/' && path !== '/dashboard') {
     saveRecentItem({
@@ -253,6 +134,11 @@ watch(() => router.currentRoute.value.path, (path) => {
 
 onMounted(() => {
   loadRecentItems()
+})
+
+// 暴露方法供父组件调用
+defineExpose({
+  loadRecentItems
 })
 </script>
 
@@ -276,11 +162,6 @@ onMounted(() => {
   font-weight: 600;
   color: #1f2937;
   flex: 1;
-}
-
-/* 搜索框 */
-.search-box {
-  margin-bottom: 12px;
 }
 
 /* 最近访问 */
@@ -391,51 +272,6 @@ onMounted(() => {
 @keyframes bounce {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
-}
-
-/* 搜索对话框 */
-.search-dialog :deep(.el-dialog__body) {
-  padding: 16px 20px;
-}
-
-.search-results {
-  margin-top: 16px;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.search-result-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-
-.search-result-item:hover {
-  background: #f3f4f6;
-}
-
-.result-icon {
-  font-size: 20px;
-}
-
-.result-content {
-  flex: 1;
-  min-width: 0;
-}
-
-.result-title {
-  font-size: 14px;
-  font-weight: 500;
-  color: #374151;
-}
-
-.result-path {
-  font-size: 11px;
-  color: #9ca3af;
 }
 
 /* 响应式 */

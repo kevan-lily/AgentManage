@@ -9,87 +9,109 @@
       </template>
       
       <el-form :model="form" label-width="120px">
+        <!-- 默认模型选择 -->
         <el-divider content-position="left">默认模型</el-divider>
         
-        <el-form-item label="默认模型">
-          <el-select v-model="form.defaultModel" style="width: 100%">
-            <el-option 
-              v-for="model in availableModels" 
-              :key="model.id" 
-              :label="model.label" 
-              :value="model.id"
-            />
-          </el-select>
-        </el-form-item>
-        
-        <el-divider content-position="left">模型别名</el-divider>
-        
-        <el-table :data="modelAliasList" style="width: 100%">
-          <el-table-column prop="alias" label="别名" width="150" />
-          <el-table-column prop="modelId" label="模型 ID" />
-          <el-table-column label="操作" width="100">
-            <template #default="{ row }">
-              <el-button size="small" @click="editAlias(row)">编辑</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        
-        <el-divider content-position="left">Provider 配置</el-divider>
-        
-        <el-tabs v-model="activeProvider">
-          <el-tab-pane 
-            v-for="(provider, name) in providers" 
-            :key="name" 
-            :label="name"
-            :name="name"
-          >
-            <el-form-item label="Base URL">
-              <el-input v-model="provider.baseUrl" @change="markChanged" />
-            </el-form-item>
-            
-            <el-form-item label="API Key">
-              <el-input 
-                v-model="provider.apiKey" 
-                type="password" 
-                show-password 
-                @change="markChanged"
-              />
-            </el-form-item>
-            
-            <el-form-item label="API 类型">
-              <el-select v-model="provider.api" style="width: 100%" @change="markChanged">
-                <el-option label="OpenAI Completions" value="openai-completions" />
-                <el-option label="Anthropic" value="anthropic" />
-              </el-select>
-            </el-form-item>
-            
-            <el-form-item label="可用模型">
-              <el-tag 
+        <el-form-item label="主模型">
+          <el-select v-model="form.defaultModel" style="width: 100%" @change="markChanged">
+            <el-option-group
+              v-for="(provider, providerName) in providers"
+              :key="providerName"
+              :label="providerName"
+            >
+              <el-option 
                 v-for="model in provider.models" 
                 :key="model.id" 
-                style="margin-right: 8px"
+                :label="model.name || model.id" 
+                :value="model.id"
+              />
+            </el-option-group>
+          </el-select>
+          <div class="form-hint">当前: {{ form.defaultModel || '未设置' }}</div>
+        </el-form-item>
+        
+        <!-- 模型提供商 -->
+        <el-divider content-position="left">模型提供商</el-divider>
+        
+        <el-tabs v-model="activeProvider" type="border-card">
+          <el-tab-pane
+            v-for="(provider, providerName) in providers"
+            :key="providerName"
+            :label="providerName"
+            :name="providerName"
+          >
+            <el-descriptions :column="1" border>
+              <el-descriptions-item label="API 类型">{{ provider.api || 'openai' }}</el-descriptions-item>
+              <el-descriptions-item label="Base URL">{{ provider.baseURL || '默认' }}</el-descriptions-item>
+            </el-descriptions>
+            
+            <div class="model-list">
+              <div class="model-list-header">
+                <span>可用模型 ({{ provider.models?.length || 0 }})</span>
+              </div>
+              <el-tag 
+                v-for="model in provider.models" 
+                :key="model.id"
+                :type="model.id === form.defaultModel ? 'success' : 'info'"
+                class="model-tag"
+                @click="selectModel(model.id)"
               >
                 {{ model.name || model.id }}
+                <el-icon v-if="model.id === form.defaultModel"><Check /></el-icon>
               </el-tag>
-            </el-form-item>
+            </div>
           </el-tab-pane>
         </el-tabs>
+        
+        <!-- 模型别名 -->
+        <el-divider content-position="left">模型别名</el-divider>
+        
+        <div class="aliases-section">
+          <el-table :data="aliasList" style="width: 100%">
+            <el-table-column prop="alias" label="别名" width="150" />
+            <el-table-column prop="modelId" label="模型 ID" />
+            <el-table-column label="操作" width="120">
+              <template #default="{ row }">
+                <el-button size="small" text @click="editAlias(row)">编辑</el-button>
+                <el-button size="small" text type="danger" @click="deleteAlias(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          
+          <el-button class="add-alias-btn" @click="addAlias">
+            <el-icon><Plus /></el-icon>
+            添加别名
+          </el-button>
+        </div>
       </el-form>
     </el-card>
     
     <!-- 编辑别名对话框 -->
-    <el-dialog v-model="aliasDialogVisible" title="编辑模型别名" width="400px">
-      <el-form :model="editingAlias">
+    <el-dialog v-model="aliasDialogVisible" :title="editingAlias.isNew ? '添加别名' : '编辑别名'" width="400px">
+      <el-form :model="editingAlias" label-width="80px">
         <el-form-item label="别名">
-          <el-input v-model="editingAlias.alias" />
+          <el-input v-model="editingAlias.alias" placeholder="如: G5, G46" />
         </el-form-item>
         <el-form-item label="模型 ID">
-          <el-input v-model="editingAlias.modelId" />
+          <el-select v-model="editingAlias.modelId" style="width: 100%" filterable>
+            <el-option-group
+              v-for="(provider, providerName) in providers"
+              :key="providerName"
+              :label="providerName"
+            >
+              <el-option 
+                v-for="model in provider.models" 
+                :key="model.id" 
+                :label="model.name || model.id" 
+                :value="model.id"
+              />
+            </el-option-group>
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="aliasDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveAlias">保存</el-button>
+        <el-button type="primary" @click="saveAlias" :disabled="!editingAlias.alias || !editingAlias.modelId">保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -98,7 +120,8 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useOpenClawStore } from '../../stores/openclaw'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Check, Plus } from '@element-plus/icons-vue'
 
 const store = useOpenClawStore()
 
@@ -106,33 +129,24 @@ const form = ref({
   defaultModel: ''
 })
 
-const activeProvider = ref('')
 const hasChanges = ref(false)
+const activeProvider = ref('')
 const aliasDialogVisible = ref(false)
-const editingAlias = ref({ alias: '', modelId: '' })
-
-// 计算属性
-const providers = computed(() => store.providers)
-const availableModels = computed(() => {
-  const models = []
-  for (const [providerName, provider] of Object.entries(store.providers)) {
-    if (provider.models) {
-      provider.models.forEach(m => {
-        models.push({
-          id: m.id,
-          label: `${m.name || m.id} (${providerName})`
-        })
-      })
-    }
-  }
-  return models
+const editingAlias = ref({
+  alias: '',
+  modelId: '',
+  isNew: false
 })
 
-const modelAliasList = computed(() => {
-  const aliases = store.modelAliases
-  return Object.entries(aliases).map(([modelId, config]) => ({
+// 获取 providers
+const providers = computed(() => store.providers)
+
+// 别名列表
+const aliasList = computed(() => {
+  const aliases = store.modelAliases || {}
+  return Object.entries(aliases).map(([modelId, data]) => ({
     modelId,
-    alias: config.alias || modelId
+    alias: data.alias || modelId
   }))
 })
 
@@ -142,7 +156,7 @@ onMounted(() => {
     form.value.defaultModel = store.defaultModel
     
     // 设置默认 provider
-    const providerNames = Object.keys(store.providers)
+    const providerNames = Object.keys(providers.value)
     if (providerNames.length > 0) {
       activeProvider.value = providerNames[0]
     }
@@ -161,10 +175,49 @@ function markChanged() {
   hasChanges.value = true
 }
 
+// 选择模型
+function selectModel(modelId) {
+  form.value.defaultModel = modelId
+  markChanged()
+}
+
 // 编辑别名
 function editAlias(row) {
-  editingAlias.value = { ...row }
+  editingAlias.value = {
+    alias: row.alias,
+    modelId: row.modelId,
+    isNew: false
+  }
   aliasDialogVisible.value = true
+}
+
+// 添加别名
+function addAlias() {
+  editingAlias.value = {
+    alias: '',
+    modelId: '',
+    isNew: true
+  }
+  aliasDialogVisible.value = true
+}
+
+// 删除别名
+async function deleteAlias(row) {
+  try {
+    await ElMessageBox.confirm(`确定删除别名 "${row.alias}"?`, '确认', {
+      type: 'warning'
+    })
+    
+    const newAliases = { ...store.modelAliases }
+    delete newAliases[row.modelId]
+    
+    await store.updateConfig('agents.defaults.models', newAliases)
+    ElMessage.success('别名已删除')
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error('删除失败: ' + e.message)
+    }
+  }
 }
 
 // 保存别名
@@ -172,9 +225,13 @@ async function saveAlias() {
   const newAliases = { ...store.modelAliases }
   newAliases[editingAlias.value.modelId] = { alias: editingAlias.value.alias }
   
-  await store.updateConfig('agents.defaults.models', newAliases)
-  aliasDialogVisible.value = false
-  ElMessage.success('别名已更新')
+  try {
+    await store.updateConfig('agents.defaults.models', newAliases)
+    aliasDialogVisible.value = false
+    ElMessage.success(editingAlias.value.isNew ? '别名已添加' : '别名已更新')
+  } catch (e) {
+    ElMessage.error('保存失败: ' + e.message)
+  }
 }
 
 // 保存配置
@@ -198,5 +255,41 @@ async function saveConfig() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.form-hint {
+  font-size: 12px;
+  color: #9ca3af;
+  margin-top: 4px;
+}
+
+.model-list {
+  margin-top: 16px;
+}
+
+.model-list-header {
+  font-size: 13px;
+  color: #6b7280;
+  margin-bottom: 10px;
+}
+
+.model-tag {
+  margin: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.model-tag:hover {
+  transform: scale(1.05);
+}
+
+.aliases-section {
+  margin-top: 16px;
+}
+
+.add-alias-btn {
+  margin-top: 12px;
+  width: 100%;
+  border-style: dashed;
 }
 </style>

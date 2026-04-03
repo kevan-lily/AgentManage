@@ -10,26 +10,20 @@
     
     <!-- 已加载状态 -->
     <template v-else>
-      <!-- 第一行：系统状态 + 智能提醒 -->
-      <div class="top-row">
-        <SystemStatus />
-        <AlertsPanel />
-      </div>
-      
-      <!-- 第二行：今日任务统计 -->
+      <!-- 第一行：今日任务统计 -->
       <div class="task-row">
-        <TodayOverview />
+        <TodayOverview ref="todayOverviewRef" />
       </div>
       
-      <!-- 第三行：工作文档 + 工作轨迹 -->
+      <!-- 第二行：工作文档 + 工作轨迹 -->
       <div class="middle-row">
-        <DocumentTree class="doc-widget" />
-        <TaskTimeline class="timeline-widget" />
+        <DocumentTree class="doc-widget" ref="documentTreeRef" />
+        <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
       </div>
       
-      <!-- 第四行：快捷操作 -->
+      <!-- 第三行：快捷操作 -->
       <div class="bottom-row">
-        <QuickActions />
+        <QuickActions ref="quickActionsRef" />
       </div>
       
       <!-- 自动刷新提示 -->
@@ -45,8 +39,6 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useOpenClawStore } from '../../stores/openclaw'
 import { FolderOpened, Refresh } from '@element-plus/icons-vue'
-import SystemStatus from './SystemStatus.vue'
-import AlertsPanel from './AlertsPanel.vue'
 import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
 import TodayOverview from './TodayOverview.vue'
@@ -56,10 +48,14 @@ const openclawStore = useOpenClawStore()
 const emit = defineEmits(['load'])
 
 const dashboardRef = ref(null)
+const todayOverviewRef = ref(null)
+const documentTreeRef = ref(null)
+const taskTimelineRef = ref(null)
+const quickActionsRef = ref(null)
 const countdown = ref(30)
 let refreshTimer = null
 
-// 自动刷新（每30秒）
+// 自动刷新（每30秒刷新所有组件数据）
 function startAutoRefresh() {
   countdown.value = 30
   
@@ -67,14 +63,28 @@ function startAutoRefresh() {
     countdown.value--
     
     if (countdown.value <= 0) {
-      // 触发子组件刷新
-      if (dashboardRef.value) {
-        const event = new CustomEvent('dashboard-refresh')
-        dashboardRef.value.dispatchEvent(event)
-      }
+      // 刷新所有组件数据
+      refreshAllComponents()
       countdown.value = 30
     }
   }, 1000)
+}
+
+// 刷新所有组件
+function refreshAllComponents() {
+  // 刷新今日概览
+  if (todayOverviewRef.value?.loadData) {
+    todayOverviewRef.value.loadData()
+  }
+  // 刷新工作文档
+  if (documentTreeRef.value?.loadDocuments) {
+    documentTreeRef.value.loadDocuments()
+  }
+  // 刷新工作轨迹（响应式数据会自动更新）
+  // 刷新快捷操作（最近访问等）
+  if (quickActionsRef.value?.loadRecentItems) {
+    quickActionsRef.value.loadRecentItems()
+  }
 }
 
 // 停止自动刷新
@@ -105,19 +115,12 @@ onUnmounted(() => {
   position: relative;
 }
 
-/* 第一行：状态 + 提醒 */
-.top-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
-/* 第二行：任务统计 */
+/* 第一行：任务统计 */
 .task-row {
   width: 100%;
 }
 
-/* 第三行：文档 + 轨迹 */
+/* 第二行：文档 + 轨迹 */
 .middle-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -125,10 +128,10 @@ onUnmounted(() => {
 }
 
 .doc-widget, .timeline-widget {
-  min-height: 400px;
+  min-height: 300px;
 }
 
-/* 第四行：快捷操作 */
+/* 第三行：快捷操作 */
 .bottom-row {
   width: 100%;
 }
@@ -162,10 +165,6 @@ onUnmounted(() => {
 
 /* 响应式 */
 @media (max-width: 1200px) {
-  .top-row {
-    grid-template-columns: 1fr;
-  }
-  
   .middle-row {
     grid-template-columns: 1fr;
   }

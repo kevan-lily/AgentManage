@@ -372,6 +372,7 @@ onMounted(() => {
   flex: 1;
   overflow: hidden;
   padding: 8px 0;
+  max-height: 350px;
 }
 
 .tree-content {

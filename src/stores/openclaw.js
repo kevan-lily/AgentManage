@@ -454,38 +454,6 @@ export const useOpenClawStore = defineStore('openclaw', () => {
     }
   }
 
-  // 删除工作区文件（支持子目录）
-  async function deleteWorkspaceFile(fileName) {
-    if (!dirHandle) {
-      throw new Error('请先加载配置')
-    }
-
-    try {
-      const workspaceDir = await dirHandle.getDirectoryHandle('workspace', { create: false })
-      
-      // 检查是否包含子目录
-      const parts = fileName.split('/')
-      let targetDir = workspaceDir
-      
-      if (parts.length > 1) {
-        // 导航到父目录
-        for (let i = 0; i < parts.length - 1; i++) {
-          targetDir = await targetDir.getDirectoryHandle(parts[i], { create: false })
-        }
-      }
-      
-      const actualFileName = parts[parts.length - 1]
-      await targetDir.removeEntry(actualFileName)
-
-      // 删除后自动重新加载工作区文件
-      await loadWorkspaceFiles()
-      return true
-    } catch (e) {
-      error.value = e.message
-      throw e
-    }
-  }
-
   // 读取 work_doc 目录
   async function loadWorkDocs() {
     if (!dirHandle) return null
@@ -555,6 +523,200 @@ export const useOpenClawStore = defineStore('openclaw', () => {
     }
   }
   
+  // ===== 项目配置相关方法 =====
+  
+  // 加载所有项目配置
+  async function loadProjectConfigs() {
+    if (!dirHandle) {
+      console.warn('Directory handle not initialized, please call loadConfig() first')
+      return []
+    }
+    
+    try {
+      const workspaceDir = await dirHandle.getDirectoryHandle('workspace', { create: false })
+      const projectsDir = await workspaceDir.getDirectoryHandle('projects', { create: false })
+      
+      const projects = []
+      
+      for await (const entry of projectsDir.values()) {
+        if (entry.kind === 'file' && entry.name.endsWith('.md')) {
+          try {
+            const file = await entry.getFile()
+            const content = await file.text()
+            const projectName = entry.name.replace('.md', '')
+            
+            // 从 md 文件中解析所有信息
+            const projectInfo = parseProjectMdBasic(content)
+            
+            // 获取真实 Git 信息（如果有路径）
+            let gitInfo = null
+            if (projectInfo.path) {
+              gitInfo = await getProjectGitInfo(projectInfo.path)
+            }
+            
+            projects.push({
+              name: projectName,
+              content,
+              ...projectInfo,
+              ...(gitInfo || {})  // 覆盖 md 文件中的 Git 信息
+            })
+          } catch (e) {
+            console.error(`Failed to load project ${entry.name}:`, e)
+          }
+        }
+      }
+      
+      return projects
+    } catch (e) {
+      console.error('Failed to load project configs:', e)
+      return []
+    }
+  }
+  
+  // 解析项目 md 基础信息（包括 Git 信息）
+  function parseProjectMdBasic(content) {
+    const lines = content.split('\n')
+    const info = {
+      path: '',
+      techStack: '',
+      description: '',
+      branch: '',
+      lastCommit: '',
+      commits: []
+    }
+    
+    let inGitSection = false
+    let inCommitsSection = false
+    
+    for (const line of lines) {
+      const trimmed = line.trim()
+      
+      // 检测章节
+      if (trimmed.startsWith('## Git 信息')) {
+        inGitSection = true
+        inCommitsSection = false
+        continue
+      } else if (trimmed.startsWith('## ')) {
+        inGitSection = false
+        inCommitsSection = false
+      }
+      
+      // 解析基本信息
+      if (!inGitSection) {
+        if (trimmed.startsWith('- **项目路径**')) {
+          info.path = trimmed.split(':').slice(1).join(':').trim()
+        } else if (trimmed.startsWith('- **技术栈**')) {
+          info.techStack = trimmed.split(':').slice(1).join(':').trim()
+        } else if (trimmed.startsWith('- **描述**')) {
+          info.description = trimmed.split(':').slice(1).join(':').trim()
+        }
+      } else {
+        // 解析 Git 信息
+        if (trimmed.startsWith('- **当前分支**')) {
+          info.branch = trimmed.split(':').slice(1).join(':').trim()
+        } else if (trimmed.startsWith('- **最近提交**')) {
+          info.lastCommit = trimmed.split(':').slice(1).join(':').trim()
+        } else if (trimmed.startsWith('### 提交历史')) {
+          inCommitsSection = true
+        } else if (inCommitsSection && trimmed.match(/^\d+\./)) {
+          // 解析提交记录：1. hash - message (author, date)
+          const commitMatch = trimmed.match(/^\d+\.\s+([a-f0-9]+)\s+-\s+(.+?)\s+\((.+?),\s+(.+?)\)$/)
+          if (commitMatch) {
+            info.commits.push({
+              hash: commitMatch[1],
+              message: commitMatch[2],
+              author: commitMatch[3],
+              date: commitMatch[4]
+            })
+          }
+        }
+      }
+    }
+    
+    return info
+  }
+  
+  // 获取项目 Git 信息（通过 Vite 插件 API）
+  async function getProjectGitInfo(projectPath) {
+    if (!projectPath) {
+      return { branch: '', lastCommit: '', status: '' }
+    }
+    
+    try {
+      const response = await fetch(`/api/git/info?path=${encodeURIComponent(projectPath)}`)
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`)
+      }
+      
+      const gitInfo = await response.json()
+      
+      return {
+        branch: gitInfo.branch || '',
+        lastCommit: gitInfo.lastCommit || '',
+        status: gitInfo.status || ''
+      }
+    } catch (e) {
+      console.warn(`Failed to get git info for ${projectPath}:`, e)
+      return { branch: '', lastCommit: '', status: '' }
+    }
+  }
+  
+  // 加载单个项目配置
+  async function loadProjectConfig(name) {
+    if (!dirHandle) return null
+    
+    try {
+      const workspaceDir = await dirHandle.getDirectoryHandle('workspace', { create: false })
+      const projectsDir = await workspaceDir.getDirectoryHandle('projects', { create: false })
+      const fileHandle = await projectsDir.getFileHandle(`${name}.md`)
+      const file = await fileHandle.getFile()
+      return await file.text()
+    } catch (e) {
+      console.warn(`Failed to load project config ${name}:`, e)
+      return null
+    }
+  }
+  
+  // 保存项目配置
+  async function saveProjectConfig(name, content) {
+    if (!dirHandle) {
+      throw new Error('请先加载配置')
+    }
+    
+    try {
+      const workspaceDir = await dirHandle.getDirectoryHandle('workspace', { create: true })
+      const projectsDir = await workspaceDir.getDirectoryHandle('projects', { create: true })
+      const fileHandle = await projectsDir.getFileHandle(`${name}.md`, { create: true })
+      const writable = await fileHandle.createWritable()
+      await writable.write(content)
+      await writable.close()
+      
+      return true
+    } catch (e) {
+      error.value = e.message
+      throw e
+    }
+  }
+  
+  // 删除项目配置
+  async function deleteProjectConfig(name) {
+    if (!dirHandle) {
+      throw new Error('请先加载配置')
+    }
+    
+    try {
+      const workspaceDir = await dirHandle.getDirectoryHandle('workspace', { create: false })
+      const projectsDir = await workspaceDir.getDirectoryHandle('projects', { create: false })
+      await projectsDir.removeEntry(`${name}.md`)
+      
+      return true
+    } catch (e) {
+      error.value = e.message
+      throw e
+    }
+  }
+  
   return {
     // 状态
     config,
@@ -592,6 +754,15 @@ export const useOpenClawStore = defineStore('openclaw', () => {
     exportConfig,
     loadWorkDocs,
     readWorkDocFile,
+    
+    // 项目配置方法
+    loadProjectConfigs,
+    parseProjectMdBasic,
+    loadProjectConfig,
+    saveProjectConfig,
+    deleteProjectConfig,
+    getProjectGitInfo,
+    
     getDirHandle: () => dirHandle
   }
 })

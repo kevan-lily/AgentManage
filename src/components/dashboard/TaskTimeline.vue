@@ -322,7 +322,7 @@ function showTaskDetail(task) {
 
 .timeline-wrapper {
   padding: 8px 0;
-  max-height: 500px;
+  max-height: 350px;
   overflow-y: auto;
 }
 
