@@ -1,5 +1,19 @@
 <template>
   <div class="project-list">
+    <!-- 过滤标签提示 -->
+    <div v-if="techFilter" class="filter-banner">
+      <el-alert type="info" :closable="false">
+        <template #title>
+          <div class="filter-info">
+            <span>正在过滤: 技术栈包含 "{{ techFilter }}"</span>
+            <el-button type="primary" link size="small" @click="clearTechFilter">
+              清除过滤
+            </el-button>
+          </div>
+        </template>
+      </el-alert>
+    </div>
+    
     <!-- 未授权提示 -->
     <div v-if="!hasGranted" class="empty-state">
       <el-empty 
@@ -97,18 +111,20 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Plus, More, Upload, Download, UploadFilled, FolderOpened } from '@element-plus/icons-vue'
 import ProjectCard from './ProjectCard.vue'
 import { useOpenClawStore } from '../../stores/openclaw'
 
 const router = useRouter()
+const route = useRoute()
 const store = useOpenClawStore()
 
 const loading = ref(false)
 const searchQuery = ref('')
+const techFilter = ref('')  // 技术栈过滤条件
 const dialogVisible = ref(false)
 const editingProject = ref(null)
 const projects = ref([])
@@ -123,14 +139,35 @@ const formData = ref({
 
 // 过滤后的项目列表
 const filteredProjects = computed(() => {
-  if (!searchQuery.value) return projects.value
-  const query = searchQuery.value.toLowerCase()
-  return projects.value.filter(p => 
-    p.name?.toLowerCase().includes(query) ||
-    p.path?.toLowerCase().includes(query) ||
-    p.description?.toLowerCase().includes(query)
-  )
+  let result = projects.value
+  
+  // 技术栈过滤
+  if (techFilter.value) {
+    const tech = techFilter.value.toLowerCase()
+    result = result.filter(p => 
+      p.techStack?.toLowerCase().includes(tech)
+    )
+  }
+  
+  // 搜索关键词过滤
+  if (searchQuery.value) {
+    const query = searchQuery.value.toLowerCase()
+    result = result.filter(p => 
+      p.name?.toLowerCase().includes(query) ||
+      p.path?.toLowerCase().includes(query) ||
+      p.description?.toLowerCase().includes(query)
+    )
+  }
+  
+  return result
 })
+
+// 清除技术栈过滤
+function clearTechFilter() {
+  techFilter.value = ''
+  // 清除 URL 参数
+  router.replace({ path: '/project', query: {} })
+}
 
 // 授权访问
 async function grantAccess() {
@@ -275,6 +312,20 @@ onMounted(() => {
   if (hasGranted.value) {
     loadProjects()
   }
+  
+  // 从 URL 参数读取技术栈过滤条件
+  if (route.query.tech) {
+    techFilter.value = route.query.tech
+  }
+})
+
+// 监听路由参数变化
+watch(() => route.query.tech, (newTech) => {
+  if (newTech) {
+    techFilter.value = newTech
+  } else {
+    techFilter.value = ''
+  }
 })
 </script>
 
@@ -283,6 +334,16 @@ onMounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+.filter-banner {
+  margin-bottom: 16px;
+}
+
+.filter-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .empty-state {

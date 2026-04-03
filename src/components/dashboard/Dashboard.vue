@@ -15,8 +15,9 @@
         <TodayOverview ref="todayOverviewRef" />
       </div>
       
-      <!-- 第二行：工作文档 + 工作轨迹 -->
-      <div class="middle-row">
+      <!-- 第二行：项目概览 + 工作文档 + 工作轨迹 -->
+      <div class="middle-row three-columns">
+        <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
         <DocumentTree class="doc-widget" ref="documentTreeRef" />
         <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
       </div>
@@ -43,6 +44,7 @@ import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
 import TodayOverview from './TodayOverview.vue'
 import DocumentTree from './DocumentTree.vue'
+import ProjectStats from './ProjectStats.vue'
 
 const openclawStore = useOpenClawStore()
 const emit = defineEmits(['load'])
@@ -52,6 +54,7 @@ const todayOverviewRef = ref(null)
 const documentTreeRef = ref(null)
 const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
+const projectStatsRef = ref(null)
 const countdown = ref(30)
 let refreshTimer = null
 
@@ -75,6 +78,10 @@ function refreshAllComponents() {
   // 刷新今日概览
   if (todayOverviewRef.value?.loadData) {
     todayOverviewRef.value.loadData()
+  }
+  // 刷新项目统计
+  if (projectStatsRef.value?.loadProjects) {
+    projectStatsRef.value.loadProjects()
   }
   // 刷新工作文档
   if (documentTreeRef.value?.loadDocuments) {
@@ -127,6 +134,14 @@ onUnmounted(() => {
   gap: 16px;
 }
 
+.middle-row.three-columns {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.project-stats-widget {
+  min-height: 300px;
+}
+
 .doc-widget, .timeline-widget {
   min-height: 300px;
 }
@@ -164,9 +179,27 @@ onUnmounted(() => {
 }
 
 /* 响应式 */
+@media (max-width: 1400px) {
+  .middle-row.three-columns {
+    grid-template-columns: 1fr 1fr;
+  }
+  
+  .project-stats-widget {
+    grid-column: span 2;
+  }
+}
+
 @media (max-width: 1200px) {
   .middle-row {
     grid-template-columns: 1fr;
+  }
+  
+  .middle-row.three-columns {
+    grid-template-columns: 1fr;
+  }
+  
+  .project-stats-widget {
+    grid-column: span 1;
   }
 }
 </style>
