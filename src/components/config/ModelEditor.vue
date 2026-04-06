@@ -8,112 +8,44 @@
         </div>
       </template>
       
-      <el-form :model="form" label-width="120px">
-        <!-- 默认模型选择 -->
-        <el-divider content-position="left">默认模型</el-divider>
-        
-        <el-form-item label="主模型">
-          <el-select v-model="form.defaultModel" style="width: 100%" @change="markChanged">
-            <el-option-group
-              v-for="(provider, providerName) in providers"
-              :key="providerName"
-              :label="providerName"
-            >
-              <el-option 
-                v-for="model in provider.models" 
-                :key="model.id" 
-                :label="model.name || model.id" 
-                :value="model.id"
-              />
-            </el-option-group>
-          </el-select>
-          <div class="form-hint">当前: {{ form.defaultModel || '未设置' }}</div>
-        </el-form-item>
-        
-        <!-- 模型提供商 -->
-        <el-divider content-position="left">模型提供商</el-divider>
-        
-        <el-tabs v-model="activeProvider" type="border-card">
-          <el-tab-pane
-            v-for="(provider, providerName) in providers"
-            :key="providerName"
-            :label="providerName"
-            :name="providerName"
-          >
-            <el-descriptions :column="1" border>
-              <el-descriptions-item label="API 类型">{{ provider.api || 'openai' }}</el-descriptions-item>
-              <el-descriptions-item label="Base URL">{{ provider.baseURL || '默认' }}</el-descriptions-item>
-            </el-descriptions>
-            
-            <div class="model-list">
-              <div class="model-list-header">
-                <span>可用模型 ({{ provider.models?.length || 0 }})</span>
-              </div>
-              <el-tag 
-                v-for="model in provider.models" 
-                :key="model.id"
-                :type="model.id === form.defaultModel ? 'success' : 'info'"
-                class="model-tag"
-                @click="selectModel(model.id)"
-              >
-                {{ model.name || model.id }}
-                <el-icon v-if="model.id === form.defaultModel"><Check /></el-icon>
-              </el-tag>
-            </div>
-          </el-tab-pane>
-        </el-tabs>
-        
-        <!-- 模型别名 -->
-        <el-divider content-position="left">模型别名</el-divider>
-        
-        <div class="aliases-section">
-          <el-table :data="aliasList" style="width: 100%">
-            <el-table-column prop="alias" label="别名" width="150" />
-            <el-table-column prop="modelId" label="模型 ID" />
-            <el-table-column label="操作" width="120">
-              <template #default="{ row }">
-                <el-button size="small" text @click="editAlias(row)">编辑</el-button>
-                <el-button size="small" text type="danger" @click="deleteAlias(row)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          
-          <el-button class="add-alias-btn" @click="addAlias">
-            <el-icon><Plus /></el-icon>
-            添加别名
-          </el-button>
+      <!-- 快速切换 -->
+      <QuickModelSwitch 
+        v-model:current-model="form.defaultModel"
+        @change="onModelChange"
+      />
+      
+      <!-- Provider 管理 -->
+      <ProviderManager 
+        v-model:default-model="form.defaultModel"
+        @change="onModelChange"
+      />
+      
+      <!-- 模型别名（简化版) -->
+      <div class="aliases-section">
+        <div class="section-header">
+          <span class="section-icon">🏷️</span>
+          <span class="section-title">模型别名</span>
+          <el-button size="small" @click="showAliasManager = true">管理</el-button>
         </div>
-      </el-form>
+        
+        <el-table :data="aliasList" style="width: 100%" size="small">
+          <el-table-column prop="alias" label="别名" width="120">
+            <template #default="{ row }">
+              <el-tag size="small">{{ row.alias }}</el-tag>
+            </template>
+          </el-table-column prop="modelId" label="模型 ID">
+            <template #default="{ row }">
+              <code class="model-id-text">{{ row.modelId }}</code>
+            </template>
+          </el-table-column label="操作" width="120" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" text @click="editAlias(row)">编辑</el-button>
+              <el-button size="small" text type="danger" @click="deleteAlias(row)">删除</el-button>
+            </template>
+          </el-table>
+        </div>
+      </div>
     </el-card>
-    
-    <!-- 编辑别名对话框 -->
-    <el-dialog v-model="aliasDialogVisible" :title="editingAlias.isNew ? '添加别名' : '编辑别名'" width="400px">
-      <el-form :model="editingAlias" label-width="80px">
-        <el-form-item label="别名">
-          <el-input v-model="editingAlias.alias" placeholder="如: G5, G46" />
-        </el-form-item>
-        <el-form-item label="模型 ID">
-          <el-select v-model="editingAlias.modelId" style="width: 100%" filterable>
-            <el-option-group
-              v-for="(provider, providerName) in providers"
-              :key="providerName"
-              :label="providerName"
-            >
-              <el-option 
-                v-for="model in provider.models" 
-                :key="model.id" 
-                :label="model.name || model.id" 
-                :value="model.id"
-              />
-            </el-option-group>
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="aliasDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveAlias" :disabled="!editingAlias.alias || !editingAlias.modelId">保存</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -122,6 +54,10 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useOpenClawStore } from '../../stores/openclaw'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Plus } from '@element-plus/icons-vue'
+import QuickModelSwitch from './QuickModelSwitch.vue'
+import ProviderManager from './ProviderManager.vue'
+import ModelCard from './ModelCard.vue'
+import ModelEditDialog from './ModelEditDialog.vue'
 
 const store = useOpenClawStore()
 
@@ -139,7 +75,7 @@ const editingAlias = ref({
 })
 
 // 获取 providers
-const providers = computed(() => store.providers)
+const providers = computed(() => store.providers || {})
 
 // 别名列表
 const aliasList = computed(() => {
@@ -212,6 +148,7 @@ async function deleteAlias(row) {
     delete newAliases[row.modelId]
     
     await store.updateConfig('agents.defaults.models', newAliases)
+    aliasDialogVisible.value = false
     ElMessage.success('别名已删除')
   } catch (e) {
     if (e !== 'cancel') {
@@ -255,6 +192,11 @@ async function saveConfig() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.header-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .form-hint {
