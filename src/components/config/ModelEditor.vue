@@ -33,17 +33,19 @@
             <template #default="{ row }">
               <el-tag size="small">{{ row.alias }}</el-tag>
             </template>
-          </el-table-column prop="modelId" label="模型 ID">
+          </el-table-column>
+          <el-table-column prop="modelId" label="模型 ID">
             <template #default="{ row }">
               <code class="model-id-text">{{ row.modelId }}</code>
             </template>
-          </el-table-column label="操作" width="120" fixed="right">
+          </el-table-column>
+          <el-table-column label="操作" width="120" fixed="right">
             <template #default="{ row }">
               <el-button size="small" text @click="editAlias(row)">编辑</el-button>
               <el-button size="small" text type="danger" @click="deleteAlias(row)">删除</el-button>
             </template>
-          </el-table>
-        </div>
+          </el-table-column>
+        </el-table>
       </div>
     </el-card>
   </div>
@@ -67,6 +69,7 @@ const form = ref({
 
 const hasChanges = ref(false)
 const activeProvider = ref('')
+const showAliasManager = ref(false)
 const aliasDialogVisible = ref(false)
 const editingAlias = ref({
   alias: '',
@@ -109,6 +112,11 @@ watch(() => store.config, () => {
 // 标记变更
 function markChanged() {
   hasChanges.value = true
+}
+
+// 模型变更
+function onModelChange() {
+  markChanged()
 }
 
 // 选择模型
@@ -229,9 +237,33 @@ async function saveConfig() {
   margin-top: 16px;
 }
 
+.section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.section-icon {
+  font-size: 18px;
+}
+
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
 .add-alias-btn {
   margin-top: 12px;
   width: 100%;
   border-style: dashed;
+}
+
+.model-id-text {
+  font-size: 12px;
+  background: #f3f4f6;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 </style>

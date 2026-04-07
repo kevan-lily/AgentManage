@@ -5,9 +5,9 @@
       <span class="section-desc">将消息路由到指定的 Agent</span>
     </div>
     
-    <div class="rules-list" v-if="bindings.length > 0">
+    <div class="rules-list" v-if="safeBindings.length > 0">
       <div 
-        v-for="(binding, index) in bindings" 
+        v-for="(binding, index) in safeBindings" 
         :key="index"
         class="rule-card"
         :class="{ 'is-active': activeRule === index }"
@@ -15,6 +15,7 @@
         <div class="rule-header">
           <div class="rule-info">
             <span class="rule-channel">{{ binding.match.channel }}</span>
+            <span class="rule-arrow">→</span>
             <span class="rule-target">{{ getAgentName(binding.agentId) }}</span>
             <el-tag :type="getRuleType(binding)" size="small">
               {{ getRuleTypeLabel(binding.type) }}
@@ -25,11 +26,17 @@
             <el-button size="small" text type="danger" @click="deleteRule(index)">删除</el-button>
           </div>
         </div>
-      </el-collapse-item>
-    </el-collapse>
+      </div>
+    </div>
     
     <el-empty v-else description="暂无路由规则" :image-size="60">
-      <el-button type="primary" @click="$emit('add')">添加规则</el-button>
+      <el-button type="primary" @click="addRule">添加规则</el-button>
+    </el-empty>
+    
+    <el-button v-if="safeBindings.length > 0" class="add-button" @click="addRule">
+      <el-icon><Plus /></el-icon>
+      添加规则
+    </el-button>
     
     <!-- 添加规则对话框 -->
     <el-dialog v-model="addDialogVisible" title="添加路由规则" width="500px">
@@ -48,33 +55,23 @@
                 <el-option
                   v-for="c in availableChannels"
                   :key="c.name"
-                  :label="c.name"
+                  :label="c.label"
                   :value="c.name"
                 />
               </el-select>
             </el-form-item>
-          </el-form-item>
-            <el-select v-model="newRule.match.agentId" style="width: 100%">
-                <el-option
-                  v-for="agent in availableAgents"
-                  :key="agent.id"
-                  :label="agent.name || agent.id"
-                  :value="agent.id"
-                />
-              </el-select>
-            </el-form-item>
+          </div>
         </el-form-item>
         
         <el-form-item label="目标 Agent">
           <el-select v-model="newRule.agentId" style="width: 100%">
-                <el-option
-                  v-for="agent in availableAgents"
-                  :key="agent.id"
-                  :label="agent.name || agent.id"
-                  :value="agent.id"
-                />
-              </el-select>
-            </el-form-item>
+            <el-option
+              v-for="agent in availableAgents"
+              :key="agent.id"
+              :label="agent.name || agent.id"
+              :value="agent.id"
+            />
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -88,9 +85,10 @@
 </template>
 
 <script setup>
-import { ref, computed, from 'vue'
+import { ref, computed } from 'vue'
 import { useOpenClawStore } from '../../stores/openclaw'
-import { Plus, Edit, Delete, Rank, from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Edit, Delete, Rank } from '@element-plus/icons-vue'
 
 const props = defineProps({
   bindings: {
@@ -111,17 +109,20 @@ const emit = defineEmits(['update', 'change'])
 
 const store = useOpenClawStore()
 
+const activeRule = ref(null)
 const addDialogVisible = ref(false)
+const editingIndex = ref(-1)
 const newRule = ref({
   type: 'route',
   match: { channel: '' },
-  agentId: '',
-  editBinding.value = ref(-1)
+  agentId: ''
+})
 
-// 初始化
-if (props.bindings.length > 0) {
-  editBinding.value = props.bindings[0]
-}
+// 安全获取 bindings
+const safeBindings = computed(() => props.bindings || [])
+
+// 可用的 agents
+const availableAgents = computed(() => props.agents || [])
 
 // 可用的 channels
 const availableChannels = computed(() => {
@@ -138,13 +139,48 @@ function addRule() {
     match: { channel: '' },
     agentId: ''
   }
+  editingIndex.value = -1
   addDialogVisible.value = true
+}
+
+// 编辑规则
+function editRule(index) {
+  const binding = safeBindings.value[index]
+  newRule.value = {
+    type: binding.type || 'route',
+    match: { ...binding.match },
+    agentId: binding.agentId
+  }
+  editingIndex.value = index
+  addDialogVisible.value = true
+}
+
+// 删除规则
+async function deleteRule(index) {
+  try {
+    await ElMessageBox.confirm('确定删除该规则？', '确认', {
+      type: 'warning'
+    })
+    const newBindings = [...safeBindings.value]
+    newBindings.splice(index, 1)
+    emit('update', newBindings)
+    ElMessage.success('规则已删除')
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error('删除失败: ' + e.message)
+    }
+  }
+}
+
+// 获取规则类型
+function getRuleType(binding) {
+  return binding.type === 'reply' ? 'success' : 'primary'
 }
 
 // 获取规则类型标签
 function getRuleTypeLabel(type) {
   const labels = {
-    'route': '路由到指定 Agent',
+    'route': '路由',
     'reply': '直接回复'
   }
   return labels[type] || type
@@ -154,7 +190,7 @@ function getRuleTypeLabel(type) {
 function getChannelDisplayName(name) {
   const names = {
     'feishu': '飞书',
-    'openclaw-weixin': '微信'
+    'openclaw-weixin': '微信',
     'telegram': 'Telegram',
     'discord': 'Discord',
     'slack': 'Slack'
@@ -181,26 +217,20 @@ async function saveRule() {
   }
   
   try {
-    const newBindings = [...props.bindings]
-    if (editingBinding.value !== -1) {
-      newBindings.push(newRule.value)
+    const newBindings = [...safeBindings.value]
+    if (editingIndex.value === -1) {
+      // 新增
+      newBindings.push({ ...newRule.value })
     } else {
-      const index = newBindings.findIndex(b => 
-        b.match.channel === newRule.value.match.channel && 
-        b.agentId === newRule.value.agentId
-      )
-      if (index >= 0) {
-        newBindings[index] = newRule.value
-      } else {
-        newBindings.push(newRule.value)
-      }
+      // 编辑
+      newBindings[editingIndex.value] = { ...newRule.value }
     }
     
     emit('update', newBindings)
     addDialogVisible.value = false
-    ElMessage.success('规则已添加')
+    ElMessage.success(editingIndex.value === -1 ? '规则已添加' : '规则已更新')
   } catch (e) {
-    ElMessage.error('添加失败: ' + e.message)
+    ElMessage.error('保存失败: ' + e.message)
   }
 }
 </script>
@@ -215,10 +245,6 @@ async function saveRule() {
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
-}
-
-.section-icon {
-  font-size: 18px;
 }
 
 .section-title {
@@ -260,16 +286,15 @@ async function saveRule() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 8px;
 }
 
-.rule-channel {
+.rule-info {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.rule-channel-name {
+.rule-channel {
   font-size: 14px;
   font-weight: 500;
   color: #3b82f6;
@@ -280,22 +305,8 @@ async function saveRule() {
 }
 
 .rule-target {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.rule-target-name {
   font-size: 14px;
   color: #6b7280;
-}
-
-.rule-type {
-  font-size: 12px;
-  padding: 4px 8px;
-  background: #dbeafe;
-  color: #3b82f6;
-  border-radius: 4px;
 }
 
 .rule-actions {
@@ -307,5 +318,9 @@ async function saveRule() {
   width: 100%;
   border-style: dashed;
   margin-top: 12px;
+}
+
+.match-conditions {
+  width: 100%;
 }
 </style>

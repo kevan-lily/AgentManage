@@ -30,6 +30,7 @@
           :key="channel.name"
           :channel="channel"
           :plugin="plugins[channel.name]"
+          :is-current="currentChannel === channel.name"
           @edit="editChannel"
           @toggle="toggleChannel"
           @test="testChannel"
@@ -227,6 +228,7 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useOpenClawStore } from '../../stores/openclaw'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, DocumentChecked, CircleCheck, CircleClose } from '@element-plus/icons-vue'
@@ -234,6 +236,10 @@ import ChannelCard from './ChannelCard.vue'
 import BindingRules from './BindingRules.vue'
 
 const store = useOpenClawStore()
+const route = useRoute()
+
+// 当前使用的通道（从 URL 参数获取）
+const currentChannel = computed(() => route.query.channel || '')
 
 const loading = ref(false)
 const hasChanges = ref(false)
@@ -271,16 +277,18 @@ const editingChannel = ref({
 
 // 计算属性
 const channels = computed(() => store.channels || {})
-const plugins = computed(() => store.plugins?.entries || {})
+const plugins = computed(() => store.plugins || {})
 const bindings = computed(() => store.config?.bindings || [])
 const agents = computed(() => store.agents || [])
 const messageSettings = computed(() => store.config?.messages || { ackReactionScope: 'group-mentions' })
 
-// 通道列表
+// 通道列表 - 合并 channels 和 plugins 数据
 const channelList = computed(() => {
   return Object.entries(channels.value).map(([name, config]) => ({
     name,
-    ...config
+    ...config,
+    // 从 plugins.installs 读取 enabled 状态
+    enabled: plugins.value[name]?.enabled ?? true
   }))
 })
 

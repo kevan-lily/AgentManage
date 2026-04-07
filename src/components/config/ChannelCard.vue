@@ -1,12 +1,18 @@
 <template>
-  <div class="channel-card" :class="{ 'is-disabled': !channel.enabled }">
+  <div class="channel-card" :class="{ 'is-disabled': !isEnabled }">
+    <!-- 当前使用指示器 -->
+    <div v-if="isCurrent" class="current-indicator">
+      <el-icon><Connection /></el-icon>
+      当前使用
+    </div>
+    
     <div class="card-header">
       <div class="channel-info">
         <span class="channel-icon">{{ getChannelIcon(channel.name) }}</span>
         <div class="channel-meta">
           <span class="channel-name">{{ getChannelDisplayName(channel.name) }}</span>
-          <el-tag :type="channel.enabled ? 'success' : 'info'" size="small">
-            {{ channel.enabled ? '已启用' : '已禁用' }}
+          <el-tag :type="isEnabled ? 'success' : 'info'" size="small">
+            {{ isEnabled ? '已启用' : '已禁用' }}
           </el-tag>
         </div>
       </div>
@@ -18,7 +24,7 @@
           <el-dropdown-menu>
             <el-dropdown-item command="edit">编辑</el-dropdown-item>
             <el-dropdown-item command="toggle">
-              {{ channel.enabled ? '禁用' : '启用' }}
+              {{ isEnabled ? '禁用' : '启用' }}
             </el-dropdown-item>
             <el-dropdown-item command="test">测试连接</el-dropdown-item>
             <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
@@ -83,10 +89,10 @@
       <el-button 
         size="small" 
         text 
-        :type="channel.enabled ? 'warning' : 'success'"
+        :type="isEnabled ? 'warning' : 'success'"
         @click="$emit('toggle', channel)"
       >
-        {{ channel.enabled ? '禁用' : '启用' }}
+        {{ isEnabled ? '禁用' : '启用' }}
       </el-button>
       <el-button 
         size="small" 
@@ -113,10 +119,19 @@ const props = defineProps({
   plugin: {
     type: Object,
     default: null
+  },
+  isCurrent: {
+    type: Boolean,
+    default: false
   }
 })
 
 const emit = defineEmits(['edit', 'toggle', 'test', 'delete'])
+
+// 优先使用 plugin.enabled，其次使用 channel.enabled
+const isEnabled = computed(() => {
+  return props.plugin?.enabled ?? props.channel.enabled ?? true
+})
 
 // 获取通道图标
 function getChannelIcon(name) {
@@ -186,6 +201,7 @@ function handleCommand(command) {
   border: 1px solid #e5e7eb;
   border-radius: 12px;
   transition: all 0.2s ease;
+  position: relative;
 }
 
 .channel-card:hover {
@@ -196,6 +212,21 @@ function handleCommand(command) {
 .channel-card.is-disabled {
   opacity: 0.6;
   background: #fafafa;
+}
+
+/* 当前使用指示器 */
+.current-indicator {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+  color: white;
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 0 12px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .card-header {
