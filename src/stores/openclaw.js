@@ -513,6 +513,20 @@ export const useOpenClawStore = defineStore('openclaw', () => {
     }
   }
   
+  // 打开工作目录（浏览器限制下仅返回路径信息）
+  async function openWorkDir() {
+    if (!dirHandle) {
+      throw new Error('请先加载配置')
+    }
+    
+    // 浏览器环境下无法直接打开文件管理器
+    // 返回目录名称作为提示
+    return {
+      name: dirHandle.name,
+      message: '请手动打开工作目录'
+    }
+  }
+  
   // 导出配置
   function exportConfig() {
     return {
@@ -754,6 +768,7 @@ export const useOpenClawStore = defineStore('openclaw', () => {
     exportConfig,
     loadWorkDocs,
     readWorkDocFile,
+    openWorkDir,
     
     // 项目配置方法
     loadProjectConfigs,

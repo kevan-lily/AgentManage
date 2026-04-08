@@ -2,51 +2,124 @@
   <el-card class="document-tree-card">
     <template #header>
       <div class="card-header">
-        <span class="header-icon">📁</span>
-        <span class="header-title">工作文档</span>
-        <el-button text size="small" @click="loadDocuments" :loading="loading">
-          <el-icon><Refresh /></el-icon>
-        </el-button>
+        <div class="header-left">
+          <el-icon class="header-icon"><FolderOpened /></el-icon>
+          <span class="header-title">工作文档</span>
+          <el-tag size="small" type="info" class="stats-tag">
+            {{ stats.folders }} 目录 / {{ stats.files }} 文件
+          </el-tag>
+        </div>
+        <div class="header-actions">
+          <el-tooltip content="展开全部" placement="top">
+            <el-button text size="small" @click="expandAll">
+              <el-icon><ArrowDown /></el-icon>
+            </el-button>
+          </el-tooltip>
+          <el-tooltip content="折叠全部" placement="top">
+            <el-button text size="small" @click="collapseAll">
+              <el-icon><ArrowUp /></el-icon>
+            </el-button>
+          </el-tooltip>
+          <el-tooltip content="刷新" placement="top">
+            <el-button text size="small" @click="loadDocuments" :loading="loading">
+              <el-icon><Refresh /></el-icon>
+            </el-button>
+          </el-tooltip>
+        </div>
       </div>
     </template>
+    
+    <!-- 搜索栏 -->
+    <div class="search-bar">
+      <el-input
+        v-model="searchQuery"
+        placeholder="搜索文档..."
+        size="small"
+        clearable
+        :prefix-icon="Search"
+      />
+    </div>
     
     <div class="tree-container" v-loading="loading">
       <el-scrollbar height="100%">
         <div class="tree-content">
-          <template v-for="item in flatTree" :key="item.id">
+          <template v-for="item in filteredFlatTree" :key="item.id">
             <!-- 目录 -->
             <div 
               v-if="item.isDir" 
               class="tree-dir"
-              :style="{ paddingLeft: item.level * 12 + 'px' }"
+              :class="{ 'is-today': item.isToday, 'is-match': item.isMatch }"
+              :style="{ paddingLeft: item.level * 16 + 8 + 'px' }"
               @click="toggleDir(item)"
             >
-              <span class="dir-arrow" :class="{ expanded: item.expanded }">▶</span>
-              <span class="dir-icon">{{ item.expanded ? '📂' : '📁' }}</span>
-              <span class="dir-name">{{ item.label }}</span>
-              <span class="dir-count" v-if="item.fileCount">{{ item.fileCount }}</span>
+              <div class="dir-content">
+                <el-icon class="dir-arrow" :class="{ expanded: item.expanded }">
+                  <ArrowRight />
+                </el-icon>
+                <el-icon class="dir-icon" :class="{ 'today-icon': item.isToday }">
+                  <FolderOpened v-if="item.expanded" />
+                  <Folder v-else />
+                </el-icon>
+                <span class="dir-name" :class="{ 'today-text': item.isToday }">
+                  {{ item.label }}
+                  <span v-if="item.isToday" class="today-badge">今天</span>
+                </span>
+                <span class="dir-count" v-if="item.fileCount">{{ item.fileCount }}</span>
+              </div>
             </div>
             <!-- 文件 -->
             <div 
               v-if="!item.isDir && item.parentExpanded"
               class="tree-file"
-              :style="{ paddingLeft: item.level * 12 + 20 + 'px' }"
+              :class="{ 'is-match': item.isMatch }"
+              :style="{ paddingLeft: item.level * 16 + 28 + 'px' }"
               @click="openFile(item)"
             >
-              <span class="file-icon">📄</span>
-              <span class="file-name">{{ item.label }}</span>
+              <div class="file-content">
+                <el-icon class="file-icon" :class="getFileIconClass(item.label)">
+                  <Document v-if="isMarkdown(item.label)" />
+                  <DocumentCopy v-else-if="isText(item.label)" />
+                  <Picture v-else-if="isImage(item.label)" />
+                  <Files v-else />
+                </el-icon>
+                <span class="file-name" :title="item.label">{{ item.label }}</span>
+                <el-icon class="file-action"><View /></el-icon>
+              </div>
             </div>
           </template>
           
-          <el-empty v-if="flatTree.length === 0 && !loading" description="暂无文档" :image-size="50" />
+          <el-empty 
+            v-if="filteredFlatTree.length === 0 && !loading" 
+            description="暂无文档" 
+            :image-size="60"
+          >
+            <template #description>
+              <span class="empty-text">暂无文档</span>
+            </template>
+          </el-empty>
+          
+          <div v-if="searchQuery && filteredFlatTree.length === 0 && !loading" class="no-search-result">
+            <el-icon><Search /></el-icon>
+            <span>未找到匹配的文档</span>
+          </div>
         </div>
       </el-scrollbar>
     </div>
     
-    <!-- 统计 -->
-    <div class="stats-footer">
-      <span class="stat">📂 {{ stats.folders }} 个目录</span>
-      <span class="stat">📄 {{ stats.files }} 个文件</span>
+    <!-- 底部工具栏 -->
+    <div class="toolbar-footer">
+      <el-tooltip content="今日目录" placement="top">
+        <el-button text size="small" @click="scrollToToday">
+          <el-icon><Calendar /></el-icon>
+          <span>今天</span>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="打开工作目录" placement="top">
+        <el-button text size="small" @click="openWorkDir">
+          <el-icon><FolderOpened /></el-icon>
+          <span>打开目录</span>
+        </el-button>
+      </el-tooltip>
     </div>
     
     <!-- 预览弹窗 -->
@@ -57,19 +130,41 @@
       top="5vh"
       destroy-on-close
       class="preview-dialog"
+      :close-on-click-modal="true"
     >
       <el-scrollbar max-height="65vh">
         <div class="preview-content" v-html="renderedContent"></div>
       </el-scrollbar>
+      <template #footer>
+        <div class="preview-footer">
+          <span class="file-path">{{ previewPath }}</span>
+          <el-button @click="previewVisible = false">关闭</el-button>
+        </div>
+      </template>
     </el-dialog>
   </el-card>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { 
+  Refresh, 
+  ArrowRight, 
+  Folder, 
+  FolderOpened, 
+  Document, 
+  DocumentCopy, 
+  Picture, 
+  Files, 
+  View,
+  Search,
+  Calendar,
+  ArrowDown,
+  ArrowUp
+} from '@element-plus/icons-vue'
 import { marked } from 'marked'
 import { useOpenClawStore } from '../../stores/openclaw'
+import { ElMessage } from 'element-plus'
 
 const store = useOpenClawStore()
 
@@ -78,36 +173,63 @@ const treeData = ref([])
 const expandedDirs = ref(new Set())
 const previewVisible = ref(false)
 const previewTitle = ref('')
+const previewPath = ref('')
 const previewContent = ref('')
+const searchQuery = ref('')
 
 const stats = ref({
   folders: 0,
   files: 0
 })
 
-// 扁平化树结构
+// 获取今天的日期字符串
+const todayStr = computed(() => {
+  return new Date().toISOString().split('T')[0]
+})
+
+// 扁平化树结构（带搜索过滤）
 const flatTree = computed(() => {
   const result = []
   
-  function flatten(items, level = 0, parentExpanded = true) {
+  function flatten(items, level = 0, parentExpanded = true, parentMatch = false) {
     for (const item of items) {
       const isExpanded = expandedDirs.value.has(item.id)
+      const isToday = item.isDir && item.label === todayStr.value
+      const isMatch = parentMatch || (searchQuery.value && item.label.toLowerCase().includes(searchQuery.value.toLowerCase()))
       
       result.push({
         ...item,
         level,
         expanded: isExpanded,
-        parentExpanded
+        parentExpanded,
+        isToday,
+        isMatch: isMatch && searchQuery.value
       })
       
       if (item.isDir && item.children && isExpanded) {
-        flatten(item.children, level + 1, true)
+        flatten(item.children, level + 1, true, isMatch)
       }
     }
   }
   
   flatten(treeData.value)
   return result
+})
+
+// 过滤后的树（搜索时显示所有匹配项）
+const filteredFlatTree = computed(() => {
+  if (!searchQuery.value) {
+    return flatTree.value
+  }
+  
+  // 搜索时显示所有匹配项及其父级
+  return flatTree.value.filter(item => {
+    const matches = item.label.toLowerCase().includes(searchQuery.value.toLowerCase())
+    const hasVisibleChildren = item.isDir && item.children?.some(child => 
+      child.label.toLowerCase().includes(searchQuery.value.toLowerCase())
+    )
+    return matches || hasVisibleChildren || item.parentExpanded
+  })
 })
 
 // 切换目录展开
@@ -120,13 +242,68 @@ function toggleDir(item) {
   expandedDirs.value = new Set(expandedDirs.value)
 }
 
+// 展开全部
+function expandAll() {
+  function addAllDirs(items) {
+    for (const item of items) {
+      if (item.isDir) {
+        expandedDirs.value.add(item.id)
+        if (item.children) {
+          addAllDirs(item.children)
+        }
+      }
+    }
+  }
+  addAllDirs(treeData.value)
+  expandedDirs.value = new Set(expandedDirs.value)
+}
+
+// 折叠全部
+function collapseAll() {
+  expandedDirs.value.clear()
+}
+
+// 滚动到今天
+function scrollToToday() {
+  // 展开今天
+  expandedDirs.value.add(todayStr.value)
+  expandedDirs.value = new Set(expandedDirs.value)
+  
+  nextTick(() => {
+    const todayEl = document.querySelector('.is-today')
+    if (todayEl) {
+      todayEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      todayEl.classList.add('highlight-pulse')
+      setTimeout(() => todayEl.classList.remove('highlight-pulse'), 2000)
+    } else {
+      ElMessage.info('未找到今日目录')
+    }
+  })
+}
+
+// 打开工作目录
+async function openWorkDir() {
+  try {
+    await store.openWorkDir()
+  } catch (err) {
+    ElMessage.warning('无法打开工作目录')
+  }
+}
+
 // 加载文档
 async function loadDocuments() {
   loading.value = true
   
   try {
-    // 读取实际目录
-    const docs = await store.loadWorkDocs()
+    // 读取实际目录（如果有配置）
+    let docs = null
+    if (store.loaded) {
+      try {
+        docs = await store.loadWorkDocs()
+      } catch (e) {
+        console.warn('无法加载实际工作文档:', e)
+      }
+    }
     
     if (docs && Object.keys(docs).length > 0) {
       const result = buildTreeFromDocs(docs)
@@ -139,11 +316,19 @@ async function loadDocuments() {
       stats.value = result.stats
     }
     
-    // 默认展开最近两天
-    const today = new Date().toISOString().split('T')[0]
-    const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
+    // 默认只展开当天目录
+    expandedDirs.value.clear()
+    const today = todayStr.value
     expandedDirs.value.add(today)
-    expandedDirs.value.add(yesterday)
+    
+    // 高亮今天的目录
+    nextTick(() => {
+      const todayEl = document.querySelector('.is-today')
+      if (todayEl) {
+        todayEl.classList.add('highlight-pulse')
+        setTimeout(() => todayEl.classList.remove('highlight-pulse'), 2000)
+      }
+    })
   } catch (err) {
     console.error('加载文档失败:', err)
   } finally {
@@ -226,6 +411,7 @@ function generateStaticData() {
   
   // 日期目录
   const dateDirs = [
+    { name: '2026-04-08', files: ['工作日报.md', '系统优化方案.md'] },
     { name: '2026-04-02', files: ['系统增强功能测试报告.md'] },
     { name: '2026-04-01', files: [
       'claw-code提示词与运行机制详解.md',
@@ -292,10 +478,31 @@ function generateStaticData() {
   return { tree, stats: { folders: dateDirs.length, files: totalFiles } }
 }
 
+// 文件类型判断
+function isMarkdown(filename) {
+  return filename.endsWith('.md')
+}
+
+function isText(filename) {
+  return /\.(txt|json|js|ts|vue|py|java|go|rs|cpp|c|h|sql|yaml|yml|xml|sh|bash|zsh)$/.test(filename)
+}
+
+function isImage(filename) {
+  return /\.(png|jpg|jpeg|gif|svg|webp|bmp|ico)$/.test(filename)
+}
+
+function getFileIconClass(filename) {
+  if (isMarkdown(filename)) return 'md-icon'
+  if (isText(filename)) return 'text-icon'
+  if (isImage(filename)) return 'img-icon'
+  return 'file-icon'
+}
+
 // 打开文件
 async function openFile(item) {
   previewVisible.value = true
   previewTitle.value = item.label
+  previewPath.value = item.path
   previewContent.value = '加载中...'
   
   try {
@@ -339,6 +546,13 @@ onMounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.document-tree-card :deep(.el-card__header) {
+  padding: 0;
+  border-bottom: 1px solid #e5e7eb;
 }
 
 .document-tree-card :deep(.el-card__body) {
@@ -352,166 +566,353 @@ onMounted(() => {
 .card-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 14px 16px;
-  border-bottom: 1px solid #f3f4f6;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .header-icon {
-  font-size: 16px;
+  font-size: 18px;
+  color: #3b82f6;
 }
 
 .header-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1f2937;
-  flex: 1;
+  color: #1e293b;
+}
+
+.stats-tag {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.header-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.header-actions :deep(.el-button) {
+  padding: 6px;
+  height: 28px;
+  width: 28px;
+}
+
+/* 搜索栏 */
+.search-bar {
+  padding: 10px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  background: #fafbfc;
+}
+
+.search-bar :deep(.el-input__wrapper) {
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.05);
 }
 
 .tree-container {
   flex: 1;
   overflow: hidden;
-  padding: 8px 0;
-  max-height: 350px;
+  max-height: 300px;
 }
 
 .tree-content {
-  padding: 0 8px;
+  padding: 6px 8px;
 }
 
+/* 目录样式 */
 .tree-dir {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s;
-  margin-bottom: 1px;
+  transition: all 0.2s ease;
+  margin-bottom: 2px;
+  user-select: none;
 }
 
 .tree-dir:hover {
-  background: #f3f4f6;
+  background: #f1f5f9;
+}
+
+.tree-dir.is-today {
+  background: linear-gradient(90deg, #eff6ff 0%, #f0f9ff 100%);
+  border: 1px solid #bfdbfe;
+}
+
+.tree-dir.is-today:hover {
+  background: linear-gradient(90deg, #dbeafe 0%, #e0f2fe 100%);
+}
+
+.tree-dir.is-match {
+  background: #fef3c7;
+}
+
+.dir-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
 }
 
 .dir-arrow {
-  font-size: 8px;
-  color: #9ca3af;
-  transition: transform 0.2s;
-  width: 10px;
+  font-size: 12px;
+  color: #94a3b8;
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
 }
 
 .dir-arrow.expanded {
   transform: rotate(90deg);
+  color: #3b82f6;
 }
 
 .dir-icon {
-  font-size: 13px;
+  font-size: 16px;
+  color: #f59e0b;
+  flex-shrink: 0;
+}
+
+.dir-icon.today-icon {
+  color: #3b82f6;
 }
 
 .dir-name {
   flex: 1;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  color: #374151;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dir-name.today-text {
+  color: #1e40af;
+  font-weight: 600;
+}
+
+.today-badge {
+  font-size: 10px;
+  color: #3b82f6;
+  background: #dbeafe;
+  padding: 2px 6px;
+  border-radius: 10px;
+  font-weight: 600;
 }
 
 .dir-count {
-  font-size: 10px;
-  color: #9ca3af;
-  background: #f3f4f6;
-  padding: 1px 5px;
-  border-radius: 8px;
+  font-size: 11px;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 500;
 }
 
+/* 文件样式 */
 .tree-file {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.2s ease;
   margin-bottom: 1px;
+  user-select: none;
 }
 
 .tree-file:hover {
-  background: #eff6ff;
+  background: #f0f9ff;
+}
+
+.tree-file:hover .file-action {
+  opacity: 1;
+}
+
+.tree-file.is-match {
+  background: #fef3c7;
+}
+
+.file-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
 }
 
 .file-icon {
-  font-size: 12px;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.file-icon.md-icon {
+  color: #3b82f6;
+}
+
+.file-icon.text-icon {
+  color: #10b981;
+}
+
+.file-icon.img-icon {
+  color: #8b5cf6;
+}
+
+.file-icon.file-icon {
+  color: #64748b;
 }
 
 .file-name {
   flex: 1;
-  font-size: 11px;
-  color: #6b7280;
+  font-size: 12px;
+  color: #475569;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.stats-footer {
-  display: flex;
-  justify-content: center;
-  gap: 20px;
-  padding: 10px 16px;
-  border-top: 1px solid #f3f4f6;
-  background: #fafafa;
+.file-action {
+  font-size: 14px;
+  color: #3b82f6;
+  opacity: 0;
+  transition: opacity 0.2s;
 }
 
-.stat {
-  font-size: 11px;
-  color: #9ca3af;
+/* 底部工具栏 */
+.toolbar-footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-top: 1px solid #f1f5f9;
+  background: #fafbfc;
+}
+
+.toolbar-footer :deep(.el-button) {
+  color: #64748b;
+  font-size: 12px;
+  padding: 5px 10px;
+}
+
+.toolbar-footer :deep(.el-button:hover) {
+  color: #3b82f6;
+  background: #eff6ff;
+}
+
+.toolbar-footer :deep(.el-icon) {
+  margin-right: 4px;
+}
+
+/* 空状态 */
+.empty-text {
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.no-search-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 20px;
+  color: #94a3b8;
+  font-size: 13px;
+  gap: 8px;
+}
+
+.no-search-result .el-icon {
+  font-size: 24px;
+}
+
+/* 高亮动画 */
+@keyframes pulse {
+  0%, 100% { 
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4);
+    background: linear-gradient(90deg, #eff6ff 0%, #f0f9ff 100%);
+  }
+  50% { 
+    box-shadow: 0 0 0 6px rgba(59, 130, 246, 0);
+    background: linear-gradient(90deg, #dbeafe 0%, #e0f2fe 100%);
+  }
+}
+
+.highlight-pulse {
+  animation: pulse 1s ease-in-out 2;
 }
 
 /* 预览弹窗 */
-:deep(.preview-dialog) {
+.preview-dialog :deep(.el-dialog) {
   border-radius: 12px;
+  overflow: hidden;
 }
 
-:deep(.preview-dialog .el-dialog__header) {
-  border-bottom: 1px solid #f3f4f6;
-  padding: 14px 20px;
+.preview-dialog :deep(.el-dialog__header) {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 16px 20px;
   margin: 0;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
 }
 
-:deep(.preview-dialog .el-dialog__title) {
+.preview-dialog :deep(.el-dialog__title) {
   font-weight: 600;
   font-size: 15px;
+  color: #1e293b;
 }
 
-:deep(.preview-dialog .el-dialog__body) {
+.preview-dialog :deep(.el-dialog__body) {
   padding: 0;
+}
+
+.preview-dialog :deep(.el-dialog__footer) {
+  border-top: 1px solid #e5e7eb;
+  padding: 12px 20px;
+  background: #fafbfc;
+}
+
+.preview-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.file-path {
+  font-size: 12px;
+  color: #94a3b8;
 }
 
 .preview-content {
   padding: 24px;
   font-size: 14px;
   line-height: 1.8;
-  color: #1f2937;
+  color: #1e293b;
 }
 
 .preview-content :deep(.md-h1) {
-  font-size: 24px;
-  margin: 0 0 16px 0;
+  font-size: 26px;
+  margin: 0 0 20px 0;
   padding-bottom: 12px;
-  border-bottom: 2px solid #e5e7eb;
-  color: #1f2937;
+  border-bottom: 2px solid #e2e8f0;
+  color: #0f172a;
+  font-weight: 700;
 }
 
 .preview-content :deep(.md-h2) {
-  font-size: 18px;
-  margin: 24px 0 12px 0;
+  font-size: 20px;
+  margin: 28px 0 14px 0;
   color: #3b82f6;
   padding-left: 12px;
   border-left: 4px solid #3b82f6;
+  font-weight: 600;
 }
 
 .preview-content :deep(.md-h3) {
   font-size: 16px;
   margin: 20px 0 10px 0;
+  color: #475569;
+  font-weight: 600;
+}
+
+.preview-content :deep(p) {
+  margin: 12px 0;
 }
 
 .preview-content :deep(ul), .preview-content :deep(ol) {
@@ -520,20 +921,21 @@ onMounted(() => {
 }
 
 .preview-content :deep(li) {
-  margin: 4px 0;
+  margin: 6px 0;
 }
 
 .preview-content :deep(code) {
-  background: #f3f4f6;
+  background: #f1f5f9;
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 13px;
-  font-family: 'Monaco', 'Menlo', monospace;
+  font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
+  color: #e11d48;
 }
 
 .preview-content :deep(pre) {
-  background: #1f2937;
-  color: #e5e7eb;
+  background: #1e293b;
+  color: #e2e8f0;
   padding: 16px;
   border-radius: 8px;
   overflow-x: auto;
@@ -559,22 +961,43 @@ onMounted(() => {
   width: 100%;
   border-collapse: collapse;
   margin: 16px 0;
+  border-radius: 8px;
+  overflow: hidden;
 }
 
 .preview-content :deep(th), .preview-content :deep(td) {
-  border: 1px solid #e5e7eb;
-  padding: 8px 12px;
+  border: 1px solid #e2e8f0;
+  padding: 10px 14px;
   text-align: left;
 }
 
 .preview-content :deep(th) {
-  background: #f9fafb;
+  background: #f8fafc;
   font-weight: 600;
+  color: #475569;
+}
+
+.preview-content :deep(tr:nth-child(even)) {
+  background: #fafbfc;
 }
 
 .preview-content :deep(hr) {
   border: none;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid #e2e8f0;
   margin: 24px 0;
+}
+
+.preview-content :deep(a) {
+  color: #3b82f6;
+  text-decoration: none;
+}
+
+.preview-content :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.preview-content :deep(strong) {
+  color: #0f172a;
+  font-weight: 600;
 }
 </style>

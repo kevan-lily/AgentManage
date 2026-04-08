@@ -8,8 +8,13 @@
       </el-button>
     </el-empty>
     
+    <!-- 工作文档预览（无配置时显示示例数据） -->
+    <div v-if="!openclawStore.loaded" class="doc-preview-row">
+      <DocumentTree ref="documentTreeRef" />
+    </div>
+    
     <!-- 已加载状态 -->
-    <template v-else>
+    <template v-if="openclawStore.loaded">
       <!-- 第一行：今日任务统计 -->
       <div class="task-row">
         <TodayOverview ref="todayOverviewRef" />
@@ -176,6 +181,14 @@ onUnmounted(() => {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* 文档预览行 */
+.doc-preview-row {
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  min-height: 400px;
 }
 
 /* 响应式 */
