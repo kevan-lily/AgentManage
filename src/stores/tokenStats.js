@@ -35,7 +35,6 @@ export const useTokenStatsStore = defineStore('tokenStats', () => {
 
   // 最近 7 天统计（从 sessions 计算）
   const recentDays = computed(() => {
-    // 简化：返回最近 7 个有数据的日期
     return dailyStats.value.slice(0, 7).reverse()
   })
 
@@ -69,6 +68,7 @@ export const useTokenStatsStore = defineStore('tokenStats', () => {
       // 检查是否已加载配置
       if (!openclawStore.loaded) {
         statsError.value = '请先加载配置目录'
+        statsLoading.value = false
         return
       }
 
@@ -76,6 +76,7 @@ export const useTokenStatsStore = defineStore('tokenStats', () => {
       const dirHandle = openclawStore.getDirHandle()
       if (!dirHandle) {
         statsError.value = '无法访问配置目录'
+        statsLoading.value = false
         return
       }
 
@@ -89,11 +90,18 @@ export const useTokenStatsStore = defineStore('tokenStats', () => {
         const content = await file.text()
         const data = JSON.parse(content)
         
-        allSessions.value = data.sessions || []
+        // sessions.json 是对象格式：{ "agent:main:xxx": { ... }, ... }
+        // 转换为数组
+        const sessionsArray = Object.entries(data || {}).map(([key, session]) => ({
+          key,
+          ...session
+        }))
+        
+        allSessions.value = sessionsArray
         
         // 按更新时间排序，获取最新会话
         if (allSessions.value.length > 0) {
-          const sorted = [...allSessions.value].sort((a, b) => b.updatedAt - a.updatedAt)
+          const sorted = [...allSessions.value].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
           currentSession.value = sorted[0]
         }
         
@@ -124,20 +132,21 @@ export const useTokenStatsStore = defineStore('tokenStats', () => {
     let totalTokens = 0
     
     allSessions.value.forEach(session => {
-      if (session.updatedAt) {
-        const date = new Date(session.updatedAt).toISOString().split('T')[0]
+      const timestamp = session.updatedAt
+      if (timestamp) {
+        const date = new Date(timestamp).toISOString().split('T')[0]
         if (!byDate.has(date)) {
           byDate.set(date, { date, input: 0, output: 0, totalTokens: 0, count: 0 })
         }
         const dayData = byDate.get(date)
         dayData.input += session.inputTokens || 0
         dayData.output += session.outputTokens || 0
-        dayData.totalTokens += session.totalTokens || 0
+        dayData.totalTokens += session.totalTokens || session.inputTokens || 0
         dayData.count++
         
         totalInput += session.inputTokens || 0
         totalOutput += session.outputTokens || 0
-        totalTokens += session.totalTokens || 0
+        totalTokens += session.totalTokens || session.inputTokens || 0
       }
     })
     
