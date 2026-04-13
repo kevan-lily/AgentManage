@@ -27,7 +27,12 @@
         <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
       </div>
       
-      <!-- 第三行：快捷操作 -->
+      <!-- 第三行：Token 统计 -->
+      <div class="token-row">
+        <TokenStats ref="tokenStatsRef" />
+      </div>
+      
+      <!-- 第四行：快捷操作 -->
       <div class="bottom-row">
         <QuickActions ref="quickActionsRef" />
       </div>
@@ -50,6 +55,7 @@ import QuickActions from './QuickActions.vue'
 import TodayOverview from './TodayOverview.vue'
 import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
+import TokenStats from './TokenStats.vue'
 
 const openclawStore = useOpenClawStore()
 const emit = defineEmits(['load'])
@@ -60,6 +66,7 @@ const documentTreeRef = ref(null)
 const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
+const tokenStatsRef = ref(null)
 const countdown = ref(30)
 let refreshTimer = null
 
@@ -92,7 +99,10 @@ function refreshAllComponents() {
   if (documentTreeRef.value?.loadDocuments) {
     documentTreeRef.value.loadDocuments()
   }
-  // 刷新工作轨迹（响应式数据会自动更新）
+  // 刷新 Token 统计
+  if (tokenStatsRef.value?.refresh) {
+    tokenStatsRef.value.refresh()
+  }
   // 刷新快捷操作（最近访问等）
   if (quickActionsRef.value?.loadRecentItems) {
     quickActionsRef.value.loadRecentItems()
@@ -151,7 +161,12 @@ onUnmounted(() => {
   min-height: 480px;
 }
 
-/* 第三行：快捷操作 */
+/* 第三行：Token 统计 */
+.token-row {
+  width: 100%;
+}
+
+/* 第四行：快捷操作 */
 .bottom-row {
   width: 100%;
 }
