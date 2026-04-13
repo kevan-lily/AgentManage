@@ -144,11 +144,11 @@ onUnmounted(() => {
 }
 
 .project-stats-widget {
-  min-height: 300px;
+  min-height: 480px;
 }
 
 .doc-widget, .timeline-widget {
-  min-height: 300px;
+  min-height: 480px;
 }
 
 /* 第三行：快捷操作 */
