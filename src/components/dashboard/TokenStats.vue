@@ -37,6 +37,9 @@
           <span class="session-label">当前会话</span>
           <span class="model-badge">{{ currentSessionUsage.model }}</span>
         </div>
+        <div class="session-name" :title="currentSession.key">
+          {{ getSessionDisplayName(currentSession.key) }}
+        </div>
         <el-progress 
           :percentage="currentSessionUsage.percent"
           :stroke-width="10"
@@ -130,6 +133,40 @@ const recentDays = computed(() => tokenStatsStore.recentDays)
 // Methods
 const refresh = () => tokenStatsStore.refresh()
 
+// 获取会话显示名称
+function getSessionDisplayName(key) {
+  if (!key) return '未知会话'
+  
+  // key 格式: agent:main:channel:type:id 或 agent:main:main
+  const parts = key.split(':')
+  
+  if (parts.length === 3 && parts[2] === 'main') {
+    return '本地调试会话'
+  }
+  
+  // 提取渠道和类型
+  const channel = parts[2] || ''
+  const chatType = parts[3] || ''
+  
+  if (channel === 'openclaw-weixin') {
+    return '微信会话'
+  }
+  if (channel === 'feishu') {
+    return chatType === 'direct' ? '飞书私聊' : '飞书群聊'
+  }
+  if (channel === 'telegram') {
+    return 'Telegram'
+  }
+  
+  // 截取最后一段作为短名称
+  const lastPart = parts[parts.length - 1]
+  if (lastPart && lastPart.length > 20) {
+    return lastPart.substring(0, 20) + '...'
+  }
+  
+  return lastPart || key
+}
+
 // Token 数量格式化
 function formatTokens(num) {
   if (!num) return '0'
@@ -215,7 +252,7 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 
 .session-label {
@@ -231,6 +268,15 @@ onMounted(() => {
   padding: 2px 8px;
   border-radius: 4px;
   font-weight: 500;
+}
+
+.session-name {
+  font-size: 12px;
+  color: #6b7280;
+  margin-bottom: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .session-progress {
