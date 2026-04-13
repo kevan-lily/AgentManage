@@ -1,109 +1,336 @@
 <template>
   <div id="app">
     <el-container class="app-container">
-      <!-- 侧边栏 -->
-      <el-aside width="220px" class="sidebar">
-        <div class="logo">
-          <span class="logo-icon">🤖</span>
-          <span class="logo-text">管理中心</span>
+      <!-- 浮动工具栏 -->
+      <nav class="dock-nav">
+        <!-- Logo -->
+        <div class="dock-logo">
+          <div class="logo-mark">
+            <div class="logo-ring"></div>
+            <div class="logo-core"></div>
+          </div>
         </div>
-        <el-menu
-          :default-active="activeMenu"
-          class="sidebar-menu"
-          background-color="transparent"
-          text-color="rgba(255, 255, 255, 0.85)"
-          active-text-color="#409eff"
-          :unique-opened="true"
-          @select="handleMenuSelect"
-        >
-          <el-menu-item index="dashboard">
-            <el-icon><House /></el-icon>
-            <span>仪表盘</span>
-          </el-menu-item>
-          
-          <el-sub-menu index="identity">
-            <template #title>
+
+        <!-- 菜单项 -->
+        <div class="dock-menu">
+          <!-- 仪表盘 -->
+          <div
+            class="dock-item"
+            :class="{ active: activeMenu === 'dashboard' }"
+            @click="navigateTo('dashboard')"
+            @mouseenter="showTooltip('dashboard')"
+            @mouseleave="hideTooltip"
+          >
+            <div class="dock-icon">
+              <el-icon><House /></el-icon>
+            </div>
+            <transition name="fade">
+              <div v-if="tooltipTarget === 'dashboard'" class="dock-tooltip">
+                仪表盘
+              </div>
+            </transition>
+          </div>
+
+          <!-- 身份管理 -->
+          <div
+            class="dock-item has-children"
+            :class="{ active: ['soul', 'user'].includes(activeMenu), expanded: hoveredMenu === 'identity' }"
+            @mouseenter="showBubble('identity')"
+            @mouseleave="scheduleHideBubble"
+          >
+            <div class="dock-icon">
               <el-icon><User /></el-icon>
-              <span>身份管理</span>
-            </template>
-            <el-menu-item index="soul">角色设定</el-menu-item>
-            <el-menu-item index="user">用户信息</el-menu-item>
-          </el-sub-menu>
-          
-          <el-sub-menu index="memory">
-            <template #title>
+            </div>
+            <transition name="bubble">
+              <div v-if="hoveredMenu === 'identity'" class="dock-bubble"
+                @mouseenter="cancelHideBubble"
+                @mouseleave="scheduleHideBubble"
+              >
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'soul' }"
+                  @click="navigateTo('soul')"
+                >
+                  <el-icon><Avatar /></el-icon>
+                  <span>角色设定</span>
+                </div>
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'user' }"
+                  @click="navigateTo('user')"
+                >
+                  <el-icon><UserFilled /></el-icon>
+                  <span>用户信息</span>
+                </div>
+              </div>
+            </transition>
+            <transition name="fade">
+              <div v-if="hoveredMenu === null && tooltipTarget === 'identity'" class="dock-tooltip">
+                身份管理
+              </div>
+            </transition>
+          </div>
+
+          <!-- 记忆管理 -->
+          <div
+            class="dock-item has-children"
+            :class="{ active: ['memory-long', 'memory-daily'].includes(activeMenu), expanded: hoveredMenu === 'memory' }"
+            @mouseenter="showBubble('memory')"
+            @mouseleave="scheduleHideBubble"
+          >
+            <div class="dock-icon">
               <el-icon><Document /></el-icon>
-              <span>记忆管理</span>
-            </template>
-            <el-menu-item index="memory-long">长期记忆</el-menu-item>
-            <el-menu-item index="memory-daily">每日笔记</el-menu-item>
-          </el-sub-menu>
-          
-          <el-sub-menu index="tools">
-            <template #title>
+            </div>
+            <transition name="bubble">
+              <div v-if="hoveredMenu === 'memory'" class="dock-bubble"
+                @mouseenter="cancelHideBubble"
+                @mouseleave="scheduleHideBubble"
+              >
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'memory-long' }"
+                  @click="navigateTo('memory-long')"
+                >
+                  <el-icon><Notebook /></el-icon>
+                  <span>长期记忆</span>
+                </div>
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'memory-daily' }"
+                  @click="navigateTo('memory-daily')"
+                >
+                  <el-icon><Calendar /></el-icon>
+                  <span>每日笔记</span>
+                </div>
+              </div>
+            </transition>
+            <transition name="fade">
+              <div v-if="hoveredMenu === null && tooltipTarget === 'memory'" class="dock-tooltip">
+                记忆管理
+              </div>
+            </transition>
+          </div>
+
+          <!-- 工具管理 -->
+          <div
+            class="dock-item has-children"
+            :class="{ active: ['skills', 'scripts', 'permissions'].includes(activeMenu), expanded: hoveredMenu === 'tools' }"
+            @mouseenter="showBubble('tools')"
+            @mouseleave="scheduleHideBubble"
+          >
+            <div class="dock-icon">
               <el-icon><Tools /></el-icon>
-              <span>工具管理</span>
-            </template>
-            <el-menu-item index="skills">Skills 技能</el-menu-item>
-            <el-menu-item index="scripts">脚本工具</el-menu-item>
-            <el-menu-item index="permissions">权限配置</el-menu-item>
-          </el-sub-menu>
-          
-          <el-sub-menu index="config">
-            <template #title>
+            </div>
+            <transition name="bubble">
+              <div v-if="hoveredMenu === 'tools'" class="dock-bubble"
+                @mouseenter="cancelHideBubble"
+                @mouseleave="scheduleHideBubble"
+              >
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'skills' }"
+                  @click="navigateTo('skills')"
+                >
+                  <el-icon><MagicStick /></el-icon>
+                  <span>Skills 技能</span>
+                </div>
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'scripts' }"
+                  @click="navigateTo('scripts')"
+                >
+                  <el-icon><DocumentCopy /></el-icon>
+                  <span>脚本工具</span>
+                </div>
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'permissions' }"
+                  @click="navigateTo('permissions')"
+                >
+                  <el-icon><Lock /></el-icon>
+                  <span>权限配置</span>
+                </div>
+              </div>
+            </transition>
+            <transition name="fade">
+              <div v-if="hoveredMenu === null && tooltipTarget === 'tools'" class="dock-tooltip">
+                工具管理
+              </div>
+            </transition>
+          </div>
+
+          <!-- 配置管理 -->
+          <div
+            class="dock-item has-children"
+            :class="{ active: ['config-basic', 'config-models', 'config-agents', 'config-channels'].includes(activeMenu), expanded: hoveredMenu === 'config' }"
+            @mouseenter="showBubble('config')"
+            @mouseleave="scheduleHideBubble"
+          >
+            <div class="dock-icon">
               <el-icon><Setting /></el-icon>
-              <span>配置管理</span>
-            </template>
-            <el-menu-item index="config-basic">基本配置</el-menu-item>
-            <el-menu-item index="config-models">模型配置</el-menu-item>
-            <el-menu-item index="config-agents">Agent 配置</el-menu-item>
-            <el-menu-item index="config-channels">通道配置</el-menu-item>
-          </el-sub-menu>
-          
-          <el-menu-item index="project">
-            <el-icon><FolderOpened /></el-icon>
-            <span>项目配置</span>
-          </el-menu-item>
-          
-          <el-menu-item index="import-export">
-            <el-icon><Download /></el-icon>
-            <span>导入导出</span>
-          </el-menu-item>
-        </el-menu>
-      </el-aside>
-      
+            </div>
+            <transition name="bubble">
+              <div v-if="hoveredMenu === 'config'" class="dock-bubble"
+                @mouseenter="cancelHideBubble"
+                @mouseleave="scheduleHideBubble"
+              >
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'config-basic' }"
+                  @click="navigateTo('config-basic')"
+                >
+                  <el-icon><Operation /></el-icon>
+                  <span>基本配置</span>
+                </div>
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'config-models' }"
+                  @click="navigateTo('config-models')"
+                >
+                  <el-icon><Cpu /></el-icon>
+                  <span>模型配置</span>
+                </div>
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'config-agents' }"
+                  @click="navigateTo('config-agents')"
+                >
+                  <el-icon><Avatar /></el-icon>
+                  <span>Agent 配置</span>
+                </div>
+                <div
+                  class="bubble-item"
+                  :class="{ active: activeMenu === 'config-channels' }"
+                  @click="navigateTo('config-channels')"
+                >
+                  <el-icon><Connection /></el-icon>
+                  <span>通道配置</span>
+                </div>
+              </div>
+            </transition>
+            <transition name="fade">
+              <div v-if="hoveredMenu === null && tooltipTarget === 'config'" class="dock-tooltip">
+                配置管理
+              </div>
+            </transition>
+          </div>
+
+          <!-- 项目配置 -->
+          <div
+            class="dock-item"
+            :class="{ active: activeMenu.startsWith('project') }"
+            @click="navigateTo('project')"
+            @mouseenter="showTooltip('project')"
+            @mouseleave="hideTooltip"
+          >
+            <div class="dock-icon">
+              <el-icon><FolderOpened /></el-icon>
+            </div>
+            <transition name="fade">
+              <div v-if="tooltipTarget === 'project'" class="dock-tooltip">
+                项目配置
+              </div>
+            </transition>
+          </div>
+
+          <!-- 导入导出 -->
+          <div
+            class="dock-item"
+            :class="{ active: activeMenu === 'import-export' }"
+            @click="navigateTo('import-export')"
+            @mouseenter="showTooltip('import-export')"
+            @mouseleave="hideTooltip"
+          >
+            <div class="dock-icon">
+              <el-icon><Download /></el-icon>
+            </div>
+            <transition name="fade">
+              <div v-if="tooltipTarget === 'import-export'" class="dock-tooltip">
+                导入导出
+              </div>
+            </transition>
+          </div>
+        </div>
+
+        <!-- 底部操作 -->
+        <div class="dock-actions">
+          <div
+            class="dock-item"
+            @click="loadOpenClaw"
+            :class="{ loading: loading }"
+            @mouseenter="showTooltip('load')"
+            @mouseleave="hideTooltip"
+          >
+            <div class="dock-icon">
+              <el-icon class="rotate" v-if="loading"><Loading /></el-icon>
+              <el-icon v-else><FolderOpened /></el-icon>
+            </div>
+            <transition name="fade">
+              <div v-if="tooltipTarget === 'load'" class="dock-tooltip">
+                {{ openclawStore.loaded ? '切换目录' : '加载配置' }}
+              </div>
+            </transition>
+          </div>
+
+          <div
+            class="dock-item"
+            @click="refreshData"
+            :class="{ disabled: !openclawStore.loaded }"
+            @mouseenter="showTooltip('refresh')"
+            @mouseleave="hideTooltip"
+          >
+            <div class="dock-icon">
+              <el-icon class="rotate" v-if="refreshing"><Loading /></el-icon>
+              <el-icon v-else><Refresh /></el-icon>
+            </div>
+            <transition name="fade">
+              <div v-if="tooltipTarget === 'refresh'" class="dock-tooltip">
+                刷新数据
+              </div>
+            </transition>
+          </div>
+
+          <div
+            class="dock-item save-btn"
+            @click="saveAll"
+            :class="{ disabled: !openclawStore.loaded }"
+            @mouseenter="showTooltip('save')"
+            @mouseleave="hideTooltip"
+          >
+            <div class="dock-icon">
+              <el-icon><DocumentChecked /></el-icon>
+            </div>
+            <transition name="fade">
+              <div v-if="tooltipTarget === 'save'" class="dock-tooltip">
+                保存配置
+              </div>
+            </transition>
+          </div>
+        </div>
+      </nav>
+
       <!-- 主内容区 -->
-      <el-container>
+      <el-container class="main-container">
         <el-header class="app-header">
           <div class="header-left">
-            <span class="page-title">{{ pageTitle }}</span>
+            <div class="breadcrumb">
+              <span class="breadcrumb-icon">{{ currentPage?.icon }}</span>
+              <span class="breadcrumb-title">{{ pageTitle }}</span>
+            </div>
           </div>
           <div class="header-right">
-            <el-button @click="loadOpenClaw" :loading="loading">
-              <el-icon><FolderOpened /></el-icon>
-              {{ openclawStore.loaded ? '切换目录' : '加载配置' }}
-            </el-button>
-            <el-button 
-              @click="refreshData" 
-              :disabled="!openclawStore.loaded"
-              :loading="refreshing"
-            >
-              <el-icon><Refresh /></el-icon>
-              刷新
-            </el-button>
-            <el-button 
-              type="primary" 
-              @click="saveAll" 
-              :disabled="!openclawStore.loaded"
-            >
-              <el-icon><DocumentChecked /></el-icon>
-              保存配置
-            </el-button>
+            <el-tag v-if="openclawStore.loaded" type="success" effect="dark" size="small">
+              已加载
+            </el-tag>
           </div>
         </el-header>
-        
+
         <el-main class="app-main">
-          <router-view />
+          <router-view v-slot="{ Component }">
+            <transition name="page" mode="out-in">
+              <component :is="Component" />
+            </transition>
+          </router-view>
         </el-main>
       </el-container>
     </el-container>
@@ -115,9 +342,12 @@ import { ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useOpenClawStore } from './stores/openclaw'
 import { ElMessage } from 'element-plus'
-import { 
-  House, User, Document, Tools, Setting, 
-  FolderOpened, Download, DocumentChecked, Refresh
+import {
+  House, User, Document, Tools, Setting,
+  FolderOpened, Download, DocumentChecked, Refresh,
+  Avatar, UserFilled, Notebook, Calendar,
+  MagicStick, DocumentCopy, Lock, Operation,
+  Cpu, Connection, Loading
 } from '@element-plus/icons-vue'
 
 const router = useRouter()
@@ -126,33 +356,82 @@ const openclawStore = useOpenClawStore()
 
 const loading = ref(false)
 const refreshing = ref(false)
+const hoveredMenu = ref(null)
+const tooltipTarget = ref(null)
 
 const activeMenu = computed(() => {
-  const path = route.path.replace('/', '') || 'dashboard'
-  return path
+  return route.path.replace('/', '') || 'dashboard'
 })
 
-const pageTitles = {
-  'dashboard': '仪表盘',
-  'soul': '角色设定',
-  'user': '用户信息',
-  'memory-long': '长期记忆',
-  'memory-daily': '每日笔记',
-  'skills': 'Skills 技能',
-  'scripts': '脚本工具',
-  'permissions': '权限配置',
-  'config-basic': '基本配置',
-  'config-models': '模型配置',
-  'config-agents': 'Agent 配置',
-  'config-channels': '通道配置',
-  'project': '项目配置',
-  'import-export': '导入导出'
+// Tooltip
+let tooltipTimer = null
+const showTooltip = (target) => {
+  clearTimeout(tooltipTimer)
+  tooltipTimer = setTimeout(() => {
+    tooltipTarget.value = target
+  }, 200)
 }
 
-const pageTitle = computed(() => pageTitles[activeMenu.value] || '管理中心')
+const hideTooltip = () => {
+  clearTimeout(tooltipTimer)
+  tooltipTarget.value = null
+}
 
-const handleMenuSelect = (index) => {
-  router.push(`/${index}`)
+// Bubble - 带延迟关闭，鼠标移到气泡上时取消关闭
+let bubbleTimer = null
+let hideBubbleTimer = null
+
+const showBubble = (target) => {
+  clearTimeout(hideBubbleTimer)
+  tooltipTarget.value = target
+  clearTimeout(bubbleTimer)
+  bubbleTimer = setTimeout(() => {
+    tooltipTarget.value = null
+    hoveredMenu.value = target
+  }, 300)
+}
+
+const scheduleHideBubble = () => {
+  clearTimeout(bubbleTimer)
+  hideBubbleTimer = setTimeout(() => {
+    hoveredMenu.value = null
+    tooltipTarget.value = null
+  }, 200)
+}
+
+const cancelHideBubble = () => {
+  clearTimeout(hideBubbleTimer)
+}
+
+const pageConfigs = {
+  'dashboard': { title: '仪表盘', icon: '🏠' },
+  'soul': { title: '角色设定', icon: '👤' },
+  'user': { title: '用户信息', icon: '👥' },
+  'memory-long': { title: '长期记忆', icon: '📚' },
+  'memory-daily': { title: '每日笔记', icon: '📅' },
+  'skills': { title: 'Skills 技能', icon: '✨' },
+  'scripts': { title: '脚本工具', icon: '📜' },
+  'permissions': { title: '权限配置', icon: '🔒' },
+  'config-basic': { title: '基本配置', icon: '⚙️' },
+  'config-models': { title: '模型配置', icon: '🤖' },
+  'config-agents': { title: 'Agent 配置', icon: '🎭' },
+  'config-channels': { title: '通道配置', icon: '📡' },
+  'project': { title: '项目配置', icon: '📁' },
+  'import-export': { title: '导入导出', icon: '💾' }
+}
+
+const currentPage = computed(() => {
+  const key = activeMenu.value.startsWith('project/') ? 'project' : activeMenu.value
+  return pageConfigs[key] || { title: '管理中心', icon: '🤖' }
+})
+
+const pageTitle = computed(() => currentPage.value?.title || '管理中心')
+
+const navigateTo = (path) => {
+  router.push(`/${path}`)
+  hoveredMenu.value = null
+  tooltipTarget.value = null
+  clearTimeout(hideBubbleTimer)
 }
 
 const loadOpenClaw = async () => {
@@ -170,6 +449,7 @@ const loadOpenClaw = async () => {
 }
 
 const refreshData = async () => {
+  if (!openclawStore.loaded) return
   refreshing.value = true
   try {
     await openclawStore.loadWorkspaceFiles()
@@ -182,6 +462,7 @@ const refreshData = async () => {
 }
 
 const saveAll = async () => {
+  if (!openclawStore.loaded) return
   try {
     await openclawStore.saveConfig(openclawStore.config)
     ElMessage.success('保存成功')
@@ -212,77 +493,260 @@ body {
   height: 100%;
 }
 
-.sidebar {
-  background: linear-gradient(180deg, #1a1a2e 0%, #16213e 100%);
-  color: #fff;
-  overflow-y: auto;
+/* ========== 浮动工具栏 ========== */
+.dock-nav {
+  width: 64px;
+  background: linear-gradient(180deg, #0d0d0d 0%, #1a1a2e 50%, #16213e 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0;
+  position: relative;
+  z-index: 100;
 }
 
-.logo {
-  height: 60px;
+/* ========== Logo - 几何风格 ========== */
+.dock-logo {
   display: flex;
   align-items: center;
   justify-content: center;
+  height: 48px;
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.logo-mark {
+  position: relative;
+  width: 32px;
+  height: 32px;
+}
+
+.logo-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background: linear-gradient(135deg, #409eff, #67c23a) border-box;
+  -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: logo-spin 8s linear infinite;
+}
+
+@keyframes logo-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.logo-core {
+  position: absolute;
+  inset: 6px;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #409eff, #a855f7);
+  opacity: 0.9;
+}
+
+/* 菜单容器 */
+.dock-menu {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 0 8px;
+}
+
+/* 菜单项 */
+.dock-item {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 12px;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dock-icon {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dock-icon .el-icon {
+  font-size: 20px;
+  color: rgba(255, 255, 255, 0.7);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 悬停效果 */
+.dock-item:hover .dock-icon {
+  transform: scale(1.15);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dock-item:hover .dock-icon .el-icon {
+  color: #fff;
+  transform: scale(1.1);
+}
+
+/* 活跃状态 */
+.dock-item.active .dock-icon {
+  background: linear-gradient(135deg, rgba(64, 158, 255, 0.3), rgba(102, 177, 255, 0.2));
+  box-shadow: 0 0 20px rgba(64, 158, 255, 0.3), inset 0 0 0 1px rgba(64, 158, 255, 0.4);
+}
+
+.dock-item.active .dock-icon .el-icon {
+  color: #409eff;
+}
+
+.dock-item.active::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 24px;
+  background: linear-gradient(180deg, #409eff, #67c23a);
+  border-radius: 0 4px 4px 0;
+}
+
+/* 工具提示 */
+.dock-tooltip {
+  position: absolute;
+  left: 56px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(0, 0, 0, 0.9);
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  z-index: 200;
+}
+
+.dock-tooltip::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 5px solid transparent;
+  border-right-color: rgba(0, 0, 0, 0.9);
+}
+
+/* 浮动气泡菜单 */
+.dock-bubble {
+  position: absolute;
+  left: 56px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(20, 20, 30, 0.96);
+  backdrop-filter: blur(24px);
+  border-radius: 12px;
+  padding: 6px;
+  min-width: 140px;
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  z-index: 200;
+}
+
+.bubble-item {
+  display: flex;
+  align-items: center;
   gap: 10px;
-  padding: 0 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 10px 14px;
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
-.logo-icon {
-  font-size: 28px;
+.bubble-item .el-icon {
+  font-size: 16px;
+  color: rgba(255, 255, 255, 0.5);
+  transition: all 0.15s ease;
 }
 
-.logo-text {
-  font-size: 15px;
-  font-weight: 600;
+.bubble-item:hover {
+  background: rgba(64, 158, 255, 0.15);
   color: #fff;
 }
 
-/* 菜单基础样式 */
-.sidebar-menu {
-  border-right: none !important;
-  background: transparent !important;
+.bubble-item:hover .el-icon {
+  color: #409eff;
 }
 
-.sidebar-menu .el-menu-item,
-.sidebar-menu .el-sub-menu__title {
-  color: rgba(255, 255, 255, 0.85) !important;
+.bubble-item.active {
+  background: rgba(64, 158, 255, 0.2);
+  color: #409eff;
 }
 
-.sidebar-menu .el-menu-item:hover,
-.sidebar-menu .el-sub-menu__title:hover {
-  background-color: rgba(255, 255, 255, 0.1) !important;
+.bubble-item.active .el-icon {
+  color: #409eff;
 }
 
-.sidebar-menu .el-menu-item.is-active {
-  background-color: rgba(64, 158, 255, 0.2) !important;
-  color: #409eff !important;
+/* 底部操作 */
+.dock-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 8px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: auto;
 }
 
-/* 子菜单样式 */
-.sidebar-menu .el-menu {
-  background: transparent !important;
+.dock-item.save-btn .dock-icon {
+  background: linear-gradient(135deg, rgba(103, 194, 58, 0.2), rgba(64, 158, 255, 0.2));
 }
 
-.sidebar-menu .el-sub-menu .el-menu-item {
-  padding-left: 50px !important;
-  min-width: auto;
-  color: rgba(255, 255, 255, 0.7) !important;
+.dock-item.save-btn:hover .dock-icon {
+  background: linear-gradient(135deg, rgba(103, 194, 58, 0.3), rgba(64, 158, 255, 0.3));
 }
 
-.sidebar-menu .el-sub-menu .el-menu-item:hover {
-  color: rgba(255, 255, 255, 0.95) !important;
-  background-color: rgba(255, 255, 255, 0.05) !important;
+.dock-item.save-btn .dock-icon .el-icon {
+  color: #67c23a;
 }
 
-.sidebar-menu .el-sub-menu .el-menu-item.is-active {
-  color: #409eff !important;
-  background-color: rgba(64, 158, 255, 0.15) !important;
+.dock-item.disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 
-/* 子菜单箭头 */
-.el-sub-menu__icon-arrow {
-  color: rgba(255, 255, 255, 0.5) !important;
+.dock-item.loading .dock-icon,
+.dock-item .rotate {
+  animation: rotate 1s linear infinite;
+}
+
+@keyframes rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ========== 主内容区 ========== */
+.main-container {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .app-header {
@@ -291,25 +755,86 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
-  height: 60px;
+  padding: 0 24px;
+  height: 56px;
 }
 
-.page-title {
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.breadcrumb-icon {
+  font-size: 24px;
+}
+
+.breadcrumb-title {
   font-size: 18px;
   font-weight: 600;
   color: #303133;
-}
-
-.header-right {
-  display: flex;
-  gap: 10px;
 }
 
 .app-main {
   background: #f5f7fa;
   padding: 20px;
   overflow-y: auto;
-  height: calc(100vh - 60px);
+  height: calc(100vh - 56px);
+}
+
+/* ========== 动画 ========== */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+.bubble-enter-active {
+  animation: bubble-in 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.bubble-leave-active {
+  animation: bubble-out 0.15s ease;
+}
+
+@keyframes bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.92) translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) scale(1) translateX(0);
+  }
+}
+
+@keyframes bubble-out {
+  from {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.95) translateX(-4px);
+  }
+}
+
+.page-enter-active,
+.page-leave-active {
+  transition: all 0.2s ease;
+}
+
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-10px);
 }
 </style>
