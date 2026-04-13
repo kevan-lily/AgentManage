@@ -86,24 +86,27 @@ function startAutoRefresh() {
 }
 
 // 刷新所有组件
-function refreshAllComponents() {
-  // 刷新今日概览
+async function refreshAllComponents() {
+  // 1. 刷新工作区文件（memory 数据）- 这样 TaskTimeline 会自动更新
+  await openclawStore.loadWorkspaceFiles()
+  
+  // 2. 刷新今日概览
   if (todayOverviewRef.value?.loadData) {
     todayOverviewRef.value.loadData()
   }
-  // 刷新项目统计
+  // 3. 刷新项目统计
   if (projectStatsRef.value?.loadProjects) {
     projectStatsRef.value.loadProjects()
   }
-  // 刷新工作文档
+  // 4. 刷新工作文档
   if (documentTreeRef.value?.loadDocuments) {
     documentTreeRef.value.loadDocuments()
   }
-  // 刷新 Token 统计
+  // 5. 刷新 Token 统计
   if (tokenStatsRef.value?.refresh) {
     tokenStatsRef.value.refresh()
   }
-  // 刷新快捷操作（最近访问等）
+  // 6. 刷新快捷操作（最近访问等）
   if (quickActionsRef.value?.loadRecentItems) {
     quickActionsRef.value.loadRecentItems()
   }
