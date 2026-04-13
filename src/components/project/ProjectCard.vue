@@ -9,6 +9,9 @@
         </div>
         <div class="project-actions">
           <el-tag :type="statusType" size="small">{{ statusText }}</el-tag>
+          <el-button text size="small" @click.stop="loadAndShowPreview" title="预览">
+            <el-icon><View /></el-icon>
+          </el-button>
           <el-dropdown trigger="click" @click.stop @command="handleCommand">
             <el-button text size="small" @click.stop>
               <el-icon><MoreFilled /></el-icon>
@@ -63,11 +66,44 @@
       </div>
     </div>
   </el-card>
+  
+  <!-- 预览对话框 -->
+  <el-dialog
+    v-model="showPreview"
+    :title="`${project.name} - 配置预览`"
+    width="800px"
+    class="preview-dialog"
+  >
+    <div class="preview-container" v-loading="previewLoading">
+      <div class="md-preview" v-html="previewHtml"></div>
+    </div>
+    <template #footer>
+      <el-button @click="copyPreview">
+        <el-icon><CopyDocument /></el-icon>
+        复制
+      </el-button>
+      <el-button @click="downloadPreview">
+        <el-icon><Download /></el-icon>
+        下载
+      </el-button>
+      <el-button type="primary" @click="goToEdit">
+        <el-icon><Edit /></el-icon>
+        编辑
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { MoreFilled, Edit, Delete, Download } from '@element-plus/icons-vue'
+import { ref, computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { MoreFilled, Edit, Delete, Download, View, CopyDocument } from '@element-plus/icons-vue'
+import { useOpenClawStore } from '../../stores/openclaw'
+import { marked } from 'marked'
+
+const router = useRouter()
+const store = useOpenClawStore()
 
 const props = defineProps({
   project: {
@@ -77,6 +113,17 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['click', 'edit', 'delete', 'export'])
+
+// 预览相关
+const showPreview = ref(false)
+const previewLoading = ref(false)
+const previewContent = ref('')
+
+// 渲染后的 HTML
+const previewHtml = computed(() => {
+  if (!previewContent.value) return ''
+  return marked(previewContent.value)
+})
 
 // 技术栈图标映射
 const techIcon = computed(() => {
@@ -131,6 +178,51 @@ function handleCommand(command) {
       emit('delete', props.project)
       break
   }
+}
+
+// 加载并显示预览
+async function loadAndShowPreview() {
+  showPreview.value = true
+  previewLoading.value = true
+  previewContent.value = ''
+  
+  try {
+    const content = await store.loadProjectConfig(props.project.name)
+    if (content) {
+      previewContent.value = content
+    } else {
+      previewContent.value = '# 项目配置文件不存在\n\n请先编辑项目生成配置文件。'
+    }
+  } catch (e) {
+    console.error('Failed to load project config:', e)
+    previewContent.value = `# 加载失败\n\n错误: ${e.message}`
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+// 复制预览内容
+function copyPreview() {
+  navigator.clipboard.writeText(previewContent.value)
+  ElMessage.success('已复制到剪贴板')
+}
+
+// 下载预览内容
+function downloadPreview() {
+  const blob = new Blob([previewContent.value], { type: 'text/markdown' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${props.project.name}.md`
+  a.click()
+  URL.revokeObjectURL(url)
+  ElMessage.success('下载成功')
+}
+
+// 跳转到编辑页面
+function goToEdit() {
+  showPreview.value = false
+  router.push(`/project/${props.project.name}`)
 }
 </script>
 
@@ -249,5 +341,126 @@ function handleCommand(command) {
 
 .tech-tag {
   font-size: 11px;
+}
+
+.preview-dialog .preview-container {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.md-preview {
+  background: #f8fafc;
+  padding: 20px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: #1e293b;
+}
+
+/* Markdown 渲染样式 */
+.md-preview :deep(h1) {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 0 0 16px 0;
+  padding-bottom: 12px;
+  border-bottom: 2px solid #e5e7eb;
+  color: #111827;
+}
+
+.md-preview :deep(h2) {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 24px 0 12px 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e5e7eb;
+  color: #1f2937;
+}
+
+.md-preview :deep(h3) {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 20px 0 10px 0;
+  color: #374151;
+}
+
+.md-preview :deep(p) {
+  margin: 8px 0;
+}
+
+.md-preview :deep(ul) {
+  margin: 8px 0;
+  padding-left: 24px;
+}
+
+.md-preview :deep(li) {
+  margin: 4px 0;
+}
+
+.md-preview :deep(code) {
+  background: #e2e8f0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: 'SF Mono', Monaco, monospace;
+  font-size: 13px;
+}
+
+.md-preview :deep(pre) {
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 16px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.md-preview :deep(pre code) {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.md-preview :deep(a) {
+  color: #3b82f6;
+  text-decoration: none;
+}
+
+.md-preview :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.md-preview :deep(blockquote) {
+  border-left: 4px solid #3b82f6;
+  padding-left: 16px;
+  margin: 12px 0;
+  color: #6b7280;
+}
+
+.md-preview :deep(strong) {
+  font-weight: 600;
+  color: #111827;
+}
+
+.md-preview :deep(hr) {
+  border: none;
+  border-top: 1px solid #e5e7eb;
+  margin: 20px 0;
+}
+
+.md-preview :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+}
+
+.md-preview :deep(th),
+.md-preview :deep(td) {
+  border: 1px solid #e5e7eb;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.md-preview :deep(th) {
+  background: #f3f4f6;
+  font-weight: 600;
 }
 </style>

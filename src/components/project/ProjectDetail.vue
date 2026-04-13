@@ -147,6 +147,39 @@
                 <el-checkbox label="禁止添加不必要的依赖" />
                 <el-checkbox label="提交前运行测试" />
                 <el-checkbox label="需要代码审查" />
+                <el-checkbox label="强制代码风格检查" />
+                <el-checkbox label="禁止直接修改核心模块" />
+                <el-checkbox label="接口变更需同步文档" />
+                <el-checkbox label="数据库变更需审批" />
+                <el-checkbox label="敏感信息禁止硬编码" />
+                <el-checkbox label="新功能需添加单元测试" />
+              </el-checkbox-group>
+            </el-form-item>
+            
+            <el-form-item label="编译要求">
+              <el-checkbox-group v-model="formData.compileRules">
+                <el-checkbox label="每次修改后编译" />
+                <el-checkbox label="编译失败自动修复" />
+                <el-checkbox label="编译警告视为错误" />
+                <el-checkbox label="指定编译命令" />
+              </el-checkbox-group>
+            </el-form-item>
+            
+            <el-form-item label="提交限制">
+              <el-checkbox-group v-model="formData.commitRules">
+                <el-checkbox label="禁止空提交消息" />
+                <el-checkbox label="必须关联 Issue" />
+                <el-checkbox label="单次提交限制文件数" />
+                <el-checkbox label="禁止大文件提交" />
+              </el-checkbox-group>
+            </el-form-item>
+            
+            <el-form-item label="分支策略">
+              <el-checkbox-group v-model="formData.branchRules">
+                <el-checkbox label="禁止直接提交 master" />
+                <el-checkbox label="必须从 master 创建分支" />
+                <el-checkbox label="分支需定期同步 master" />
+                <el-checkbox label="合并前需 Squash" />
               </el-checkbox-group>
             </el-form-item>
           </el-form>
@@ -283,6 +316,9 @@ const formData = ref({
   branchPattern: '',
   tagFormat: '',
   specialRules: [],
+  compileRules: [],
+  commitRules: [],
+  branchRules: [],
   jenkinsUrl: '',
   gitlabUrl: '',
   otherLinks: ''
@@ -290,6 +326,9 @@ const formData = ref({
 
 // 原始数据（用于重置）
 const originalData = ref({})
+
+// 原始文件内容（用于预览完整文件）
+const originalFileContent = ref('')
 
 // 表单验证规则
 const formRules = {
@@ -310,8 +349,15 @@ const techStackList = computed({
   }
 })
 
-// 预览 Markdown
-const previewMd = computed(() => generateProjectMd())
+// 预览 Markdown - 显示完整的原始文件内容
+const previewMd = computed(() => {
+  // 如果有修改，显示合并后的内容（原始内容 + 表单修改部分）
+  if (hasChanges.value) {
+    return generateFullMd()
+  }
+  // 否则显示原始文件内容
+  return originalFileContent.value || generateProjectMd()
+})
 
 // 从路由获取项目名称
 const projectName = route.params.name
@@ -346,6 +392,9 @@ async function loadProject() {
       router.push('/project')
       return
     }
+    
+    // 保存原始文件内容
+    originalFileContent.value = content
     
     console.log('Project content loaded, parsing...')
     parseProjectMd(content)
@@ -407,11 +456,28 @@ function parseProjectMd(content) {
       } else if (key.includes('GitLab')) {
         formData.value.gitlabUrl = value
       }
-    } else if (trimmed.startsWith('- ') && !trimmed.startsWith('- **') && currentSection.includes('特殊规则')) {
-      // 解析特殊规则（非键值对的列表项）
+    } else if (trimmed.startsWith('- ') && !trimmed.startsWith('- **')) {
+      // 解析列表项规则
       const rule = trimmed.substring(2).trim()
-      if (rule && !formData.value.specialRules.includes(rule)) {
-        formData.value.specialRules.push(rule)
+      if (!rule) continue
+      
+      // 根据当前章节归类规则
+      if (currentSection.includes('特殊规则')) {
+        if (!formData.value.specialRules.includes(rule)) {
+          formData.value.specialRules.push(rule)
+        }
+      } else if (currentSection.includes('编译要求')) {
+        if (!formData.value.compileRules.includes(rule)) {
+          formData.value.compileRules.push(rule)
+        }
+      } else if (currentSection.includes('提交限制')) {
+        if (!formData.value.commitRules.includes(rule)) {
+          formData.value.commitRules.push(rule)
+        }
+      } else if (currentSection.includes('分支策略')) {
+        if (!formData.value.branchRules.includes(rule)) {
+          formData.value.branchRules.push(rule)
+        }
       }
     }
   }
@@ -595,11 +661,15 @@ async function save() {
   
   saving.value = true
   try {
-    const md = generateProjectMd()
+    // 使用完整内容（保留其他章节）
+    const md = generateFullMd()
     console.log('Saving project config:', formData.value.name)
     console.log('Generated MD:', md)
     
     await store.saveProjectConfig(formData.value.name, md)
+    
+    // 更新原始内容，避免下次预览显示旧内容
+    originalFileContent.value = md
     
     originalData.value = JSON.parse(JSON.stringify(formData.value))
     hasChanges.value = false
@@ -634,12 +704,94 @@ ${formData.value.specialRules.length > 0
   ? formData.value.specialRules.map(r => `- ${r}`).join('\n') 
   : '- 暂无特殊规则'}
 
+## 编译要求
+${formData.value.compileRules.length > 0 
+  ? formData.value.compileRules.map(r => `- ${r}`).join('\n') 
+  : '- 暂无特殊要求'}
+
+## 提交限制
+${formData.value.commitRules.length > 0 
+  ? formData.value.commitRules.map(r => `- ${r}`).join('\n') 
+  : '- 暂无特殊限制'}
+
+## 分支策略
+${formData.value.branchRules.length > 0 
+  ? formData.value.branchRules.map(r => `- ${r}`).join('\n') 
+  : '- 暂无特殊策略'}
+
 ## 相关链接
 - **Jenkins**: ${formData.value.jenkinsUrl || '未设置'}
 - **GitLab**: ${formData.value.gitlabUrl || '未设置'}
 - **其他**: ${formData.value.otherLinks || '未设置'}
 `
   return md
+}
+
+// 生成完整的 md 内容（保留原始文件中的其他章节）
+function generateFullMd() {
+  if (!originalFileContent.value) {
+    return generateProjectMd()
+  }
+  
+  // 需要被替换的章节列表
+  const editableSections = [
+    '## 基本信息',
+    '## 代码规范', 
+    '## 特殊规则',
+    '## 编译要求',
+    '## 提交限制',
+    '## 分支策略',
+    '## 相关链接'
+  ]
+  
+  // 生成新的可编辑部分
+  const newEditablePart = generateProjectMd()
+  
+  // 解析原始文件，找到非编辑章节
+  const lines = originalFileContent.value.split('\n')
+  const otherSections = []
+  let currentSection = null
+  let currentContent = []
+  
+  for (const line of lines) {
+    // 检测章节标题
+    if (line.startsWith('## ')) {
+      // 保存上一个章节
+      if (currentSection !== null && !editableSections.includes(currentSection)) {
+        otherSections.push({
+          title: currentSection,
+          content: currentContent.join('\n')
+        })
+      }
+      
+      currentSection = line.trim()
+      currentContent = [line]
+      
+      // 如果是可编辑章节，跳过
+      if (editableSections.includes(currentSection)) {
+        currentSection = 'skip'
+      }
+    } else if (currentSection !== 'skip' && currentSection !== null) {
+      currentContent.push(line)
+    }
+  }
+  
+  // 保存最后一个非编辑章节
+  if (currentSection !== 'skip' && currentSection !== null && !editableSections.includes(currentSection)) {
+    otherSections.push({
+      title: currentSection,
+      content: currentContent.join('\n')
+    })
+  }
+  
+  // 合并：新的可编辑部分 + 保留的其他章节
+  let result = newEditablePart
+  
+  for (const section of otherSections) {
+    result += '\n' + section.content
+  }
+  
+  return result
 }
 
 // 复制 MD
