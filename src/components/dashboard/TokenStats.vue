@@ -7,9 +7,6 @@
           <span class="header-title">Token 使用统计</span>
         </div>
         <div class="header-right">
-          <el-tag :type="wsConnected ? 'success' : 'info'" size="small">
-            {{ wsConnected ? '实时' : '离线' }}
-          </el-tag>
           <el-button text size="small" @click="refresh" :loading="statsLoading">
             <el-icon><Refresh /></el-icon>
           </el-button>
@@ -22,11 +19,15 @@
     </div>
     
     <div v-else-if="statsError && !totals" class="error-state">
-      <el-empty description="无法连接 Gateway" :image-size="60">
-        <template #description>
-          <span class="error-text">{{ statsError }}</span>
+      <el-empty :description="statsError" :image-size="60">
+        <template #extra>
+          <el-button size="small" @click="refresh">重试</el-button>
         </template>
       </el-empty>
+    </div>
+    
+    <div v-else-if="!currentSession" class="empty-state">
+      <el-empty description="暂无会话数据" :image-size="60" />
     </div>
     
     <div v-else class="stats-content">
@@ -61,14 +62,14 @@
           <span class="total-icon">📝</span>
           <div class="total-info">
             <span class="total-value">{{ formatTokens(monthlyTokens) }}</span>
-            <span class="total-label">30 天 Token</span>
+            <span class="total-label">总 Token</span>
           </div>
         </div>
         <div class="total-item">
-          <span class="total-icon">💰</span>
+          <span class="total-icon">📊</span>
           <div class="total-info">
-            <span class="total-value">{{ formattedTotalCost }}</span>
-            <span class="total-label">总费用</span>
+            <span class="total-value">{{ totals?.sessions || 0 }}</span>
+            <span class="total-label">会话数</span>
           </div>
         </div>
       </div>
@@ -88,8 +89,8 @@
             <span class="today-value">{{ formatTokens(todayStats.output) }}</span>
           </div>
           <div class="today-item">
-            <span class="today-label">缓存读取</span>
-            <span class="today-value">{{ formatTokens(todayStats.cacheRead) }}</span>
+            <span class="today-label">会话</span>
+            <span class="today-value">{{ todayStats.count }}</span>
           </div>
         </div>
       </div>
@@ -97,7 +98,7 @@
       <!-- 趋势图表 -->
       <div class="chart-section" v-if="recentDays.length > 0">
         <div class="section-title">
-          <span>📈 最近 7 天趋势</span>
+          <span>📈 最近趋势</span>
         </div>
         <div class="chart-container">
           <TokenChart :data="recentDays" />
@@ -116,13 +117,12 @@ import TokenChart from './TokenChart.vue'
 const tokenStatsStore = useTokenStatsStore()
 
 // Getters
-const wsConnected = computed(() => tokenStatsStore.wsConnected)
 const statsLoading = computed(() => tokenStatsStore.statsLoading)
 const statsError = computed(() => tokenStatsStore.statsError)
 const totals = computed(() => tokenStatsStore.totals)
+const currentSession = computed(() => tokenStatsStore.currentSession)
 const currentSessionUsage = computed(() => tokenStatsStore.currentSessionUsage)
 const monthlyTokens = computed(() => tokenStatsStore.monthlyTokens)
-const formattedTotalCost = computed(() => tokenStatsStore.formattedTotalCost)
 const todayStats = computed(() => tokenStatsStore.todayStats)
 const recentDays = computed(() => tokenStatsStore.recentDays)
 
@@ -192,13 +192,9 @@ onMounted(() => {
 }
 
 .loading-state,
-.error-state {
+.error-state,
+.empty-state {
   padding: 20px 0;
-}
-
-.error-text {
-  font-size: 12px;
-  color: #9ca3af;
 }
 
 .stats-content {
