@@ -33,9 +33,9 @@ export const useTokenStatsStore = defineStore('tokenStats', () => {
     }
   })
 
-  // 最近 7 天统计（从 sessions 计算）
+  // 最近 7 天统计（按日期升序，最早的在前）
   const recentDays = computed(() => {
-    return dailyStats.value.slice(0, 7).reverse()
+    return dailyStats.value.slice(0, 7).reverse() // 反转后最早的在前
   })
 
   // 总 Token

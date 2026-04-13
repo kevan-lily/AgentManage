@@ -49,17 +49,23 @@
       
       <!-- 数据点 -->
       <g class="data-points">
-        <circle 
+        <g 
           v-for="(point, i) in points" 
           :key="'point-' + i"
-          :cx="point.x"
-          :cy="point.y"
-          r="4"
-          fill="#3b82f6"
-          stroke="white"
-          stroke-width="2"
-          class="data-point"
-        />
+          class="point-group"
+        >
+          <circle 
+            :cx="point.x"
+            :cy="point.y"
+            r="4"
+            fill="#3b82f6"
+            stroke="white"
+            stroke-width="2"
+            class="data-point"
+          />
+          <!-- 悬浮提示 -->
+          <title>{{ point.date }}: {{ formatTokens(point.value) }}</title>
+        </g>
       </g>
       
       <!-- 渐变定义 -->
@@ -132,7 +138,7 @@ const points = computed(() => {
     const value = day.totalTokens || 0
     const y = paddingTop + height - (value / max) * height
     
-    return { x, y, value }
+    return { x, y, value, date: day.date }
   })
 })
 
@@ -160,7 +166,7 @@ const areaPath = computed(() => {
   return linePart + closePath
 })
 
-// 格式化日期
+// 格式化日期 - 显示月/日
 function formatDate(dateStr) {
   const parts = dateStr.split('-')
   return `${parseInt(parts[1])}/${parseInt(parts[2])}`
@@ -190,9 +196,14 @@ function formatTokens(num) {
 
 .data-point {
   transition: r 0.2s;
+  cursor: pointer;
 }
 
 .data-point:hover {
+  r: 6;
+}
+
+.point-group:hover .data-point {
   r: 6;
 }
 
@@ -206,7 +217,8 @@ function formatTokens(num) {
 
 .x-label {
   font-size: 10px;
-  color: #9ca3af;
+  color: #6b7280;
   text-align: center;
+  min-width: 30px;
 }
 </style>

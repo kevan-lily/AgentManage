@@ -98,7 +98,8 @@
       <!-- 趋势图表 -->
       <div class="chart-section" v-if="recentDays.length > 0">
         <div class="section-title">
-          <span>📈 最近趋势</span>
+          <span>📈 最近 {{ recentDays.length }} 天趋势</span>
+          <span class="chart-hint">（悬浮查看详情）</span>
         </div>
         <div class="chart-container">
           <TokenChart :data="recentDays" />
@@ -312,6 +313,15 @@ onMounted(() => {
   font-weight: 600;
   color: #374151;
   margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chart-hint {
+  font-size: 11px;
+  font-weight: normal;
+  color: #9ca3af;
 }
 
 .today-stats {
