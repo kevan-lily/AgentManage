@@ -33,6 +33,10 @@ export async function getAmuiRpc() {
     // 读用户级 opencode 配置原文：{} → { text, exists }
     configRead: () => amuiCall('config.read', {}),
     // 写用户级 opencode 配置：{ text } → { ok }；非法 JSON 由插件侧拒绝
-    configWrite: (text) => amuiCall('config.write', { text })
+    configWrite: (text) => amuiCall('config.write', { text }),
+    // 读身份文件：{ file } → { text, exists }；file 仅限 AGENTS.md / user.md 白名单
+    identityRead: (file) => amuiCall('identity.read', { file }),
+    // 写身份文件：{ file, text } → { ok }；user.md 由插件侧自动维护全局配置 instructions
+    identityWrite: (file, text) => amuiCall('identity.write', { file, text })
   }
 }

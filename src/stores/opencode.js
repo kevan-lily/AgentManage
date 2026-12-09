@@ -65,6 +65,37 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     configExists.value = true
   }
 
+  // ===== 身份文件数据链：AGENTS.md（全局指令）与 user.md（用户画像），插件侧白名单两文件 =====
+
+  // 身份文件原文（按白名单文件名存取；目录或文件缺失时 text 为空串）
+  const identityText = ref({ 'AGENTS.md': '', 'user.md': '' })
+  // 身份文件是否存在（false 为新建态）
+  const identityExists = ref({ 'AGENTS.md': false, 'user.md': false })
+
+  // 读身份文件原文（目录或文件缺失视为空数据，exists=false 不报错）
+  async function loadIdentity(file) {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.identityRead(file)
+    identityText.value[file] = res.text
+    identityExists.value[file] = res.exists
+    return res
+  }
+
+  // 保存身份文件；user.md 保存成功后刷新配置原文快照
+  // （插件侧已把 user.md 追加进全局配置 instructions，不刷新会让 ConfigEditor 拿旧内容覆盖回写）
+  async function saveIdentity(file, text) {
+    const rpc = await getAmuiRpc()
+    await rpc.identityWrite(file, text)
+    identityText.value[file] = text
+    identityExists.value[file] = true
+    if (file === 'user.md') {
+      const res = await rpc.configRead()
+      configText.value = res.text
+      configExists.value = res.exists
+      refreshParsed()
+    }
+  }
+
   return {
     configText,
     configExists,
@@ -73,6 +104,10 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loaded,
     loading,
     loadConfig,
-    saveConfig
+    saveConfig,
+    identityText,
+    identityExists,
+    loadIdentity,
+    saveIdentity
   }
 })

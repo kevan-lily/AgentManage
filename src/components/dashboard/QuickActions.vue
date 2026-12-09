@@ -63,7 +63,7 @@ const recentItems = ref([])
 // 快捷操作列表
 const actions = ref([
   { key: 'memory', icon: '📝', title: '记忆管理', route: '/memory-long', active: false },
-  { key: 'identity', icon: '🎭', title: '身份设定', route: '/soul', active: false },
+  { key: 'identity', icon: '📝', title: '全局指令', route: '/agents-md', active: false },
   { key: 'skills', icon: '🔧', title: '技能管理', route: '/skills', active: false },
   { key: 'config', icon: '⚙️', title: '配置中心', route: '/config-basic', active: false }
 ])
@@ -102,7 +102,7 @@ function getPageName(path) {
   const names = {
     '/memory-long': '记忆管理',
     '/memory-daily': '每日笔记',
-    '/soul': '身份设定',
+    '/agents-md': '全局指令',
     '/skills': '技能管理',
     '/config-basic': '配置中心'
   }

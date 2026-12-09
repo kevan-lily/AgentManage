@@ -34,7 +34,7 @@
           <!-- 身份管理 -->
           <div
             class="dock-item has-children"
-            :class="{ active: ['soul', 'user'].includes(activeMenu), expanded: hoveredMenu === 'identity' }"
+            :class="{ active: ['agents-md', 'profile'].includes(activeMenu), expanded: hoveredMenu === 'identity' }"
             @mouseenter="showBubble('identity')"
             @mouseleave="scheduleHideBubble"
           >
@@ -48,19 +48,19 @@
               >
                 <div
                   class="bubble-item"
-                  :class="{ active: activeMenu === 'soul' }"
-                  @click="navigateTo('soul')"
+                  :class="{ active: activeMenu === 'agents-md' }"
+                  @click="navigateTo('agents-md')"
                 >
                   <el-icon><Avatar /></el-icon>
-                  <span>角色设定</span>
+                  <span>全局指令</span>
                 </div>
                 <div
                   class="bubble-item"
-                  :class="{ active: activeMenu === 'user' }"
-                  @click="navigateTo('user')"
+                  :class="{ active: activeMenu === 'profile' }"
+                  @click="navigateTo('profile')"
                 >
                   <el-icon><UserFilled /></el-icon>
-                  <span>用户信息</span>
+                  <span>用户画像</span>
                 </div>
               </div>
             </transition>
@@ -499,8 +499,8 @@ const cancelHideBubble = () => {
 
 const pageConfigs = {
   'dashboard': { title: '仪表盘', icon: '🏠' },
-  'soul': { title: '角色设定', icon: '👤' },
-  'user': { title: '用户信息', icon: '👥' },
+  'agents-md': { title: '全局指令', icon: '📝' },
+  'profile': { title: '用户画像', icon: '👤' },
   'memory-long': { title: '长期记忆', icon: '📚' },
   'memory-daily': { title: '每日笔记', icon: '📅' },
   'skills': { title: 'Skills 技能', icon: '✨' },

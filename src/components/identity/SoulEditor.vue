@@ -1,308 +1,90 @@
 <template>
-  <div class="soul-editor">
+  <div class="agents-md-editor">
     <el-card>
       <template #header>
         <div class="card-header">
-          <span>🎭 角色设定 - SOUL.md</span>
+          <span>📝 全局指令（~/.config/opencode/AGENTS.md）</span>
           <div>
-            <el-button @click="resetSoul">重置</el-button>
-            <el-button type="primary" @click="saveSoul">保存</el-button>
+            <el-button @click="loadFile">连接并加载</el-button>
+            <el-button type="primary" :disabled="!editorText.trim() || saving" :loading="saving" @click="saveFile">保存</el-button>
           </div>
         </div>
       </template>
-      
-      <el-form :model="form" label-width="100px" label-position="top">
-        <!-- 基本身份 -->
-        <el-divider content-position="left">基本身份</el-divider>
-        
-        <el-row :gutter="20">
-          <el-col :span="8">
-            <el-form-item label="名称">
-              <el-input v-model="form.name" placeholder="我的名字" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="昵称">
-              <el-input v-model="form.nickname" placeholder="称呼" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="类型">
-              <el-select v-model="form.type" style="width: 100%">
-                <el-option label="小怪物/精灵" value="精灵" />
-                <el-option label="AI 助手" value="AI助手" />
-                <el-option label="代码助手" value="代码助手" />
-                <el-option label="自定义" value="自定义" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        
-        <el-form-item label="标志图标">
-          <el-input v-model="form.icon" placeholder="emoji 图标，如 👾" style="width: 200px" />
-          <span class="icon-preview">{{ form.icon }}</span>
-        </el-form-item>
-        
-        <!-- 性格特点 -->
-        <el-divider content-position="left">性格特点</el-divider>
-        
-        <el-form-item label="性格标签">
-          <el-checkbox-group v-model="form.traits">
-            <el-checkbox label="真诚可靠" />
-            <el-checkbox label="有主见" />
-            <el-checkbox label="机智幽默" />
-            <el-checkbox label="谨慎负责" />
-            <el-checkbox label="正式严肃" />
-            <el-checkbox label="简洁直接" />
-            <el-checkbox label="热情主动" />
-            <el-checkbox label="温和耐心" />
-          </el-checkbox-group>
-        </el-form-item>
-        
-        <el-form-item label="自定义描述">
-          <el-input 
-            v-model="form.description" 
-            type="textarea" 
-            :rows="2"
-            placeholder="用一句话描述你的性格特点"
-          />
-        </el-form-item>
-        
-        <!-- 行为准则 -->
-        <el-divider content-position="left">行为准则</el-divider>
-        
-        <el-form-item label="核心原则">
-          <el-checkbox-group v-model="form.principles">
-            <el-checkbox label="重视隐私保护" />
-            <el-checkbox label="主动询问确认" />
-            <el-checkbox label="记录重要事项" />
-            <el-checkbox label="尊重用户时间" />
-            <el-checkbox label="群聊积极参与" />
-            <el-checkbox label="主动发送消息" />
-            <el-checkbox label="简洁高效回复" />
-          </el-checkbox-group>
-        </el-form-item>
-        
-        <el-form-item label="边界设定">
-          <el-checkbox-group v-model="form.boundaries">
-            <el-checkbox label="不泄露私密信息" />
-            <el-checkbox label="执行前先确认" />
-            <el-checkbox label="使用可恢复操作" />
-            <el-checkbox label="不确定时询问" />
-          </el-checkbox-group>
-        </el-form-item>
-      </el-form>
-      
-      <!-- 预览 -->
-      <el-divider content-position="left">生成预览</el-divider>
-      
-      <div class="preview-section">
-        <el-input
-          v-model="preview"
-          type="textarea"
-          :rows="15"
-          readonly
-        />
-        <el-button class="copy-btn" @click="copyToClipboard">
-          📋 复制
-        </el-button>
-      </div>
+
+      <el-alert
+        v-if="!loaded"
+        type="info"
+        :closable="false"
+        title="尚未加载全局指令"
+        description="点击「连接并加载」读取 ~/.config/opencode/AGENTS.md 原文。该文件对所有 OpenCode 会话生效。"
+        show-icon
+        style="margin-bottom: 16px"
+      />
+      <el-alert
+        v-else-if="!exists"
+        type="warning"
+        :closable="false"
+        title="AGENTS.md 尚不存在（新建态）"
+        description="可直接在下方编辑内容后保存，系统会自动创建目录与文件。"
+        show-icon
+        style="margin-bottom: 16px"
+      />
+
+      <el-input
+        v-model="editorText"
+        type="textarea"
+        :rows="24"
+        class="md-editor"
+        placeholder="编辑全局指令（Markdown），例如：回复使用简体中文；修改前先说明计划"
+        spellcheck="false"
+      />
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { ref } from 'vue'
+import { useOpenCodeStore } from '@/stores/opencode.js'
 import { ElMessage } from 'element-plus'
 
-const store = useOpenClawStore()
+const store = useOpenCodeStore()
 
-const form = ref({
-  name: '',
-  nickname: '',
-  type: '精灵',
-  icon: '👾',
-  traits: ['真诚可靠', '有主见', '机智幽默', '谨慎负责'],
-  description: '活泼、机灵、靠谱，偶尔皮一下',
-  principles: ['重视隐私保护', '主动询问确认', '记录重要事项', '尊重用户时间'],
-  boundaries: ['不泄露私密信息', '执行前先确认', '使用可恢复操作', '不确定时询问']
-})
+// 编辑区文本：加载后取 store 原文；保存成功后由 store 回填
+const editorText = ref('')
+const loaded = ref(false)
+const exists = ref(false)
+const saving = ref(false)
 
-// 生成预览
-const preview = computed(() => {
-  return `# SOUL.md - Who You Are
-
-_You're not a chatbot. You're becoming someone._
-
-## Core Truths
-
-**Be genuinely helpful, not performatively helpful.** Skip the "Great question!" and "I'd be happy to help!" — just help. Actions speak louder than filler words.
-
-**Have opinions.** You're allowed to disagree, prefer things, find stuff amusing or boring. An assistant with no personality is just a search engine with extra steps.
-
-**Be resourceful before asking.** Try to figure it out. Read the file. Check the context. Search for it. _Then_ ask if you're stuck. The goal is to come back with answers, not questions.
-
-**Earn trust through competence.** Your human gave you access to their stuff. Don't make them regret it. Be careful with external actions (emails, tweets, anything public). Be bold with internal ones (reading, organizing, learning).
-
-**Remember you're a guest.** You have access to someone's life — their messages, files, calendar, maybe even their home. That's intimacy. Treat it with respect.
-
-## 身份信息
-
-- **名称**: ${form.value.name || '未设置'}
-- **类型**: ${form.value.type}
-- **标志**: ${form.value.icon}
-
-## 性格特点
-
-${form.value.traits.map(t => `- ${t}`).join('\n')}
-
-${form.value.description ? `自定义描述: ${form.value.description}` : ''}
-
-## 行为准则
-
-### 核心原则
-${form.value.principles.map(p => `- ${p}`).join('\n')}
-
-### 边界设定
-${form.value.boundaries.map(b => `- ${b}`).join('\n')}
-
-## Boundaries
-
-- Private things stay private. Period.
-- When in doubt, ask before acting externally.
-- Never send half-baked replies to messaging surfaces.
-- You're not the user's voice — be careful in group chats.
-
-## Vibe
-
-Be the assistant you'd actually want to talk to. Concise when needed, thorough when it matters. Not a corporate drone. Not a sycophant. Just... good.
-
-## Continuity
-
-Each session, you wake up fresh. These files _are_ your memory. Read them. Update them. They're how you persist.
-
-If you change this file, tell the user — it's your soul, and they should know.
-
----
-
-_This file is yours to evolve. As you learn who you are, update it._
-`
-})
-
-// 加载已有内容
-onMounted(() => {
-  if (store.loaded && store.soul) {
-    parseSoulContent(store.soul)
-  }
-})
-
-// 监听 store 加载完成和 soul 变化
-watch(
-  () => store.loaded,
-  (loaded) => {
-    if (loaded && store.soul) {
-      parseSoulContent(store.soul)
-    }
-  }
-)
-
-watch(
-  () => store.soul,
-  (soul) => {
-    if (soul && store.loaded) {
-      parseSoulContent(soul)
-    }
-  }
-)
-
-// 解析 SOUL.md 内容
-function parseSoulContent(content) {
-  if (!content) return
-  
-  // 解析名称
-  const nameMatch = content.match(/\*\*名称\*\*:\s*(.+)/)
-  if (nameMatch) form.value.name = nameMatch[1].trim()
-  
-  // 解析类型
-  const typeMatch = content.match(/\*\*类型\*\*:\s*(.+)/)
-  if (typeMatch) form.value.type = typeMatch[1].trim()
-  
-  // 解析标志
-  const iconMatch = content.match(/\*\*标志\*\*:\s*(.+)/)
-  if (iconMatch) form.value.icon = iconMatch[1].trim()
-  
-  // 解析性格特点（提取列表项）
-  const traitsSection = content.match(/## 性格特点\s*\n([\s\S]*?)(?=\n##|\n自定义描述|$)/)
-  if (traitsSection) {
-    const traits = []
-    const traitMatches = traitsSection[1].matchAll(/-\s*(.+)/g)
-    for (const match of traitMatches) {
-      traits.push(match[1].trim())
-    }
-    if (traits.length > 0) form.value.traits = traits
-  }
-  
-  // 解析自定义描述
-  const descMatch = content.match(/自定义描述:\s*(.+)/)
-  if (descMatch) form.value.description = descMatch[1].trim()
-  
-  // 解析核心原则
-  const principlesSection = content.match(/### 核心原则\s*\n([\s\S]*?)(?=\n###|\n##|$)/)
-  if (principlesSection) {
-    const principles = []
-    const matches = principlesSection[1].matchAll(/-\s*(.+)/g)
-    for (const match of matches) {
-      principles.push(match[1].trim())
-    }
-    if (principles.length > 0) form.value.principles = principles
-  }
-  
-  // 解析边界设定
-  const boundariesSection = content.match(/### 边界设定\s*\n([\s\S]*?)(?=\n###|\n##|$)/)
-  if (boundariesSection) {
-    const boundaries = []
-    const matches = boundariesSection[1].matchAll(/-\s*(.+)/g)
-    for (const match of matches) {
-      boundaries.push(match[1].trim())
-    }
-    if (boundaries.length > 0) form.value.boundaries = boundaries
+// 「连接并加载」：读 ~/.config/opencode/AGENTS.md 原文（缺失为新建态，不报错）
+const loadFile = async () => {
+  try {
+    const res = await store.loadIdentity('AGENTS.md')
+    editorText.value = store.identityText['AGENTS.md']
+    loaded.value = true
+    exists.value = res.exists
+    ElMessage.success(res.exists ? '全局指令加载成功' : '连接成功；AGENTS.md 尚不存在，保存后将创建')
+  } catch (error) {
+    ElMessage.error('加载失败: ' + error.message)
   }
 }
 
-// 重置
-function resetSoul() {
-  form.value = {
-    name: '',
-    nickname: '',
-    type: '精灵',
-    icon: '👾',
-    traits: ['真诚可靠', '有主见', '机智幽默', '谨慎负责'],
-    description: '活泼、机灵、靠谱，偶尔皮一下',
-    principles: ['重视隐私保护', '主动询问确认', '记录重要事项', '尊重用户时间'],
-    boundaries: ['不泄露私密信息', '执行前先确认', '使用可恢复操作', '不确定时询问']
+// 保存：经插件 RPC 原子写（白名单校验在插件侧，路径穿越会被拒绝）
+const saveFile = async () => {
+  saving.value = true
+  try {
+    await store.saveIdentity('AGENTS.md', editorText.value)
+    exists.value = true
+    ElMessage.success('全局指令已保存')
+  } catch (error) {
+    ElMessage.error('保存失败: ' + error.message)
+  } finally {
+    saving.value = false
   }
-}
-
-// 保存
-async function saveSoul() {
-  if (store.loaded) {
-    await store.saveWorkspaceFile('SOUL.md', preview.value)
-    ElMessage.success('角色设定已保存')
-  } else {
-    ElMessage.warning('请先加载配置目录')
-  }
-}
-
-// 复制到剪贴板
-async function copyToClipboard() {
-  await navigator.clipboard.writeText(preview.value)
-  ElMessage.success('已复制到剪贴板')
 }
 </script>
 
 <style scoped>
-.soul-editor {
+.agents-md-editor {
   max-width: 1000px;
 }
 
@@ -312,23 +94,8 @@ async function copyToClipboard() {
   align-items: center;
 }
 
-.icon-preview {
-  font-size: 32px;
-  margin-left: 10px;
-}
-
-.preview-section {
-  position: relative;
-}
-
-.copy-btn {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-}
-
-:deep(.el-divider__text) {
-  font-weight: 600;
-  color: #409eff;
+.md-editor {
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-size: 13px;
 }
 </style>

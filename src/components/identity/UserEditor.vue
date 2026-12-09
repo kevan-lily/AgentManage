@@ -1,121 +1,111 @@
 <template>
-  <div class="user-editor">
+  <div class="profile-editor">
     <el-card>
       <template #header>
         <div class="card-header">
-          <span>👤 用户信息 - USER.md</span>
-          <el-button type="primary" @click="saveUser">保存</el-button>
+          <span>👤 用户画像（~/.config/opencode/user.md）</span>
+          <div>
+            <el-button @click="loadFile">连接并加载</el-button>
+            <el-button type="primary" :disabled="!editorText.trim() || saving" :loading="saving" @click="saveFile">保存</el-button>
+          </div>
         </div>
       </template>
-      
-      <el-form :model="form" label-width="100px">
-        <el-form-item label="姓名">
-          <el-input v-model="form.name" placeholder="真实姓名" />
-        </el-form-item>
-        
-        <el-form-item label="称呼">
-          <el-input v-model="form.callName" placeholder="希望如何被称呼" />
-        </el-form-item>
-        
-        <el-form-item label="代词">
-          <el-radio-group v-model="form.pronouns">
-            <el-radio label="他">他</el-radio>
-            <el-radio label="她">她</el-radio>
-            <el-radio label="它">它</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        
-        <el-form-item label="时区">
-          <el-select v-model="form.timezone" style="width: 100%">
-            <el-option label="Asia/Shanghai (GMT+8)" value="Asia/Shanghai" />
-            <el-option label="UTC" value="UTC" />
-            <el-option label="America/New_York (GMT-5)" value="America/New_York" />
-          </el-select>
-        </el-form-item>
-        
-        <el-form-item label="备注">
-          <el-input v-model="form.notes" type="textarea" :rows="3" placeholder="其他需要记录的信息" />
-        </el-form-item>
-      </el-form>
+
+      <el-alert
+        v-if="!loaded"
+        type="info"
+        :closable="false"
+        title="尚未加载用户画像"
+        description="点击「连接并加载」读取 ~/.config/opencode/user.md 原文。该文件记录你的个人信息供 OpenCode 参考。"
+        show-icon
+        style="margin-bottom: 16px"
+      />
+      <el-alert
+        v-else-if="!exists"
+        type="warning"
+        :closable="false"
+        title="user.md 尚不存在（新建态）"
+        description="可直接在下方编辑内容后保存，系统会自动创建目录与文件。"
+        show-icon
+        style="margin-bottom: 16px"
+      />
+
+      <el-input
+        v-model="editorText"
+        type="textarea"
+        :rows="24"
+        class="md-editor"
+        placeholder="编辑用户画像（Markdown），例如：姓名、称呼、时区、偏好与备注"
+        spellcheck="false"
+      />
+
+      <el-alert
+        v-if="loaded"
+        type="success"
+        :closable="false"
+        title="instructions 自动维护"
+        description="保存后系统会自动把 ~/.config/opencode/user.md 加入全局配置 instructions 数组（幂等，重复保存不产生重复条目）。"
+        show-icon
+        style="margin-top: 16px"
+      />
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, watch, onMounted } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { ref } from 'vue'
+import { useOpenCodeStore } from '@/stores/opencode.js'
 import { ElMessage } from 'element-plus'
 
-const store = useOpenClawStore()
+const store = useOpenCodeStore()
 
-const form = ref({
-  name: '',
-  callName: '',
-  pronouns: '他',
-  timezone: 'Asia/Shanghai',
-  notes: ''
-})
+// 编辑区文本：加载后取 store 原文；保存成功后由 store 回填
+const editorText = ref('')
+const loaded = ref(false)
+const exists = ref(false)
+const saving = ref(false)
 
-onMounted(() => {
-  if (store.loaded && store.user) {
-    parseUserContent(store.user)
+// 「连接并加载」：读 ~/.config/opencode/user.md 原文（缺失为新建态，不报错）
+const loadFile = async () => {
+  try {
+    const res = await store.loadIdentity('user.md')
+    editorText.value = store.identityText['user.md']
+    loaded.value = true
+    exists.value = res.exists
+    ElMessage.success(res.exists ? '用户画像加载成功' : '连接成功；user.md 尚不存在，保存后将创建')
+  } catch (error) {
+    ElMessage.error('加载失败: ' + error.message)
   }
-})
-
-// 监听 store 加载完成和 user 变化
-watch(
-  () => store.loaded,
-  (loaded) => {
-    if (loaded && store.user) {
-      parseUserContent(store.user)
-    }
-  }
-)
-
-watch(
-  () => store.user,
-  (user) => {
-    if (user && store.loaded) {
-      parseUserContent(user)
-    }
-  }
-)
-
-const parseUserContent = (content) => {
-  const nameMatch = content.match(/\*\*姓名\*\*:\s*(.+)/)
-  if (nameMatch) form.value.name = nameMatch[1].trim()
-  
-  const callNameMatch = content.match(/\*\*称呼\*\*:\s*(.+)/)
-  if (callNameMatch) form.value.callName = callNameMatch[1].trim()
 }
 
-const saveUser = async () => {
-  const content = `# USER.md - About Your Human
-
-- **姓名**: ${form.value.name}
-- **称呼**: ${form.value.callName}
-- **代词**: ${form.value.pronouns}
-- **时区**: ${form.value.timezone}
-- **备注**: ${form.value.notes}
-`
-  
-  if (store.loaded) {
-    await store.saveWorkspaceFile('USER.md', content)
-    ElMessage.success('用户信息已保存')
-  } else {
-    ElMessage.warning('请先加载配置目录')
+// 保存：经插件 RPC 原子写；插件侧同时幂等维护全局配置 instructions（store 会刷新配置原文快照）
+const saveFile = async () => {
+  saving.value = true
+  try {
+    await store.saveIdentity('user.md', editorText.value)
+    exists.value = true
+    ElMessage.success('用户画像已保存；user.md 已加入全局配置 instructions')
+  } catch (error) {
+    ElMessage.error('保存失败: ' + error.message)
+  } finally {
+    saving.value = false
   }
 }
 </script>
 
 <style scoped>
-.user-editor {
-  max-width: 800px;
+.profile-editor {
+  max-width: 1000px;
 }
 
 .card-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.md-editor {
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-size: 13px;
 }
 </style>

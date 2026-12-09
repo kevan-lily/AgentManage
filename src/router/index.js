@@ -13,13 +13,13 @@ const routes = [
     component: Dashboard
   },
   {
-    path: '/soul',
-    name: 'Soul',
+    path: '/agents-md',
+    name: 'AgentsMd',
     component: () => import('../components/identity/SoulEditor.vue')
   },
   {
-    path: '/user',
-    name: 'User',
+    path: '/profile',
+    name: 'Profile',
     component: () => import('../components/identity/UserEditor.vue')
   },
   {
