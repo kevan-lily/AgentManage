@@ -8,8 +8,9 @@ type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" }
  * 构造一个最小 StandardSchemaV1 校验器：
  * 要求入参是普通对象，且 fields 列出的字段类型匹配。
  * 用于 RPC 契约的 input/output schema，零第三方校验库依赖。
+ * 导出以便单测直接覆盖校验分支。
  */
-function objectShape<T extends Record<string, unknown>>(
+export function objectShape<T extends Record<string, unknown>>(
   fields: FieldSpec = {},
 ): StandardSchemaV1<T, T> {
   return {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import nodePath from "node:path"
 import { describe, expect, it } from "vitest"
 import type { RpcCallContext } from "@opencode/plugin/promise/rpc"
-import type { Amui } from "../src/rpc.ts"
+import { Amui, objectShape } from "../src/rpc.ts"
 import { createHandlers } from "../src/handlers.ts"
 import { resolveIn } from "../src/services/guard.ts"
 
@@ -32,6 +32,37 @@ describe("createHandlers().ping", () => {
   })
 })
 
+describe("objectShape 契约校验", () => {
+  /** 造一个要求 name 为 string 的校验器，覆盖字段类型分支 */
+  const validate = objectShape<{ name: string }>({ name: "string" })["~standard"].validate
+
+  it("合法对象通过且原样返回", () => {
+    const got = validate({ name: "demo" })
+    expect(got.issues).toBeUndefined()
+    expect(got.value).toEqual({ name: "demo" })
+  })
+
+  it("非对象入参（字符串）返回 issues", () => {
+    const got = validate("not-an-object")
+    expect(got.issues).toBeDefined()
+    expect(got.issues?.[0]?.message).toContain("对象")
+  })
+
+  it("非对象入参（null）返回 issues", () => {
+    expect(validate(null).issues).toBeDefined()
+  })
+
+  it("非对象入参（数组）返回 issues", () => {
+    expect(validate([]).issues).toBeDefined()
+  })
+
+  it("字段类型错误返回带字段名的 issues", () => {
+    const got = validate({ name: 123 })
+    expect(got.issues).toBeDefined()
+    expect(got.issues?.[0]?.message).toContain("name")
+  })
+})
+
 describe("resolveIn", () => {
   it("合法相对路径返回 configHome 内的绝对路径", () => {
     const root = makeTempConfigHome()
@@ -43,5 +74,22 @@ describe("resolveIn", () => {
   it("越界相对路径抛出「路径越界」", () => {
     const root = makeTempConfigHome()
     expect(() => resolveIn(root, "../../etc")).toThrow("路径越界")
+  })
+
+  it("以 .. 开头的合法目录名（..foo）不误杀，落在根内", () => {
+    const root = makeTempConfigHome()
+    const got = resolveIn(root, "..foo")
+    expect(got).toBe(nodePath.resolve(root, "..foo"))
+    expect(got.startsWith(nodePath.resolve(root) + nodePath.sep)).toBe(true)
+  })
+
+  it("指向根目录本身（空串）仍视为越界", () => {
+    const root = makeTempConfigHome()
+    expect(() => resolveIn(root, "")).toThrow("路径越界")
+  })
+
+  it("纯 ..（上级目录）仍视为越界", () => {
+    const root = makeTempConfigHome()
+    expect(() => resolveIn(root, "..")).toThrow("路径越界")
   })
 })

@@ -439,7 +439,10 @@ const queryHistory = (input, cb) => {
 const connectNow = async () => {
   connectionStore.baseUrl = connForm.baseUrl.trim()
   connectionStore.basicUser = connForm.basicUser.trim() || 'opencode'
-  connectionStore.basicPass = connForm.basicPass
+  // 表单密码为空时跳过赋值：避免刷新后空表单密码覆盖 localStorage 里已恢复的正确密码
+  if (connForm.basicPass) {
+    connectionStore.basicPass = connForm.basicPass
+  }
   const ok = await connectionStore.connect()
   if (ok) {
     showConnForm.value = false
