@@ -68,9 +68,9 @@ const routes = [
     component: () => import('../components/config/AgentEditor.vue')
   },
   {
-    path: '/config-channels',
-    name: 'ConfigChannels',
-    component: () => import('../components/config/ChannelEditor.vue')
+    path: '/config-mcp',
+    name: 'ConfigMcp',
+    component: () => import('../components/config/McpEditor.vue')
   },
   {
     path: '/project',

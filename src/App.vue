@@ -162,7 +162,7 @@
           <!-- 配置管理 -->
           <div
             class="dock-item has-children"
-            :class="{ active: ['config-basic', 'config-models', 'config-agents', 'config-channels'].includes(activeMenu), expanded: hoveredMenu === 'config' }"
+            :class="{ active: ['config-basic', 'config-models', 'config-agents', 'config-mcp'].includes(activeMenu), expanded: hoveredMenu === 'config' }"
             @mouseenter="showBubble('config')"
             @mouseleave="scheduleHideBubble"
           >
@@ -200,11 +200,11 @@
                 </div>
                 <div
                   class="bubble-item"
-                  :class="{ active: activeMenu === 'config-channels' }"
-                  @click="navigateTo('config-channels')"
+                  :class="{ active: activeMenu === 'config-mcp' }"
+                  @click="navigateTo('config-mcp')"
                 >
                   <el-icon><Connection /></el-icon>
-                  <span>通道配置</span>
+                  <span>MCP 管理</span>
                 </div>
               </div>
             </transition>
@@ -509,7 +509,7 @@ const pageConfigs = {
   'config-basic': { title: '基本配置', icon: '⚙️' },
   'config-models': { title: '模型配置', icon: '🤖' },
   'config-agents': { title: 'Agent 配置', icon: '🎭' },
-  'config-channels': { title: '通道配置', icon: '📡' },
+  'config-mcp': { title: 'MCP 管理', icon: '🔌' },
   'project': { title: '项目配置', icon: '📁' },
   'import-export': { title: '导入导出', icon: '💾' }
 }

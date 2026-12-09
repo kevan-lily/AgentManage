@@ -365,6 +365,98 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     return !!(parsed && parsed.providers && typeof parsed.providers === 'object')
   })
 
+  // ===== MCP 数据链：配置 mcp.servers 增删改（复用 config.write 写路径）+ 运行时状态（SDK client.mcp.list 直查）=====
+
+  // mcp 配置规范化视图（展示与写底版共用），与插件 plugin/src/services/mcp.ts 的 normalizeMcpServers 同规则
+  // （镜像先例：stripJsonc 与前端 src/utils/jsonc.js 保持一致，规则由插件 test/mcp.test.ts 固化）。
+  // 实测依据（OpenCode 2.3.2 官方 schema）：官方形态 mcp = { timeout?, servers: { name: 条目 } }，
+  // 条目为 local（type+command: string[]）| remote（type+url: string），启用语义字段是 disabled（无 enabled 字段）；
+  // 本机用户文件是旧兼容形态（mcp 直接是服务器字典、无 servers 层），服务端能兼容读取，
+  // 所以读路径双层兼容、写路径统一写官方形态 servers（写时顶层兼容条目并入 servers，避免双源加载）。
+  const mcpServersView = computed(() => {
+    const parsed = configParsed.value
+    if (!parsed) return { servers: [], source: 'none' }
+    const mcp = parsed.mcp
+    if (!mcp || typeof mcp !== 'object' || Array.isArray(mcp)) return { servers: [], source: 'none' }
+    // 官方 servers 层优先（层本身非对象时按空层处理，不回落顶层，避免同一条目双源歧义）
+    let entries
+    let source
+    if ('servers' in mcp) {
+      source = 'servers'
+      const layer = mcp.servers
+      entries = layer && typeof layer === 'object' && !Array.isArray(layer) ? Object.entries(layer) : []
+    } else {
+      // 顶层字典兼容形态：servers/timeout 是官方保留键，不当作服务器条目
+      source = 'legacy'
+      entries = Object.entries(mcp).filter(([key]) => key !== 'servers' && key !== 'timeout')
+    }
+    const servers = entries
+      .map(([name, value]) => {
+        // 条目校验与插件 normalizeEntry 同规则：形状非法标 bad 并给原因，不抛错、不静默丢弃
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          return { name, type: 'unknown', config: {}, bad: true, error: '条目必须是对象' }
+        }
+        const type = value.type
+        if (type === 'local') {
+          const ok = Array.isArray(value.command) && value.command.every((item) => typeof item === 'string')
+          if (!ok) return { name, type, config: value, bad: true, error: 'local 条目的 command 必须是字符串数组' }
+          return { name, type, config: value, bad: false }
+        }
+        if (type === 'remote') {
+          if (typeof value.url !== 'string') return { name, type, config: value, bad: true, error: 'remote 条目的 url 必须是字符串' }
+          return { name, type, config: value, bad: false }
+        }
+        if (typeof type !== 'string') {
+          return { name, type: 'unknown', config: value, bad: true, error: '缺少 type 字段（须为 local 或 remote）' }
+        }
+        return { name, type: 'unknown', config: value, bad: true, error: `type 须为 local 或 remote，实际为 ${type}` }
+      })
+      .sort((a, b) => (a.name < b.name ? -1 : 1))
+    return { servers, source }
+  })
+
+  // 写 mcp.servers：整体替换 servers 字典；保留官方保留键 timeout；
+  // 顶层兼容条目不再写出（调用方传入的全量字典已含其迁移版本，避免双源加载同名服务器）
+  // nextServers: Record<name, 条目对象>；复用 saveConfigField 的「深拷贝 parsed → 改字段 → 整体保存」写路径
+  async function saveMcpServers(nextServers) {
+    const parsed = configParsed.value
+    const mcp = parsed && parsed.mcp && typeof parsed.mcp === 'object' && !Array.isArray(parsed.mcp) ? parsed.mcp : {}
+    const next = {}
+    if (mcp.timeout !== undefined) next.timeout = mcp.timeout
+    next.servers = nextServers
+    await saveConfigField('mcp', next)
+  }
+
+  // MCP 运行时状态列表（client.mcp.list 直查内置 GET /api/mcp，与 provider.list/model.list 同一 SDK 直查模式；
+  // 插件转发不可行：handler 上下文无服务凭据，且状态无聚合价值——brief 已授权省略 mcp.status RPC）
+  const mcpStatus = ref([])
+  // 状态端点不可用标记（true 时 UI 显示占位提示，不崩溃——T4 unavailable 先例）
+  const mcpStatusUnavailable = ref(false)
+  const mcpStatusLoaded = ref(false)
+  const mcpStatusLoading = ref(false)
+
+  // 加载运行时状态；端点失败时置 unavailable 并抛错（组件 catch 后展示占位提示）
+  async function loadMcpStatus() {
+    if (mcpStatusLoading.value) return // 防重入
+    mcpStatusLoading.value = true
+    try {
+      const ok = await connectionStore.ensureConnected()
+      if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+      const client = await getOpencodeClient()
+      const res = await client.mcp.list()
+      mcpStatus.value = res.data || []
+      mcpStatusUnavailable.value = false
+      mcpStatusLoaded.value = true
+    } catch (e) {
+      mcpStatus.value = []
+      mcpStatusUnavailable.value = true
+      mcpStatusLoaded.value = true
+      throw e
+    } finally {
+      mcpStatusLoading.value = false
+    }
+  }
+
   return {
     configText,
     configExists,
@@ -414,6 +506,13 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     normalizeModelField,
     setDefaultModel,
     providersView,
-    providersFieldIsNew
+    providersFieldIsNew,
+    mcpServersView,
+    saveMcpServers,
+    mcpStatus,
+    mcpStatusUnavailable,
+    mcpStatusLoaded,
+    mcpStatusLoading,
+    loadMcpStatus
   }
 })

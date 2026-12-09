@@ -62,6 +62,15 @@
       </el-table>
       <el-empty v-else description="尚未加载 agent 列表" :image-size="60" />
     </el-card>
+
+    <!-- 策略规则（policies）：编辑顶层 policies 数组（自包含组件，数据直接来自 opencode store）。
+         原挂在通道页（T7）；通道页重写为 MCP 管理后挪入本页，与 permissions 同属访问控制语义 -->
+    <el-card style="margin-top: 16px">
+      <template #header>
+        <span>策略规则（policies）</span>
+      </template>
+      <BindingRules />
+    </el-card>
   </div>
 </template>
 
@@ -74,6 +83,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import PermissionRulesTable from './PermissionRulesTable.vue'
+import BindingRules from '../config/BindingRules.vue'
 
 const opencodeStore = useOpenCodeStore()
 

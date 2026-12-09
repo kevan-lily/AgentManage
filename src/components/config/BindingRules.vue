@@ -38,7 +38,8 @@
 // action 为 11 个枚举、effect 仅 allow/deny（不含 ask，与 agent permissions 不同）；
 // 保存复用插件 config.write 写路径。
 // 改造说明：本组件旧版编辑 OpenClaw 的 channel→agent 路由规则（OpenCode 无此概念），
-// 现改为自包含组件（数据直接来自 opencode store，不再依赖 ChannelEditor 传入的 props）。
+// 现改为自包含组件（数据直接来自 opencode store）。原挂在通道页（T7）；
+// 通道页重写为 MCP 管理后（T9）挪入 PermissionEditor 页，与 permissions 同属访问控制语义。
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
