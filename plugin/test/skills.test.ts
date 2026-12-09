@@ -71,6 +71,22 @@ describe("parseFrontmatter：--- 块内 key: value 简单解析", () => {
     expect(got.frontmatter).toEqual({})
     expect(got.body).toContain("name")
   })
+
+  it("值含换行的双引号形态解回真实换行（与 serializeSkillFile 转义互逆）", () => {
+    const got = parseFrontmatter('---\ndescription: "第一行\\n第二行"\n---\n正文')
+    expect(got.frontmatter.description).toBe("第一行\n第二行")
+  })
+
+  it("整值双引号包裹时解包引号（YAML 引号字符串语义）", () => {
+    const got = parseFrontmatter('---\ntitle: "hello world"\n---\n正文')
+    expect(got.frontmatter.title).toBe("hello world")
+  })
+
+  it("块内无冒号行不静默丢弃：追加到上一个条目的值（近似块标量语义）", () => {
+    const got = parseFrontmatter("---\ndescription: 概述\n第二行内容\nname: keep\n---\n正文")
+    expect(got.frontmatter.description).toBe("概述\n第二行内容")
+    expect(got.frontmatter.name).toBe("keep")
+  })
 })
 
 describe("assertSkillId：id 白名单正则与防穿越", () => {
@@ -190,6 +206,32 @@ describe("upsertSkill", () => {
     await expect(upsertSkill(home, "bad-fm", "不是对象" as unknown as Record<string, string>, "y")).rejects.toThrow("frontmatter")
     await expect(upsertSkill(home, "bad-fm", { n: 123 } as unknown as Record<string, string>, "y")).rejects.toThrow("frontmatter")
   })
+
+  it("多行 description 序列化为单行双引号转义形态（服务端 YAML 可解析）", async () => {
+    const home = makeTempConfigHome()
+    await upsertSkill(home, "multiline", { name: "multiline", description: "第一行\n第二行" }, "正文")
+    const text = readFileSync(nodePath.join(home, "skills", "multiline", "SKILL.md"), "utf8")
+    // 物理单行 + 字面 \n 转义：OpenCode 服务端按完整 YAML 解析不会断行
+    expect(text).toContain('description: "第一行\\n第二行"')
+    // 不允许裸换行把 description 拆成多行
+    expect(text.split("\n").filter((line) => line.startsWith("description:"))).toHaveLength(1)
+  })
+
+  it("多行 description 写→读往返一致（upsert → listSkills）", async () => {
+    const home = makeTempConfigHome()
+    const description = "第一行\n第二行\n第三行"
+    await upsertSkill(home, "multiline-rt", { name: "multiline-rt", description }, "正文")
+    const items = await listSkills(home)
+    expect(items[0].description).toBe(description)
+  })
+
+  it("值含双引号与反斜杠时转义后往返一致", async () => {
+    const home = makeTempConfigHome()
+    const value = '含"引号"与\\反斜杠'
+    await upsertSkill(home, "escape-rt", { name: "escape-rt", description: value }, "正文")
+    const items = await listSkills(home)
+    expect(items[0].description).toBe(value)
+  })
 })
 
 describe("importSkillFile", () => {
@@ -279,6 +321,34 @@ describe("known-skills 元数据：amui/known-skills.json", () => {
     const known = JSON.parse(readFileSync(knownFile, "utf8")) as Record<string, unknown>
     expect(Object.keys(known).length).toBeGreaterThan(0)
   })
+
+  it("文件是合法 JSON 但形状不对（数组）时重建为默认表", async () => {
+    const home = makeTempConfigHome()
+    const knownFile = nodePath.join(home, "amui", "known-skills.json")
+    mkdirSync(nodePath.dirname(knownFile), { recursive: true })
+    writeFileSync(knownFile, '["agent-browser"]', "utf8")
+    await listSkills(home)
+    const known = JSON.parse(readFileSync(knownFile, "utf8")) as Record<string, unknown>
+    // 数组被默认表替换（对象形状）
+    expect(Array.isArray(known)).toBe(false)
+    expect(known["agent-browser"]).toEqual({
+      name: "agent-browser",
+      description: "浏览器自动化 CLI，用于网页交互、表单填写、截图、数据抓取等",
+      category: "自动化",
+    })
+  })
+
+  it("文件是合法 JSON 字符串（非对象）时同样重建", async () => {
+    const home = makeTempConfigHome()
+    const knownFile = nodePath.join(home, "amui", "known-skills.json")
+    mkdirSync(nodePath.dirname(knownFile), { recursive: true })
+    writeFileSync(knownFile, '"只是一个字符串"', "utf8")
+    await listSkills(home)
+    const known = JSON.parse(readFileSync(knownFile, "utf8")) as Record<string, unknown>
+    expect(typeof known).toBe("object")
+    expect(Array.isArray(known)).toBe(false)
+    expect(Object.keys(known).length).toBeGreaterThan(0)
+  })
 })
 
 describe("handlers 接线：skills.list / upsert / remove / importFile", () => {
@@ -338,5 +408,29 @@ describe("handlers 接线：skills.list / upsert / remove / importFile", () => {
     await expect(upsert({ id: "../../etc", frontmatter: {}, body: "" }, ctx())).rejects.toThrow()
     await expect(remove({ id: "../../etc" }, ctx())).rejects.toThrow()
     await expect(importFile({ id: "../evil", content: "x" }, ctx())).rejects.toThrow()
+  })
+
+  it("known 元数据含 null/缺字段条目时防御处理（跳过 null、缺字段回退）", async () => {
+    const home = makeTempConfigHome()
+    const knownFile = nodePath.join(home, "amui", "known-skills.json")
+    mkdirSync(nodePath.dirname(knownFile), { recursive: true })
+    // 模拟手动编辑产生的脏条目：null 条目、只有 name 的条目、完整条目
+    writeFileSync(
+      knownFile,
+      JSON.stringify({
+        broken: null,
+        partial: { name: "partial" },
+        ok: { name: "ok", description: "完整条目", category: "开发" },
+      }),
+      "utf8",
+    )
+    const handlers = createHandlers({ configHome: home })
+    const list = handlers["skills.list"] as (input: Record<string, never>, ctx: RpcCallContext<(typeof Amui)["methods"]["skills.list"]>) => Promise<{ known: { id: string; name: string; description: string; category: string }[] }>
+    const res = await list({}, makeCallContext("skills.list"))
+    // broken（null）被跳过，不抛 TypeError
+    expect(res.known.map((k) => k.id)).toEqual(["partial", "ok"])
+    // 缺字段条目回退：description → 空串、category → 其他
+    expect(res.known[0]).toEqual({ id: "partial", name: "partial", description: "", category: "其他" })
+    expect(res.known[1]).toEqual({ id: "ok", name: "ok", description: "完整条目", category: "开发" })
   })
 })

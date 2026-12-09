@@ -42,10 +42,9 @@
             <el-table-column prop="name" label="技能名称" min-width="160" />
             <el-table-column prop="description" label="描述" min-width="250" />
             <el-table-column label="状态" width="90">
-              <template #default="{ row }">
-                <el-tag size="small" :type="row.enabled ? 'success' : 'info'">
-                  {{ row.enabled ? '启用' : '停用' }}
-                </el-tag>
+              <template #default>
+                <!-- enabled 无启停配置源恒为 true（见 skills.ts listSkills 注释），只显启用 -->
+                <el-tag size="small" type="success">启用</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="160">
@@ -90,9 +89,8 @@
       <el-descriptions :column="2" border>
         <el-descriptions-item label="名称">{{ currentSkill?.name }}</el-descriptions-item>
         <el-descriptions-item label="状态">
-          <el-tag :type="currentSkill?.enabled ? 'success' : 'info'">
-            {{ currentSkill?.enabled ? '启用' : '停用' }}
-          </el-tag>
+          <!-- enabled 无启停配置源恒为 true（见 skills.ts listSkills 注释），只显启用 -->
+          <el-tag type="success">启用</el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="描述" :span="2">{{ currentSkill?.description || '（无描述）' }}</el-descriptions-item>
         <el-descriptions-item label="目录" :span="2">

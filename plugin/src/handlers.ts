@@ -42,13 +42,16 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
       const [items, known] = await Promise.all([listSkills(deps.configHome), ensureKnownSkills(deps.configHome)])
       return {
         items,
-        // Record → 数组：前端按 id 合并「已安装 items + 未安装 known」展示
-        known: Object.entries(known).map(([id, meta]) => ({
-          id,
-          name: meta.name,
-          description: meta.description,
-          category: meta.category,
-        })),
+        // Record → 数组：前端按 id 合并「已安装 items + 未安装 known」展示；
+        // 防御手动编辑产生的 null/非对象条目（JSON.parse 产物不保证值形状），跳过而非抛 TypeError
+        known: Object.entries(known)
+          .filter(([, meta]) => typeof meta === "object" && meta !== null)
+          .map(([id, meta]) => ({
+            id,
+            name: String(meta.name ?? id),
+            description: String(meta.description ?? ""),
+            category: String(meta.category ?? "其他"),
+          })),
       }
     },
     "skills.upsert": async (input) => {

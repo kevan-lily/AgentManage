@@ -26,26 +26,77 @@ export interface ParsedSkillFile {
 
 /**
  * 解析 SKILL.md：`---` 开头块内的 `key: value` 按行拆键值（首个冒号切分，值 trim）。
- * YAGNI：不解析 YAML 结构，列表值（如 tags: [a, b]）原样保留为字符串；
+ * YAGNI：不解析完整 YAML 结构，列表值（如 tags: [a, b]）原样保留为字符串。
+ * 值解析增强：
+ * - 整值被双引号包裹时解包引号与转义序列（\\、\"、\n、\t），与 serializeSkillFile 的转义互逆；
+ * - 块内无冒号行（无法解析的行）追加到上一个条目的值（换行连接，近似块标量语义），
+ *   不静默丢行；仅当无冒号行出现在第一个条目之前（无挂靠目标）时才丢弃。
  * 无 frontmatter 或块未闭合时返回空对象、body 为全文。
  */
 export function parseFrontmatter(text: string): ParsedSkillFile {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
   if (!match) return { frontmatter: {}, body: text }
   const frontmatter: Record<string, string> = {}
+  let lastKey: string | null = null
   for (const line of match[1].split(/\r?\n/)) {
     const idx = line.indexOf(":")
-    if (idx <= 0) continue
+    if (idx <= 0) {
+      // 无冒号行：挂靠到上一个条目保留原文（近似 YAML 块标量），避免静默丢行
+      if (lastKey !== null && line.trim() !== "") {
+        frontmatter[lastKey] += "\n" + line.trim()
+      }
+      continue
+    }
     const key = line.slice(0, idx).trim()
-    if (key) frontmatter[key] = line.slice(idx + 1).trim()
+    if (!key) continue
+    frontmatter[key] = unwrapQuotedValue(line.slice(idx + 1).trim())
+    lastKey = key
   }
   // 块结束后通常紧跟空行，剥掉一个起始空行让 body 从正文开始
   return { frontmatter, body: text.slice(match[0].length).replace(/^\r?\n\r?\n/, "") }
 }
 
+/**
+ * 解析值的双引号形态：整值被双引号包裹时按 YAML 双引号标量解包
+ * （转义序列 \\ → \、\" → "、\n → 换行、\t → 制表符，其余 \x 原样保留 x）。
+ * 非双引号包裹的值原样返回（列表值、纯文本等）。
+ */
+function unwrapQuotedValue(value: string): string {
+  if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) {
+    return value
+  }
+  const inner = value.slice(1, -1)
+  let out = ""
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]
+    if (ch !== "\\") {
+      out += ch
+      continue
+    }
+    const next = inner[++i]
+    if (next === undefined) break
+    if (next === "n") out += "\n"
+    else if (next === "t") out += "\t"
+    else out += next // \\ 与 \" 走这里还原字面量；未知转义保留字符本身
+  }
+  return out
+}
+
+/** 序列化单个值：含换行/引号/反斜杠时用 YAML 双引号标量转义（物理单行，服务端可正确解析），否则原样 */
+function encodeFrontmatterValue(value: string): string {
+  if (!/[\n"\\]/.test(value)) return value
+  const escaped = value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t")
+  return `"${escaped}"`
+}
+
 /** upsert 的文件序列化：frontmatter 对象 → `---` 块，body 补尾换行；frontmatter 为空时只写正文 */
 function serializeSkillFile(frontmatter: Record<string, string>, body: string): string {
-  const lines = Object.entries(frontmatter).map(([key, value]) => `${key}: ${value}`)
+  // 值经 encodeFrontmatterValue 转义，保证每个键值物理单行（多行描述不会拆散 frontmatter）
+  const lines = Object.entries(frontmatter).map(([key, value]) => `${key}: ${encodeFrontmatterValue(value)}`)
   const head = lines.length > 0 ? `---\n${lines.join("\n")}\n---\n\n` : ""
   return `${head}${body}${body.endsWith("\n") || body === "" ? "" : "\n"}`
 }
