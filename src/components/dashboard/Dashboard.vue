@@ -140,7 +140,7 @@ onUnmounted(() => {
 .insight-row {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
   gap: 16px;
   align-items: start;
 }
