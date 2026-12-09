@@ -3,136 +3,138 @@
     <el-card>
       <template #header>
         <div class="card-header">
-          <span>📋 配置管理 - openclaw.json</span>
+          <span>📋 配置管理（~/.config/opencode/opencode.json）</span>
           <div>
-            <el-button @click="resetConfig">重置</el-button>
-            <el-button @click="validateConfig" :disabled="!isValid">验证</el-button>
-            <el-button type="primary" @click="saveConfig" :disabled="!isValid">保存</el-button>
+            <el-button :loading="store.loading" @click="loadConfig">连接并加载</el-button>
+            <el-button :disabled="!store.loaded || !store.isConfigValid" @click="validateConfig">验证</el-button>
+            <el-button type="primary" :disabled="!store.loaded || !store.isConfigValid || saving" :loading="saving" @click="saveConfig">保存</el-button>
           </div>
         </div>
       </template>
-      
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="可视化编辑" name="visual">
-          <el-form :model="configForm" label-width="120px">
-            <el-form-item label="工作空间目录">
-              <el-input v-model="configForm.workspace" />
-            </el-form-item>
-            
-            <el-form-item label="默认模型">
-              <el-select v-model="configForm.defaultModel" style="width: 100%">
-                <el-option label="G5 (zai/glm5)" value="zai/glm5" />
-                <el-option label="G46 (zai/glm-4-6)" value="zai/glm-4-6" />
-                <el-option label="G4F (zai/glm-4-flash)" value="zai/glm-4-flash" />
-              </el-select>
-            </el-form-item>
-            
-            <el-form-item label="最大并发数">
-              <el-input-number v-model="configForm.maxConcurrent" :min="1" :max="10" />
-            </el-form-item>
-          </el-form>
-        </el-tab-pane>
-        
-        <el-tab-pane label="JSON 编辑" name="json">
-          <el-input
-            v-model="jsonContent"
-            type="textarea"
-            :rows="20"
-            class="json-editor"
-          />
-        </el-tab-pane>
-      </el-tabs>
-      
-      <el-alert 
-        v-if="validationErrors.length > 0" 
-        type="error" 
+
+      <el-alert
+        v-if="!store.loaded"
+        type="info"
         :closable="false"
-        style="margin-top: 20px"
+        title="尚未加载配置"
+        description="点击「连接并加载」读取用户级 opencode 配置文件原文与合并后的生效配置。"
+        show-icon
+        style="margin-bottom: 16px"
+      />
+      <el-alert
+        v-else-if="!store.configExists"
+        type="warning"
+        :closable="false"
+        title="配置文件不存在（~/.config/opencode/ 下无 opencode.json / opencode.jsonc）"
+        description="可直接在下方编辑内容后保存，系统会自动创建目录与文件。"
+        show-icon
+        style="margin-bottom: 16px"
+      />
+
+      <el-input
+        v-model="editorText"
+        type="textarea"
+        :rows="20"
+        class="json-editor"
+        placeholder="此处编辑 opencode 配置原文（支持 // 注释与尾逗号）"
+        spellcheck="false"
+      />
+
+      <el-alert
+        v-if="store.loaded && !store.isConfigValid"
+        type="error"
+        :closable="false"
+        title="JSON 语法错误，修正后才能保存"
+        style="margin-top: 16px"
+      />
+      <el-alert
+        v-else-if="validationErrors.length > 0"
+        type="error"
+        :closable="false"
+        style="margin-top: 16px"
       >
         <div v-for="error in validationErrors" :key="error">
           {{ error }}
         </div>
       </el-alert>
+
+      <!-- 合并生效配置对照（内置 GET /api/config 结果，只读） -->
+      <template v-if="store.loaded && store.serverConfig">
+        <el-divider content-position="left">合并生效配置（内置 /api/config 对照，只读）</el-divider>
+        <div class="oc-server-config">
+          <div v-for="(entry, idx) in store.serverConfig" :key="idx" class="oc-server-entry">
+            <div class="oc-server-path">{{ entry.path || '(内存默认)' }}</div>
+            <pre class="json-editor">{{ JSON.stringify(entry.info, null, 2) }}</pre>
+          </div>
+          <el-empty v-if="store.serverConfig.length === 0" description="服务未返回任何配置文档" :image-size="60" />
+        </div>
+      </template>
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { ref, watch } from 'vue'
+import { useOpenCodeStore } from '@/stores/opencode.js'
+import { parseJsonc } from '@/utils/jsonc.js'
 import { ElMessage } from 'element-plus'
 
-const store = useOpenClawStore()
-const activeTab = ref('visual')
+const store = useOpenCodeStore()
 
-const configForm = ref({
-  workspace: '',
-  defaultModel: 'zai/glm5',
-  maxConcurrent: 4
-})
-
-const jsonContent = computed({
-  get: () => JSON.stringify(configForm.value, null, 2),
-  set: (val) => {
-    try {
-      configForm.value = JSON.parse(val)
-    } catch (e) {
-      // JSON 解析错误
-    }
-  }
-})
-
-const isValid = computed(() => {
-  try {
-    JSON.parse(jsonContent.value)
-    return true
-  } catch {
-    return false
-  }
-})
-
+// 编辑区文本：加载后取 store 原文；保存成功后由 store 回填
+const editorText = ref('')
+const saving = ref(false)
 const validationErrors = ref([])
 
-const resetConfig = () => {
-  if (store.config) {
-    configForm.value = {
-      workspace: store.config.workspace || '',
-      defaultModel: store.config.defaultModel || 'zai/glm5',
-      maxConcurrent: store.config.maxConcurrent || 4
-    }
+// store 加载完成后把原文同步进编辑区（只在原文变化时覆盖编辑区）
+watch(() => store.configText, (text) => {
+  editorText.value = text
+}, { immediate: true })
+
+// 「连接并加载」：内部先探活连接，再取内置合并结果与文件原文
+const loadConfig = async () => {
+  validationErrors.value = []
+  try {
+    await store.loadConfig()
+    editorText.value = store.configText
+    ElMessage.success(store.configExists ? '配置加载成功' : '连接成功；配置文件尚不存在，保存后将创建')
+  } catch (error) {
+    ElMessage.error('加载失败: ' + error.message)
   }
 }
 
+// 本地校验：JSONC 解析 + 必须是 JSON 对象（opencode.json 顶层应为对象）
 const validateConfig = () => {
   validationErrors.value = []
-  
-  // 简单验证
-  if (!configForm.value.workspace) {
-    validationErrors.value.push('工作空间目录不能为空')
+  let parsed
+  try {
+    parsed = parseJsonc(editorText.value)
+  } catch (error) {
+    validationErrors.value.push('JSON 语法错误: ' + error.message)
+    return false
   }
-  
-  if (!configForm.value.defaultModel) {
-    validationErrors.value.push('默认模型不能为空')
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    validationErrors.value.push('配置顶层必须是 JSON 对象')
+    return false
   }
-  
-  if (validationErrors.value.length === 0) {
-    ElMessage.success('配置验证通过')
-  }
+  ElMessage.success('配置校验通过')
+  return true
 }
 
+// 保存：本地校验通过才发起 RPC；插件侧会再次校验并原子写用户级文件
 const saveConfig = async () => {
-  validateConfig()
-  if (validationErrors.value.length > 0) return
-  
-  store.updateFile('openclaw.json', jsonContent.value)
-  if (store.loaded) {
-    await store.writeFile('openclaw.json', jsonContent.value)
+  if (!validateConfig()) return
+  saving.value = true
+  try {
+    await store.saveConfig(editorText.value)
+    editorText.value = store.configText
+    ElMessage.success('配置已保存（服务会自动热加载）')
+  } catch (error) {
+    ElMessage.error('保存失败: ' + error.message)
+  } finally {
+    saving.value = false
   }
-  ElMessage.success('配置已保存')
 }
-
-// 初始化
-resetConfig()
 </script>
 
 <style scoped>
@@ -149,5 +151,15 @@ resetConfig()
 .json-editor {
   font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
   font-size: 13px;
+}
+
+.oc-server-path {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 4px;
+}
+
+.oc-server-entry {
+  margin-bottom: 12px;
 }
 </style>

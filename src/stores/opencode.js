@@ -1,0 +1,90 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { getOpencodeClient, getAmuiRpc } from '@/api/client.js'
+import { useConnectionStore } from '@/stores/connection.js'
+import { parseJsonc } from '@/utils/jsonc.js'
+
+// OpenCode 配置数据链 store：读走内置 GET /api/config（合并生效结果）+ 插件 RPC 读原文；
+// 写走插件 RPC 直写用户级 ~/.config/opencode/opencode.json（不碰 OpenChamber 托管文件）
+export const useOpenCodeStore = defineStore('opencode', () => {
+  const connectionStore = useConnectionStore()
+
+  // 用户级配置文件原文（含注释），插件 config.read 返回
+  const configText = ref('')
+  // 配置文件是否存在（目录缺失视为 false，不报错）
+  const configExists = ref(false)
+  // 原文 parseJsonc 的结果（用户文件内容）；解析失败时为 null
+  const configParsed = ref(null)
+  // 内置 GET /api/config 的合并生效结果（ConfigEntry 文档数组，只读对照用）
+  const serverConfig = ref(null)
+  // 是否已成功加载过一次
+  const loaded = ref(false)
+  // 加载中标记
+  const loading = ref(false)
+
+  // 原文能否解析成合法 JSONC（决定保存按钮可用性）
+  const isConfigValid = computed(() => {
+    if (!configText.value.trim()) return false
+    try {
+      parseJsonc(configText.value)
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  // 用本地原文刷新 configParsed（校验通过才更新，失败置 null）
+  function refreshParsed() {
+    try {
+      configParsed.value = parseJsonc(configText.value)
+    } catch {
+      configParsed.value = null
+    }
+  }
+
+  // 连接服务并加载配置：内置 GET /api/config 取合并结果 + 插件 RPC 读用户文件原文
+  async function loadConfig() {
+    loading.value = true
+    try {
+      const ok = await connectionStore.ensureConnected()
+      if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+      const client = await getOpencodeClient()
+      const rpc = await getAmuiRpc()
+      // 两个数据源相互独立，任一失败都中断加载
+      const [entries, file] = await Promise.all([
+        client.config.get(),
+        rpc.configRead()
+      ])
+      serverConfig.value = entries
+      configExists.value = file.exists
+      configText.value = file.text
+      refreshParsed()
+      loaded.value = true
+    } finally {
+      loading.value = false
+    }
+  }
+
+  // 保存配置原文：本地先校验（非法不发请求），再经插件 RPC 原子写用户级文件
+  async function saveConfig(text) {
+    // 前置校验：与插件侧 parseJsonc 同规则，非法直接抛错、不发起请求
+    parseJsonc(text)
+    const rpc = await getAmuiRpc()
+    await rpc.configWrite(text)
+    configText.value = text
+    refreshParsed()
+    configExists.value = true
+  }
+
+  return {
+    configText,
+    configExists,
+    configParsed,
+    serverConfig,
+    loaded,
+    loading,
+    isConfigValid,
+    loadConfig,
+    saveConfig
+  }
+})

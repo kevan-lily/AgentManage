@@ -267,7 +267,7 @@
             </div>
             <transition name="fade">
               <div v-if="tooltipTarget === 'load'" class="dock-tooltip">
-                {{ openclawStore.loaded ? '切换目录' : '加载配置' }}
+                连接并加载
               </div>
             </transition>
           </div>
@@ -398,6 +398,7 @@
 import { ref, reactive, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useOpenClawStore } from './stores/openclaw'
+import { useOpenCodeStore } from './stores/opencode.js'
 import { useConnectionStore } from './stores/connection'
 import { ElMessage } from 'element-plus'
 import {
@@ -411,6 +412,7 @@ import {
 const router = useRouter()
 const route = useRoute()
 const openclawStore = useOpenClawStore()
+const opencodeStore = useOpenCodeStore()
 const connectionStore = useConnectionStore()
 
 const loading = ref(false)
@@ -529,8 +531,9 @@ const navigateTo = (path) => {
 const loadOpenClaw = async () => {
   loading.value = true
   try {
-    await openclawStore.loadConfig()
-    ElMessage.success('配置加载成功')
+    // OpenCode 配置数据链：先探活连接，再取内置合并结果与用户文件原文（useOpenCodeStore）
+    await opencodeStore.loadConfig()
+    ElMessage.success(opencodeStore.configExists ? '配置加载成功' : '连接成功；配置文件尚不存在，保存后将创建')
   } catch (error) {
     if (error.name !== 'AbortError') {
       ElMessage.error('加载失败: ' + error.message)

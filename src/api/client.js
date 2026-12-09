@@ -29,6 +29,10 @@ export async function getAmuiRpc() {
   await getOpencodeClient()
   return {
     // 连通性探活：{} → { pong: boolean }
-    ping: (input = {}) => amuiCall('ping', input)
+    ping: (input = {}) => amuiCall('ping', input),
+    // 读用户级 opencode 配置原文：{} → { text, exists }
+    configRead: () => amuiCall('config.read', {}),
+    // 写用户级 opencode 配置：{ text } → { ok }；非法 JSON 由插件侧拒绝
+    configWrite: (text) => amuiCall('config.write', { text })
   }
 }
