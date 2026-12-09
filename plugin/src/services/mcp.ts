@@ -22,6 +22,9 @@ export interface NormalizedMcpServer {
   type: "local" | "remote" | "unknown"
   /** 原始条目对象（引用共享，调用方不得原地修改；未知字段原样保留） */
   config: Record<string, unknown>
+  /** bad 条目的原始值原样保留（可能是非对象值，如字符串/数组/null）；合法条目无此字段。
+   *  存在目的：非对象条目 config 只能是 {}，若不带 raw，前端全量写回时会把原值静默改写成 {} */
+  raw?: unknown
   /** true = 形状非法（与官方 ServerConfig schema 不符），UI 应提示「配置异常」 */
   bad: boolean
   /** bad 条目的原因说明；合法条目无此字段 */
@@ -47,7 +50,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 function normalizeEntry(name: string, raw: unknown): NormalizedMcpServer {
   if (!isPlainObject(raw)) {
-    return { name, type: "unknown", config: {}, bad: true, error: "条目必须是对象" }
+    // config 字段类型限定为对象，非对象原值放 raw 保留，避免写回时被改写成 {}
+    return { name, type: "unknown", config: {}, raw, bad: true, error: "条目必须是对象" }
   }
   const type = raw.type
   if (type === "local") {

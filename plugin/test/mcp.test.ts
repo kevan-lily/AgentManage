@@ -112,6 +112,18 @@ describe("normalizeMcpServers：条目形状校验（与官方 ServerConfig sche
     expect(res.servers.every((s) => s.type === "unknown")).toBe(true)
     expect(res.servers.every((s) => typeof s.error === "string")).toBe(true)
   })
+  it("非对象 bad 条目 raw 字段保留原始值（写回时不被改写为 {}）", () => {
+    const res = normalizeMcpServers({
+      servers: { str: "oops", arr: ["x"], nil: null },
+    })
+    const byName = new Map(res.servers.map((s) => [s.name, s]))
+    expect(byName.get("str")?.raw).toBe("oops")
+    expect(byName.get("arr")?.raw).toEqual(["x"])
+    expect(byName.get("nil")?.raw).toBeNull()
+    // 合法条目不携带 raw
+    const ok = normalizeMcpServers({ servers: { good: { type: "local", command: ["echo"] } } })
+    expect(ok.servers[0].raw).toBeUndefined()
+  })
 
   it("缺少 type 字段标 bad", () => {
     const res = normalizeMcpServers({ servers: { noType: { command: ["echo"] } } })

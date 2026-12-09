@@ -392,9 +392,10 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     }
     const servers = entries
       .map(([name, value]) => {
-        // 条目校验与插件 normalizeEntry 同规则：形状非法标 bad 并给原因，不抛错、不静默丢弃
+        // 条目校验与插件 normalizeEntry 同规则：形状非法标 bad 并给原因，不抛错、不静默丢弃。
+        // 非对象条目原值放 raw 保留（与插件 NormalizedMcpServer.raw 镜像），写回时不被改写成 {}
         if (!value || typeof value !== 'object' || Array.isArray(value)) {
-          return { name, type: 'unknown', config: {}, bad: true, error: '条目必须是对象' }
+          return { name, type: 'unknown', config: {}, raw: value, bad: true, error: '条目必须是对象' }
         }
         const type = value.type
         if (type === 'local') {

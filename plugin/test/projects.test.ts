@@ -320,12 +320,12 @@ describe("RPC handlers 接线：projects/projectConfig/commands 全链路", () =
   it("projects.list / remember / forget 全链路", async () => {
     const home = makeTempConfigHome()
     const handlers = createHandlers({ configHome: home })
-    expect(await handlers["projects.list"]()).toEqual([])
+    expect(await handlers["projects.list"]({}, makeCallContext("projects.list"))).toEqual([])
     await handlers["projects.remember"]({ directory: "/tmp/x" }, makeCallContext("projects.remember"))
     await handlers["projects.remember"]({ directory: "/tmp/y" }, makeCallContext("projects.remember"))
-    expect((await handlers["projects.list"]()).map((e) => e.directory)).toEqual(["/tmp/y", "/tmp/x"])
+    expect((await handlers["projects.list"]({}, makeCallContext("projects.list"))).map((e) => e.directory)).toEqual(["/tmp/y", "/tmp/x"])
     await handlers["projects.forget"]({ directory: "/tmp/x" }, makeCallContext("projects.forget"))
-    expect((await handlers["projects.list"]()).map((e) => e.directory)).toEqual(["/tmp/y"])
+    expect((await handlers["projects.list"]({}, makeCallContext("projects.list"))).map((e) => e.directory)).toEqual(["/tmp/y"])
   })
 
   it("projectConfig.read/write 全链路（含非法 JSON 拒绝）", async () => {
@@ -344,15 +344,15 @@ describe("RPC handlers 接线：projects/projectConfig/commands 全链路", () =
   it("commands.list/write/remove 全链路", async () => {
     const home = makeTempConfigHome()
     const handlers = createHandlers({ configHome: home })
-    expect(await handlers["commands.list"]()).toEqual([])
+    expect(await handlers["commands.list"]({}, makeCallContext("commands.list"))).toEqual([])
     await handlers["commands.write"](
       { name: "rpc-verify", description: "RPC 验证", body: "正文 $ARGUMENTS" },
       makeCallContext("commands.write"),
     )
-    const list = await handlers["commands.list"]()
+    const list = await handlers["commands.list"]({}, makeCallContext("commands.list"))
     expect(list).toEqual([{ name: "rpc-verify", description: "RPC 验证", template: "正文 $ARGUMENTS" }])
     await handlers["commands.remove"]({ name: "rpc-verify" }, makeCallContext("commands.remove"))
-    expect(await handlers["commands.list"]()).toEqual([])
+    expect(await handlers["commands.list"]({}, makeCallContext("commands.list"))).toEqual([])
   })
 
   it("非法 name 经 handler 调用同样拒绝", async () => {

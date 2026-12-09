@@ -121,6 +121,8 @@ import { Refresh } from '@element-plus/icons-vue'
 import TokenChart from './TokenChart.vue'
 
 const usageStore = useUsageStore()
+// 模板引用的加载态（修复 T4 遗留的未定义绑定警告：模板 :loading / v-else-if 用了它但未定义）
+const loading = computed(() => usageStore.loading)
 
 // 最近会话及其 Token 占近 7 天总量的比例（无上下文窗口数据，改用占比口径）
 const latestSession = computed(() => usageStore.latestSession)

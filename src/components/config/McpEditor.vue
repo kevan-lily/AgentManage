@@ -158,7 +158,7 @@
 </template>
 
 <script setup>
-// MCP 服务器管理页（OpenCode 语义，替代旧 OpenClaw「通道配置」页）：
+// MCP 服务器管理页（OpenCode 语义，替代旧客户端的「通道配置」页）：
 // - 配置列表：store.mcpServersView（configParsed.mcp 规范化视图，双层兼容读取，
 //   与插件 plugin/src/services/mcp.ts 的 normalizeMcpServers 同规则）
 // - 运行时状态：store.loadMcpStatus（SDK client.mcp.list 直查内置 GET /api/mcp；不可用时占位不崩）
@@ -248,8 +248,9 @@ function openCreate() {
 // 编辑：从规范化条目回填表单；bad 条目只回填名称（配置形状未知，表单从空开始重建）
 function openEdit(server) {
   editingOriginalName.value = server.name
+  // 深拷贝一次，回填与编辑底版共用同一份（cfg 只读，editingBase 经展开拷贝使用，不共享引用）
   const cfg = server.bad ? {} : JSON.parse(JSON.stringify(server.config))
-  editingBase.value = server.bad ? {} : JSON.parse(JSON.stringify(server.config))
+  editingBase.value = cfg
   form.value = {
     name: server.name,
     type: cfg.type === 'remote' ? 'remote' : 'local',
@@ -268,9 +269,10 @@ function openEdit(server) {
 function buildServerConfig() {
   const next = { ...editingBase.value }
   if (form.value.type === 'local') {
-    // 删 remote 专有字段，防类型切换后残留
+    // 删 remote 专有字段，防类型切换后残留（oauth 是官方 remote 形态的授权字段）
     delete next.url
     delete next.headers
+    delete next.oauth
     const args = form.value.argsText.split('\n').map((s) => s.trim()).filter(Boolean)
     next.type = 'local'
     next.command = [form.value.command.trim(), ...args]
@@ -296,11 +298,12 @@ function buildServerConfig() {
   return next
 }
 
-// 全量服务器字典（深拷贝每个条目，避免与 store.configParsed 共享引用被就地修改）
+// 全量服务器字典（深拷贝每个条目，避免与 store.configParsed 共享引用被就地修改；
+// bad 的非对象条目用 raw 原值写回，与插件 NormalizedMcpServer.raw 镜像，避免被改写成 {}）
 function buildFullServersDict() {
   const out = {}
   for (const s of store.mcpServersView.servers) {
-    out[s.name] = JSON.parse(JSON.stringify(s.config))
+    out[s.name] = s.raw !== undefined ? JSON.parse(JSON.stringify(s.raw)) : JSON.parse(JSON.stringify(s.config))
   }
   return out
 }

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import nodePath from "node:path"
 import AdmZip from "adm-zip"
@@ -67,17 +67,31 @@ export function redactJsonValue(value: unknown): unknown {
 /**
  * 递归收集 configHome 下某相对目录的全部文件（posix 相对路径，字典序）。
  * 目录或文件不存在返回空数组（目录缺失视为空数据，不报错——全局约束）。
+ * 全程 lstat 判定：symlink 一律跳过不跟随——备份会原样打包文件内容，
+ * 跟随指向外部的 symlink 会把外部文件打进备份（本机自泄露边界，M3 收敛）。
  */
 function walkDir(configHome: string, relDir: string): string[] {
   const abs = nodePath.join(configHome, relDir)
-  if (!existsSync(abs)) return []
-  if (!statSync(abs).isDirectory()) return []
+  let dirStat
+  try {
+    dirStat = lstatSync(abs)
+  } catch {
+    return []
+  }
+  if (!dirStat.isDirectory()) return []
   const out: string[] = []
   for (const name of readdirSync(abs)) {
     const childRel = `${relDir}/${name}`
     const childAbs = nodePath.join(abs, name)
-    if (statSync(childAbs).isDirectory()) out.push(...walkDir(configHome, childRel))
-    else out.push(childRel)
+    let child
+    try {
+      child = lstatSync(childAbs)
+    } catch {
+      continue // 读取瞬间被删除的条目直接跳过
+    }
+    if (child.isSymbolicLink()) continue
+    if (child.isDirectory()) out.push(...walkDir(configHome, childRel))
+    else if (child.isFile()) out.push(childRel)
   }
   return out.sort()
 }
@@ -90,7 +104,14 @@ function walkDir(configHome: string, relDir: string): string[] {
 function collectCandidateRels(configHome: string): string[] {
   const out: string[] = []
   for (const name of ["AGENTS.md", "user.md"]) {
-    if (existsSync(nodePath.join(configHome, name))) out.push(name)
+    // lstat + isFile：symlink 顶层文件不打包（同 walkDir 的防跟随边界）
+    let st
+    try {
+      st = lstatSync(nodePath.join(configHome, name))
+    } catch {
+      continue
+    }
+    if (st.isFile()) out.push(name)
   }
   for (const dir of ["agents", "agent", "skills", "commands", "amui"]) {
     out.push(...walkDir(configHome, dir))
@@ -119,6 +140,7 @@ export async function exportBackup(configHome: string): Promise<ExportResult> {
   // opencode.json(c)：.jsonc 优先（与 readConfigFile 同候选顺序），解析失败不入备份
   const config = await readConfigFile(configHome)
   if (config.exists) {
+    // .jsonc 优先判定沿用 existsSync（跟随 symlink）：主配置可能是用户主动 symlink 到外部管理，跟随是预期行为
     const rel = existsSync(resolveIn(configHome, "opencode.jsonc")) ? "opencode.jsonc" : "opencode.json"
     try {
       const parsed = parseJsonc(config.text)
@@ -207,7 +229,9 @@ export async function importBackup(configHome: string, archiveBase64: string): P
         continue
       }
       await writeConfigFile(configHome, text)
-      restored.push(rel)
+      // restored 报实际落盘文件名：writeConfigFile 的 jsonc 优先策略可能在现网已有
+      // opencode.jsonc 时把条目名 opencode.json 的内容写进 jsonc（M4 边界，名称须与落盘一致）
+      restored.push(existsSync(nodePath.join(configHome, "opencode.jsonc")) ? "opencode.jsonc" : "opencode.json")
       continue
     }
 

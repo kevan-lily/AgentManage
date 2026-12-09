@@ -60,8 +60,8 @@
 </template>
 
 <script setup>
-// 说明：本文件沿用 GitCommitTree.vue 文件名（计划 Modify 列表指定），内容是项目会话时间线
-// （旧「Git 提交历史」区块按计划删除替换为会话时间线；数据源=内置 GET /api/session 的 directory 过滤）。
+// 说明：本组件是项目会话时间线（旧名 GitCommitTree.vue 的「Git 提交历史」语义已按计划删除，
+// 数据源 = 内置 GET /api/session 的 directory 过滤）。
 import { ref, watch } from 'vue'
 import { Refresh, Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'

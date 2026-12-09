@@ -73,10 +73,10 @@
             title="导入会覆盖现网同名文件；含脱敏占位符的配置文件不会被恢复（保护现网真实 Key）"
           />
           <el-upload
+            ref="uploadRef"
             drag
             accept=".zip"
             :auto-upload="false"
-            :limit="1"
             :on-change="handleFileChange"
             :on-remove="clearFile"
           >
@@ -169,8 +169,20 @@ async function exportBackup() {
   }
 }
 
-// 选择备份文件（el-upload 的 on-change；limit=1 且不自动上传）
+// 选择备份文件（el-upload 的 on-change；不自动上传）。
+// 不用 :limit=1：被拒收的非 zip 文件会占用 el-upload 内部列表坑位，导致后续合法文件被超限误拦，
+// 改为组件内自行约束「只保留最新一次合法选择」（超限自动替换语义）。
+const uploadRef = ref(null)
 function handleFileChange(file) {
+  // 前置校验扩展名（accept 只约束点击选择，拖拽不受限）；非 zip 拒收并清空选择
+  if (!file || !file.name || !file.name.toLowerCase().endsWith('.zip')) {
+    ElMessage.warning('只支持 .zip 备份文件，请重新选择')
+    uploadRef.value?.clearFiles()
+    selectedRawFile = null
+    selectedFileName.value = ''
+    return
+  }
+  // 后选替换先选，始终以最新选择为准
   selectedRawFile = file.raw
   selectedFileName.value = file.name
 }

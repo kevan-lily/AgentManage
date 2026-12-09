@@ -22,7 +22,7 @@
         <el-tab-pane label="概览" name="overview">
           <div class="overview-layout">
             <GitInfoPanel ref="gitPanelRef" :directory="directory" />
-            <GitCommitTree ref="sessionTimelineRef" :directory="directory" />
+            <SessionTimeline ref="sessionTimelineRef" :directory="directory" />
           </div>
         </el-tab-pane>
 
@@ -34,6 +34,9 @@
               <el-radio-button value="opencode">.opencode/opencode.json</el-radio-button>
             </el-radio-group>
             <div class="toolbar-actions">
+              <el-tag v-if="configDirty" type="warning" effect="light" size="small" class="dirty-tag">
+                有未保存修改
+              </el-tag>
               <el-button size="small" @click="validateEditor" :disabled="configLoading">
                 <el-icon><Check /></el-icon>
                 校验语法
@@ -87,10 +90,10 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Check, Refresh } from '@element-plus/icons-vue'
 import { parseJsonc } from '../../utils/jsonc.js'
-import GitCommitTree from './GitCommitTree.vue'
+import SessionTimeline from './SessionTimeline.vue'
 import GitInfoPanel from './GitInfoPanel.vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
@@ -119,6 +122,9 @@ const configLoading = ref(false)
 const savingConfig = ref(false)
 const configValidateMessage = ref('')
 const configValidateOk = ref(false)
+// 脏状态跟踪：记录最近一次加载/保存的原文，编辑器内容与之不同即为脏
+const configLoadedText = ref('')
+const configDirty = computed(() => configText.value !== configLoadedText.value)
 const gitPanelRef = ref(null)
 const sessionTimelineRef = ref(null)
 
@@ -130,6 +136,7 @@ async function loadConfigTab() {
   try {
     const res = await store.loadProjectConfig(directory.value, configScope.value)
     configText.value = res.text
+    configLoadedText.value = res.text
     configExists.value = res.exists
   } catch (e) {
     ElMessage.error('读取项目配置失败: ' + (e?.message || e))
@@ -164,6 +171,7 @@ async function saveConfigTab() {
   try {
     await store.saveProjectConfig(directory.value, configScope.value, configText.value)
     configExists.value = true
+    configLoadedText.value = configText.value
     configValidateMessage.value = '已保存'
     configValidateOk.value = true
     ElMessage.success('项目配置已保存')
@@ -174,8 +182,19 @@ async function saveConfigTab() {
   }
 }
 
-// 返回列表
-function goBack() {
+// 返回列表（配置有未保存修改时先确认，防误触丢失）
+async function goBack() {
+  if (configDirty.value) {
+    try {
+      await ElMessageBox.confirm(
+        '项目配置有未保存的修改，离开后将丢失。确定离开吗？',
+        '未保存的修改',
+        { confirmButtonText: '放弃修改并离开', cancelButtonText: '留在本页', type: 'warning' }
+      )
+    } catch {
+      return // 用户选择留在本页
+    }
+  }
   router.push('/project')
 }
 
@@ -268,6 +287,11 @@ onMounted(() => {
 .toolbar-actions {
   display: flex;
   gap: 8px;
+  align-items: center;
+}
+
+.dirty-tag {
+  margin-right: 4px;
 }
 
 .config-validate-alert {

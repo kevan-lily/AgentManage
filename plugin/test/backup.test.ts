@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import nodePath from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -219,6 +219,24 @@ describe("exportBackup 导出", () => {
     expect(manifest.files).toEqual([])
     expect(openArchive(archiveBase64).names.size).toBe(0)
   })
+  it("symlink 文件与 symlink 目录不入备份（lstat 不跟随，防外部内容打进备份）", async () => {
+    const home = makeTempConfigHome()
+    const outsideDir = makeTempConfigHome()
+    const outsideFile = nodePath.join(outsideDir, "secret.txt")
+    writeFileSync(outsideFile, "外部机密内容", "utf8")
+    seed(home, "agents/real.md", "# 正常文件\n")
+    // symlink 文件（agents/link.md → 外部文件）
+    symlinkSync(outsideFile, nodePath.join(home, "agents", "link.md"))
+    // symlink 目录（skills/extdir → 外部目录）
+    mkdirSync(nodePath.join(home, "skills"), { recursive: true })
+    symlinkSync(outsideDir, nodePath.join(home, "skills", "extdir"))
+    const { archiveBase64, manifest } = await exportBackup(home)
+    const { names } = openArchive(archiveBase64)
+    expect(names.has("agents/real.md")).toBe(true)
+    expect(names.has("agents/link.md")).toBe(false)
+    expect(names.has("skills/extdir")).toBe(false)
+    expect(manifest.files).toEqual(["agents/real.md"])
+  })
 })
 
 describe("importBackup 导入", () => {
@@ -307,6 +325,16 @@ describe("importBackup 导入", () => {
     expect(restored).toEqual(["AGENTS.md"])
     expect(skipped).toEqual([{ path: "opencode.json", reason: expect.stringContaining("非法") }])
     expect(existsSync(nodePath.join(home, "opencode.json"))).toBe(false)
+  })
+
+  it("现网已有 opencode.jsonc 时，条目名 opencode.json 恢复进 jsonc，restored 报实际落盘名", async () => {
+    const home = makeTempConfigHome()
+    seed(home, "opencode.jsonc", '{ "existing": true }')
+    const zip = new AdmZip()
+    zip.addFile("opencode.json", Buffer.from(JSON.stringify({ fromBackup: true }), "utf8"))
+    const { restored } = await importBackup(home, zip.toBuffer().toString("base64"))
+    expect(restored).toEqual(["opencode.jsonc"])
+    expect(readFileSync(nodePath.join(home, "opencode.jsonc"), "utf8")).toContain('"fromBackup"')
   })
 
   it("非法 base64 抛错拒绝导入", async () => {
