@@ -39,7 +39,7 @@
 
               <div class="session-footer">
                 <el-tag size="small" type="info">{{ session.agent || '-' }}</el-tag>
-                <el-tag v-if="modelName" size="small">{{ modelName(session.model) }}</el-tag>
+                <el-tag v-if="modelName(session.model)" size="small">{{ modelName(session.model) }}</el-tag>
                 <span v-if="tokenSummary(session)" class="session-tokens">{{ tokenSummary(session) }}</span>
                 <span v-if="typeof session.cost === 'number' && session.cost > 0" class="session-cost">
                   ${{ session.cost.toFixed(4) }}
@@ -120,7 +120,7 @@ async function loadSessions() {
   }
 }
 
-// 相对时间展示（毫秒时间戳；缺失/无效返回 '-'）
+// 相对时间展示（毫秒时间戳；缺失/无效返回 '-'；未来时间戳兜底为「刚刚」）
 function formatTime(ts) {
   if (typeof ts !== 'number' || !Number.isFinite(ts)) return '-'
   const date = new Date(ts)
@@ -128,7 +128,9 @@ function formatTime(ts) {
   const now = new Date()
   const diff = Date.now() - ts
 
-  if (diff >= 0 && diff < 86400000 && date.getDate() === now.getDate()) {
+  // 兜底未来时间戳（时钟偏差等）：diff 为负时不显示奇怪的未来日期，对齐 ProjectCard 的处理
+  if (diff < 0) return '刚刚'
+  if (diff < 86400000 && date.getDate() === now.getDate()) {
     return '今天 ' + date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   }
   const yesterday = new Date(now)

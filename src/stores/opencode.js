@@ -470,25 +470,33 @@ export const useOpenCodeStore = defineStore('opencode', () => {
 
   // 加载项目列表：内置列表 + 最近记忆 + 会话计数三路并发。
   // 内置列表与会话计数失败时中断加载（核心数据）；记忆列表失败只降级为空（辅助数据，不阻塞页面）。
+  // 防重入（对齐 loadMcpStatus 模式）：进行中直接 return，避免 onMounted+手动刷新并发重复拉取
+  let projectsInFlight = false
   async function loadProjects() {
-    const ok = await connectionStore.ensureConnected()
-    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
-    const client = await getOpencodeClient()
-    const rpc = await getAmuiRpc()
-    const [list, counts, remembered] = await Promise.all([
-      client.project.list(),
-      loadSessionCounts(client),
-      // 记忆文件损坏时插件抛错：降级为空列表 + 告警（页面仍可展示内置项目）
-      rpc.projectsList().catch((e) => {
-        console.warn('读取最近项目记忆失败（文件可能损坏，可人工检查 amui/projects.json）：', e)
-        return []
-      })
-    ])
-    projects.value = list || []
-    sessionCounts.value = counts
-    rememberedProjects.value = remembered
-    projectsLoaded.value = true
-    return projects.value
+    if (projectsInFlight) return
+    projectsInFlight = true
+    try {
+      const ok = await connectionStore.ensureConnected()
+      if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+      const client = await getOpencodeClient()
+      const rpc = await getAmuiRpc()
+      const [list, counts, remembered] = await Promise.all([
+        client.project.list(),
+        loadSessionCounts(client),
+        // 记忆文件损坏时插件抛错：降级为空列表 + 告警（页面仍可展示内置项目）
+        rpc.projectsList().catch((e) => {
+          console.warn('读取最近项目记忆失败（文件可能损坏，可人工检查 amui/projects.json）：', e)
+          return []
+        })
+      ])
+      projects.value = list || []
+      sessionCounts.value = counts
+      rememberedProjects.value = remembered
+      projectsLoaded.value = true
+      return projects.value
+    } finally {
+      projectsInFlight = false
+    }
   }
 
   // 会话计数：一次拉最近 200 条会话（updated 倒序，实测默认序），按 projectID 本地分组计数。
@@ -580,14 +588,22 @@ export const useOpenCodeStore = defineStore('opencode', () => {
   // 命令模板列表是否已成功加载过一次
   const commandsLoaded = ref(false)
 
-  // 加载命令模板列表（目录缺失时插件返回空数组，即空数据新建态）
+  // 加载命令模板列表（目录缺失时插件返回空数组，即空数据新建态）。
+  // 防重入（对齐 loadMcpStatus 模式）：进行中直接 return
+  let commandsInFlight = false
   async function loadCommands() {
-    const ok = await connectionStore.ensureConnected()
-    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
-    const rpc = await getAmuiRpc()
-    commandsList.value = await rpc.commandsList()
-    commandsLoaded.value = true
-    return commandsList.value
+    if (commandsInFlight) return
+    commandsInFlight = true
+    try {
+      const ok = await connectionStore.ensureConnected()
+      if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+      const rpc = await getAmuiRpc()
+      commandsList.value = await rpc.commandsList()
+      commandsLoaded.value = true
+      return commandsList.value
+    } finally {
+      commandsInFlight = false
+    }
   }
 
   // 新建/更新命令模板（表单语义）；成功后重拉列表保持快照一致

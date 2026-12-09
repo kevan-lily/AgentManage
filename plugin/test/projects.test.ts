@@ -190,6 +190,28 @@ describe("projects 记忆链（projects.json）：remember 去重置顶 / forget
     expect(list.map((e) => e.directory)).toEqual(["/tmp/a", "/tmp/b"])
   })
 
+  it("remember 规范化：尾斜杠与无尾斜杠视为同一目录（存 resolve 后形态）", async () => {
+    const home = makeTempConfigHome()
+    await rememberProject(home, "/tmp/slash/")
+    await rememberProject(home, "/tmp/slash")
+    const list = await listRememberedProjects(home)
+    expect(list).toHaveLength(1)
+    expect(list[0].directory).toBe("/tmp/slash")
+  })
+
+  it("forget 与 remember 同一规范化语义：尾斜杠写入可用无尾斜杠删除（对称）", async () => {
+    const home = makeTempConfigHome()
+    await rememberProject(home, "/tmp/sym/")
+    await forgetProject(home, "/tmp/sym")
+    expect(await listRememberedProjects(home)).toEqual([])
+  })
+
+  it("forget 空 directory 拒绝（与 remember 校验一致）", async () => {
+    const home = makeTempConfigHome()
+    await expect(forgetProject(home, "")).rejects.toThrow(/directory 不能为空/)
+    await expect(forgetProject(home, "   ")).rejects.toThrow()
+  })
+
   it("remember 空 directory 拒绝", async () => {
     const home = makeTempConfigHome()
     await expect(rememberProject(home, "")).rejects.toThrow()

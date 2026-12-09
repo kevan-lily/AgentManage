@@ -52,13 +52,16 @@ export async function listRememberedProjects(configHome: string): Promise<Rememb
 
 /**
  * projects.remember：记住一个项目目录。
- * 同目录已存在时移到最前并刷新时间（去重 + 置顶）；超出上限裁掉最旧条目。
+ * 存前经 path.resolve 规范化（去尾斜杠、归一化路径段），与内置项目 canonical 的形态一致——
+ * 避免同一目录因 `/foo/bar/` 与 `/foo/bar` 两种写法产生重复卡片；
+ * 同目录（规范化后）已存在时移到最前并刷新时间（去重 + 置顶）；超出上限裁掉最旧条目。
  */
 export async function rememberProject(configHome: string, directory: string): Promise<{ ok: true }> {
   if (typeof directory !== "string" || directory.trim() === "") {
     throw new Error("directory 不能为空")
   }
-  const dir = directory.trim()
+  // 注意：resolve 对空串会返回 CWD，所以先做非空校验再规范化
+  const dir = nodePath.resolve(directory.trim())
   if (dir.length > MAX_DIRECTORY_LENGTH) {
     throw new Error(`directory 过长（上限 ${MAX_DIRECTORY_LENGTH} 字符）`)
   }
@@ -69,13 +72,18 @@ export async function rememberProject(configHome: string, directory: string): Pr
   return { ok: true }
 }
 
-/** projects.forget：忘记一个项目目录；目标不存在时幂等成功（列表不变照常落盘） */
+/**
+ * forget：忘记一个项目目录；目标不存在时幂等成功（列表不变照常落盘）。
+ * 校验与规范化与 rememberProject 同一语义（拒绝非 string 与空串 + path.resolve 规范化），
+ * 保证 remember 与 forget 用同一形态的键匹配（尾斜杠写法也能正确删除）。
+ */
 export async function forgetProject(configHome: string, directory: string): Promise<{ ok: true }> {
-  if (typeof directory !== "string") {
+  if (typeof directory !== "string" || directory.trim() === "") {
     throw new Error("directory 不能为空")
   }
+  const dir = nodePath.resolve(directory.trim())
   const list = await readProjectsMemory(configHome)
-  const next = list.filter((e) => e.directory !== directory)
+  const next = list.filter((e) => e.directory !== dir)
   await atomicWrite(resolveIn(configHome, PROJECTS_MEMORY_RELATIVE), JSON.stringify(next, null, 2) + "\n")
   return { ok: true }
 }

@@ -34,7 +34,7 @@
               <el-radio-button value="opencode">.opencode/opencode.json</el-radio-button>
             </el-radio-group>
             <div class="toolbar-actions">
-              <el-button size="small" @click="validateEditor" :disabled="!configExists">
+              <el-button size="small" @click="validateEditor" :disabled="configLoading">
                 <el-icon><Check /></el-icon>
                 校验语法
               </el-button>
@@ -47,7 +47,7 @@
                 type="primary"
                 @click="saveConfigTab"
                 :loading="savingConfig"
-                :disabled="!configExists"
+                :disabled="configLoading"
               >
                 <el-icon><Check /></el-icon>
                 保存
