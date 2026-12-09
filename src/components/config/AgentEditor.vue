@@ -182,20 +182,31 @@ const originalText = ref('')
 // 文件 agent 名集合（判定内置/文件来源）
 const fileNames = computed(() => new Set(opencodeStore.agentFiles.map((f) => f.name)))
 
-// 左列表行：内置列表为主（它含文件 agent 的运行时视图）；文件列表里有而运行时没有的也补上（服务端加载失败的边缘）
+// 本会话内已删除的文件 agent 名：删除后立即从列表剔除。
+// 服务端热加载有延迟，删除后 builtinAgents 短暂仍含该 agent，若不剔除会被
+// 误标成「内置」（isFile 翻转误导）；手动刷新时清空，重新对齐服务端真实状态。
+const removedNames = ref([])
+
+// 左列表行：内置运行时视图为主（client.agent.list 含文件 agent），文件列表兜底补充。
+// 补充条件是「运行时视图里没有该 name」（而非文件集合自检——那恒真，是死代码），
+// 覆盖两个场景：builtinAgents 加载失败/为空时文件 agent 仍可见；新建文件后
+// 服务端尚未热加载时，新 agent 立即出现在列表并可进入编辑器。
 const agentRows = computed(() => {
-  const rows = opencodeStore.builtinAgents.map((a) => ({
-    id: a.id,
-    name: a.name,
-    mode: a.mode,
-    hidden: a.hidden,
-    description: a.description,
-    permissions: a.permissions || [],
-    isFile: fileNames.value.has(a.id),
-    path: (opencodeStore.agentFiles.find((f) => f.name === a.id) || {}).path
-  }))
+  const rows = opencodeStore.builtinAgents
+    .filter((a) => !removedNames.value.includes(a.id))
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      mode: a.mode,
+      hidden: a.hidden,
+      description: a.description,
+      permissions: a.permissions || [],
+      isFile: fileNames.value.has(a.id),
+      path: (opencodeStore.agentFiles.find((f) => f.name === a.id) || {}).path
+    }))
   for (const f of opencodeStore.agentFiles) {
-    if (fileNames.value.has(f.name)) continue
+    if (removedNames.value.includes(f.name)) continue
+    if (rows.some((r) => r.id === f.name)) continue
     rows.push({ id: f.name, name: f.name, mode: '-', hidden: false, description: '', permissions: [], isFile: true, path: f.path })
   }
   return rows
@@ -206,9 +217,10 @@ function editUnsupported(key) {
   return editForm.value.unsupportedKeys.includes(key)
 }
 
-// 刷新：内置列表 + 文件列表（编辑中的选中项重读原文）
+// 刷新：内置列表 + 文件列表（编辑中的选中项重读原文）；清空本会话删除标记，重新对齐真实状态
 async function refreshAll() {
   loading.value = true
+  removedNames.value = []
   try {
     await Promise.all([opencodeStore.loadBuiltinAgents(), opencodeStore.loadAgentFiles()])
     if (selected.value) {
@@ -347,6 +359,9 @@ async function confirmRemoveAgent(row) {
   }
   try {
     await opencodeStore.removeAgentFile(row.id)
+    // 记入本会话删除标记：热加载延迟期间 builtinAgents 仍含该 id，
+    // 不剔除会被 isFile 判定误标成「内置」（文件已删，标记翻转误导）
+    removedNames.value.push(row.id)
     ElMessage.success(`Agent ${row.id} 已删除`)
     if (selected.value && selected.value.id === row.id) selected.value = null
   } catch (e) {

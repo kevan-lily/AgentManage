@@ -6,7 +6,7 @@
           <span>🛡️ 权限规则（permissions）</span>
           <div class="header-actions">
             <el-button @click="refreshAll" :loading="loading">刷新</el-button>
-            <el-button type="primary" :disabled="!rulesChanged" @click="saveRules">保存到配置文件</el-button>
+            <el-button type="primary" :disabled="!rulesChanged" :loading="saving" @click="saveRules">保存到配置文件</el-button>
           </div>
         </div>
       </template>
@@ -79,6 +79,8 @@ const opencodeStore = useOpenCodeStore()
 
 const rulesTable = ref(null)
 const loading = ref(false)
+// 保存中标记：保存按钮 loading 态（与 BindingRules 的保存行为一致）
+const saving = ref(false)
 // 加载时的规则快照：与表格当前内容比较判断是否有未保存改动
 const savedSnapshot = ref('')
 
@@ -128,11 +130,14 @@ async function saveRules() {
     ElMessage.warning(check.message)
     return
   }
+  saving.value = true
   try {
     await opencodeStore.saveConfigField('permissions', check.rules)
     ElMessage.success('权限规则已保存，服务端热加载后生效')
   } catch (e) {
     ElMessage.error('保存失败: ' + e.message)
+  } finally {
+    saving.value = false
   }
 }
 </script>

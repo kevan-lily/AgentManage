@@ -3,21 +3,21 @@
     <el-table :data="localRules" size="small" style="width: 100%" empty-text="暂无规则">
       <el-table-column label="action" min-width="180">
         <template #default="{ row }">
-          <!-- actionOptions 提供时用下拉（policies 的 11 个枚举），否则自由输入（permissions 的 action 任意字符串） -->
-          <el-select v-if="actionOptions.length > 0" v-model="row.action" size="small" allow-create filterable style="width: 100%">
+          <!-- actionOptions 提供时用下拉（policies 的 11 个枚举，固定枚举不放开自建），否则自由输入（permissions 的 action 任意字符串） -->
+          <el-select v-if="actionOptions.length > 0" v-model="row.action" size="small" filterable :disabled="readonly" style="width: 100%">
             <el-option v-for="a in actionOptions" :key="a" :label="a" :value="a" />
           </el-select>
-          <el-input v-else v-model="row.action" size="small" placeholder="如 read / bash / *" />
+          <el-input v-else v-model="row.action" size="small" :disabled="readonly" placeholder="如 read / bash / *" />
         </template>
       </el-table-column>
       <el-table-column label="resource" min-width="180">
         <template #default="{ row }">
-          <el-input v-model="row.resource" size="small" placeholder="资源通配模式，如 *.env 或 *" />
+          <el-input v-model="row.resource" size="small" :disabled="readonly" placeholder="资源通配模式，如 *.env 或 *" />
         </template>
       </el-table-column>
       <el-table-column label="effect" width="120">
         <template #default="{ row }">
-          <el-select v-model="row.effect" size="small" style="width: 100%">
+          <el-select v-model="row.effect" size="small" :disabled="readonly" style="width: 100%">
             <el-option v-for="e in effectOptions" :key="e" :label="e" :value="e" />
           </el-select>
         </template>
@@ -43,6 +43,7 @@
 // 数据流：外部 rules 进来拷贝为本地副本（避免未保存的编辑污染 store 快照），
 // 用户点「确定」时才 emit('confirm', rules) 把副本交回父组件保存。
 import { ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 
 const props = defineProps({
   // 规则数组 [{ action, resource, effect }]
@@ -74,6 +75,22 @@ function addRow() {
 function removeRow(index) {
   localRules.value.splice(index, 1)
 }
+
+// 校验提示：存在不合法行（action/resource 为空）时弹一次性 warning，
+// 说明保存按钮为什么处于禁用态（rulesChanged 校验不通过时静默禁用的问题）。
+// 同一条消息只弹一次；修正后清空记录，再次出现不合法行时允许重新提示。
+const lastValidationMessage = ref('')
+watch(localRules, (rules) => {
+  if (props.readonly) return
+  const bad = rules.findIndex((r) => !r.action || !r.resource)
+  const msg = bad >= 0 ? `第 ${bad + 1} 条规则的 action 或 resource 为空，补全后才能保存` : ''
+  if (msg && msg !== lastValidationMessage.value) {
+    lastValidationMessage.value = msg
+    ElMessage.warning(msg)
+  } else if (!msg) {
+    lastValidationMessage.value = ''
+  }
+}, { deep: true })
 
 // 交回编辑结果；存在未填 action 的行时阻断（action 是规则的必要字段）
 function confirmRules() {
