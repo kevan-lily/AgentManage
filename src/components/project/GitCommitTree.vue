@@ -1,74 +1,58 @@
 <template>
-  <div class="git-commit-tree">
-    <div class="tree-header">
+  <div class="session-timeline">
+    <div class="timeline-header">
       <div class="header-left">
-        <span class="tree-title">提交历史</span>
-        <el-tag v-if="projectBranch" size="small" type="info">
-          <el-icon><CollectionTag /></el-icon>
-          {{ projectBranch }}
-        </el-tag>
+        <span class="timeline-title">会话时间线</span>
+        <el-tag v-if="sessions.length > 0" size="small" type="info">最近 {{ sessions.length }} 条</el-tag>
       </div>
       <el-button size="small" text @click="refresh" :loading="loading">
         <el-icon><Refresh /></el-icon>
         刷新
       </el-button>
     </div>
-    
-    <div class="tree-content" v-loading="loading">
-      <template v-if="commits.length > 0">
-        <div class="commit-timeline">
-          <div 
-            v-for="(commit, index) in commits" 
-            :key="commit.hash"
-            class="commit-item"
+
+    <div class="timeline-content" v-loading="loading">
+      <template v-if="sessions.length > 0">
+        <div class="session-timeline-list">
+          <div
+            v-for="(session, index) in sessions"
+            :key="session.id"
+            class="session-item"
             :class="{ first: index === 0 }"
           >
-            <div class="commit-connector">
+            <div class="session-connector">
               <div class="connector-line-top" v-if="index > 0"></div>
               <div class="connector-dot">
                 <div class="dot-inner"></div>
               </div>
-              <div class="connector-line-bottom" v-if="index < commits.length - 1"></div>
+              <div class="connector-line-bottom" v-if="index < sessions.length - 1"></div>
             </div>
-            
-            <div class="commit-card">
-              <div class="commit-header">
-                <div class="commit-hash-wrapper">
-                  <span class="commit-hash">{{ commit.shortHash || commit.hash?.substring(0, 7) }}</span>
-                  <el-tag v-if="index === 0" type="success" size="small" effect="dark">
-                    <el-icon><Star /></el-icon>
-                    最新
-                  </el-tag>
-                </div>
-                <div class="commit-date">
+
+            <div class="session-card">
+              <div class="session-header">
+                <span class="session-title" :title="session.title">{{ session.title || '（无标题会话）' }}</span>
+                <div class="session-time">
                   <el-icon><Clock /></el-icon>
-                  {{ formatDate(commit.date) }}
+                  {{ formatTime(session.time?.updated ?? session.time?.created) }}
                 </div>
               </div>
-              
-              <div class="commit-message">
-                {{ commit.message }}
-              </div>
-              
-              <div class="commit-footer">
-                <div class="commit-author">
-                  <el-avatar :size="24" class="author-avatar">
-                    {{ commit.author?.charAt(0)?.toUpperCase() }}
-                  </el-avatar>
-                  <span class="author-name">{{ commit.author }}</span>
-                </div>
+
+              <div class="session-footer">
+                <el-tag size="small" type="info">{{ session.agent || '-' }}</el-tag>
+                <el-tag v-if="modelName" size="small">{{ modelName(session.model) }}</el-tag>
+                <span v-if="tokenSummary(session)" class="session-tokens">{{ tokenSummary(session) }}</span>
+                <span v-if="typeof session.cost === 'number' && session.cost > 0" class="session-cost">
+                  ${{ session.cost.toFixed(4) }}
+                </span>
               </div>
             </div>
           </div>
         </div>
       </template>
-      
-      <el-empty v-else description="暂无提交记录" :image-size="80">
+
+      <el-empty v-else-if="!loading" description="该项目目录还没有会话记录" :image-size="80">
         <template #description>
-          <p>该目录可能不是 Git 仓库</p>
-          <p style="color: #909399; font-size: 12px; margin-top: 8px;">
-            请确认项目路径是否正确
-          </p>
+          <p>在 OpenCode 里对该目录发起会话后，这里会显示时间线</p>
         </template>
       </el-empty>
     </div>
@@ -76,120 +60,114 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
-import { Refresh, CollectionTag, Clock, Star } from '@element-plus/icons-vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+// 说明：本文件沿用 GitCommitTree.vue 文件名（计划 Modify 列表指定），内容是项目会话时间线
+// （旧「Git 提交历史」区块按计划删除替换为会话时间线；数据源=内置 GET /api/session 的 directory 过滤）。
+import { ref, watch } from 'vue'
+import { Refresh, Clock } from '@element-plus/icons-vue'
+import { useOpenCodeStore } from '../../stores/opencode.js'
 
 const props = defineProps({
-  projectName: {
+  // 项目目录绝对路径（会话按 directory 过滤）
+  directory: {
     type: String,
     default: ''
   }
 })
 
-const emit = defineEmits(['refresh'])
-
-const store = useOpenClawStore()
+const store = useOpenCodeStore()
 const loading = ref(false)
-const commits = ref([])
-const projectBranch = ref('')
+const sessions = ref([])
 
-// 加载项目信息
-async function loadProjectInfo() {
-  if (!props.projectName) return
-  
+// 模型展示名："providerID/modelID" 短形态
+function modelName(model) {
+  if (!model || !model.providerID || !model.id) return ''
+  return `${model.providerID}/${model.id}`
+}
+
+// token 汇总：输入+输出（含 reasoning 时标注）；全 0 时返回空串不展示
+function tokenSummary(session) {
+  const tokens = session.tokens
+  if (!tokens || typeof tokens !== 'object') return ''
+  const input = tokens.input || 0
+  const output = tokens.output || 0
+  const reasoning = tokens.reasoning || 0
+  if (input === 0 && output === 0 && reasoning === 0) return ''
+  const base = `${formatTokenCount(input)} 入 / ${formatTokenCount(output)} 出`
+  return reasoning > 0 ? `${base} / ${formatTokenCount(reasoning)} 推理` : base
+}
+
+// token 数量缩写：1234 → 1.2k，1234567 → 1.2M
+function formatTokenCount(n) {
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
+  return String(n)
+}
+
+// 加载项目会话（updated 倒序，服务端默认序）
+async function loadSessions() {
+  if (!props.directory) {
+    sessions.value = []
+    return
+  }
+  loading.value = true
   try {
-    // 获取项目路径
-    const content = await store.loadProjectConfig(props.projectName)
-    if (content) {
-      const info = store.parseProjectMdBasic(content)
-      const projectPath = info.path
-      
-      if (!projectPath) {
-        commits.value = []
-        return
-      }
-      
-      // 调用真实 API 获取提交历史
-      const response = await fetch(`/api/git/commits?path=${encodeURIComponent(projectPath)}&limit=20`)
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-      
-      const data = await response.json()
-      commits.value = data
-      projectBranch.value = info.branch || ''
-    }
+    sessions.value = await store.loadProjectSessions(props.directory, 50)
   } catch (e) {
-    console.error('Failed to load git commits:', e)
-    commits.value = []
+    console.error('加载会话时间线失败:', e)
+    sessions.value = []
+  } finally {
+    loading.value = false
   }
 }
 
-// 格式化日期
-function formatDate(dateStr) {
-  if (!dateStr) return '-'
-  
-  try {
-    const date = new Date(dateStr)
-    const now = new Date()
-    const diff = now - date
-    
-    // 今天
-    if (diff < 86400000 && date.getDate() === now.getDate()) {
-      return '今天 ' + date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    }
-    
-    // 昨天
-    const yesterday = new Date(now)
-    yesterday.setDate(yesterday.getDate() - 1)
-    if (date.getDate() === yesterday.getDate()) {
-      return '昨天 ' + date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    }
-    
-    // 一周内
-    if (diff < 604800000) {
-      const days = Math.floor(diff / 86400000)
-      return `${days} 天前`
-    }
-    
-    // 超过一周
-    return date.toLocaleDateString('zh-CN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    })
-  } catch (e) {
-    return dateStr
+// 相对时间展示（毫秒时间戳；缺失/无效返回 '-'）
+function formatTime(ts) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) return '-'
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return '-'
+  const now = new Date()
+  const diff = Date.now() - ts
+
+  if (diff >= 0 && diff < 86400000 && date.getDate() === now.getDate()) {
+    return '今天 ' + date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   }
+  const yesterday = new Date(now)
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (diff >= 0 && diff < 172800000 && date.getDate() === yesterday.getDate()) {
+    return '昨天 ' + date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  }
+  if (diff < 604800000) {
+    return `${Math.floor(diff / 86400000)} 天前`
+  }
+  return date.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
 }
 
 // 刷新
 function refresh() {
-  loadProjectInfo()
+  loadSessions()
 }
 
-watch(() => props.projectName, () => {
-  loadProjectInfo()
-}, { immediate: true })
-
-onMounted(() => {
-  loadProjectInfo()
-})
+// 目录变化时重新加载
+watch(
+  () => props.directory,
+  () => {
+    loadSessions()
+  },
+  { immediate: true }
+)
 
 defineExpose({ refresh })
 </script>
 
 <style scoped>
-.git-commit-tree {
+.session-timeline {
   background: #fff;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid #e5e7eb;
 }
 
-.tree-header {
+.timeline-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -204,35 +182,35 @@ defineExpose({ refresh })
   gap: 12px;
 }
 
-.tree-title {
+.timeline-title {
   font-size: 16px;
   font-weight: 600;
   color: #1f2937;
 }
 
-.tree-content {
+.timeline-content {
   padding: 20px;
   max-height: 600px;
   overflow-y: auto;
 }
 
-.commit-timeline {
+.session-timeline-list {
   display: flex;
   flex-direction: column;
 }
 
-.commit-item {
+.session-item {
   display: flex;
   gap: 20px;
   position: relative;
 }
 
-.commit-item.first .commit-card {
+.session-item.first .session-card {
   background: linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%);
   border-color: #3b82f6;
 }
 
-.commit-connector {
+.session-connector {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -267,7 +245,7 @@ defineExpose({ refresh })
   z-index: 1;
 }
 
-.commit-item.first .connector-dot {
+.session-item.first .connector-dot {
   border-color: #3b82f6;
   background: #eff6ff;
 }
@@ -279,11 +257,11 @@ defineExpose({ refresh })
   background: #d1d5db;
 }
 
-.commit-item.first .dot-inner {
+.session-item.first .dot-inner {
   background: #3b82f6;
 }
 
-.commit-card {
+.session-card {
   flex: 1;
   background: white;
   border-radius: 12px;
@@ -292,128 +270,105 @@ defineExpose({ refresh })
   transition: all 0.2s;
 }
 
-.commit-card:hover {
+.session-card:hover {
   border-color: #3b82f6;
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
   transform: translateX(4px);
 }
 
-.commit-header {
+.session-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
-.commit-hash-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.commit-hash {
+.session-title {
   font-size: 14px;
-  font-family: 'SF Mono', Monaco, 'Courier New', monospace;
-  font-weight: 600;
-  color: #3b82f6;
-  background: #eff6ff;
-  padding: 4px 12px;
-  border-radius: 6px;
+  color: #374151;
+  font-weight: 500;
+  word-break: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
 }
 
-.commit-date {
+.session-time {
   display: flex;
   align-items: center;
   gap: 4px;
   font-size: 13px;
   color: #6b7280;
+  flex-shrink: 0;
 }
 
-.commit-date .el-icon {
+.session-time .el-icon {
   font-size: 14px;
 }
 
-.commit-message {
-  font-size: 14px;
-  color: #374151;
-  line-height: 1.6;
-  margin-bottom: 12px;
-  word-break: break-word;
-}
-
-.commit-footer {
+.session-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding-top: 12px;
-  border-top: 1px solid #f3f4f6;
-}
-
-.commit-author {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  padding-top: 4px;
 }
 
-.author-avatar {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.author-name {
-  font-size: 13px;
-  color: #6b7280;
-  font-weight: 500;
+.session-tokens,
+.session-cost {
+  font-size: 12px;
+  color: #9ca3af;
+  font-family: 'SF Mono', Monaco, monospace;
 }
 
 /* 深色模式 */
 @media (prefers-color-scheme: dark) {
-  .git-commit-tree {
+  .session-timeline {
     background: #1f2937;
     border-color: #374151;
   }
-  
-  .tree-header {
+
+  .timeline-header {
     background: #111827;
     border-color: #374151;
   }
-  
-  .tree-title {
+
+  .timeline-title {
     color: #f9fafb;
   }
-  
-  .commit-card {
+
+  .session-card {
     background: #111827;
     border-color: #374151;
   }
-  
-  .commit-message {
+
+  .session-title {
     color: #e5e7eb;
   }
-  
+
   .connector-dot {
     background: #1f2937;
   }
 }
 
 /* 滚动条美化 */
-.tree-content::-webkit-scrollbar {
+.timeline-content::-webkit-scrollbar {
   width: 6px;
 }
 
-.tree-content::-webkit-scrollbar-track {
+.timeline-content::-webkit-scrollbar-track {
   background: #f3f4f6;
   border-radius: 3px;
 }
 
-.tree-content::-webkit-scrollbar-thumb {
+.timeline-content::-webkit-scrollbar-thumb {
   background: #d1d5db;
   border-radius: 3px;
 }
 
-.tree-content::-webkit-scrollbar-thumb:hover {
+.timeline-content::-webkit-scrollbar-thumb:hover {
   background: #9ca3af;
 }
 </style>

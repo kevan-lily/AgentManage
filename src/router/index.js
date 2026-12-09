@@ -78,7 +78,7 @@ const routes = [
     component: () => import('../components/project/ProjectList.vue')
   },
   {
-    path: '/project/:name',
+    path: '/project/detail',
     name: 'ProjectDetail',
     component: () => import('../components/project/ProjectDetail.vue')
   },

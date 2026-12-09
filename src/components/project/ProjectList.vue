@@ -1,109 +1,84 @@
 <template>
   <div class="project-list">
-    <!-- 过滤标签提示 -->
-    <div v-if="techFilter" class="filter-banner">
-      <el-alert type="info" :closable="false">
-        <template #title>
-          <div class="filter-info">
-            <span>正在过滤: 技术栈包含 "{{ techFilter }}"</span>
-            <el-button type="primary" link size="small" @click="clearTechFilter">
-              清除过滤
-            </el-button>
-          </div>
-        </template>
-      </el-alert>
-    </div>
-    
-    <!-- 未授权提示 -->
-    <div v-if="!hasGranted" class="empty-state">
-      <el-empty 
-        description="需要授权访问 workspace 目录才能加载项目配置"
-        :image-size="120"
+    <!-- 顶部：标题 + 搜索 + 记住项目入口 -->
+    <div class="list-header">
+      <div class="header-title">
+        <span class="title-text">项目</span>
+        <span class="title-hint">OpenCode 服务已见项目与本地最近项目记忆</span>
+      </div>
+      <el-input
+        v-model="searchQuery"
+        placeholder="搜索项目名称或路径..."
+        clearable
+        class="search-input"
       >
-        <template #description>
-          <p>点击下方按钮，选择 <strong>/Users/mac/.openclaw/workspace</strong> 目录</p>
-          <p style="margin-top: 12px; color: #909399; font-size: 13px;">
-            授权后页面将自动加载项目列表
-          </p>
+        <template #prefix>
+          <el-icon><Search /></el-icon>
         </template>
-        
-        <el-button type="primary" @click="grantAccess">
-          <el-icon><FolderOpened /></el-icon>
-          授权访问
-        </el-button>
+      </el-input>
+      <el-button type="primary" @click="openRememberDialog">
+        <el-icon><Plus /></el-icon>
+        记住项目目录
+      </el-button>
+      <el-button text @click="loadProjects" :loading="loading">
+        <el-icon><Refresh /></el-icon>
+        刷新
+      </el-button>
+    </div>
+
+    <!-- 加载失败提示（连接不可用等）：占位条 + 重试，不阻塞页面结构 -->
+    <el-alert
+      v-if="loadError"
+      :title="loadError"
+      type="error"
+      show-icon
+      :closable="false"
+      class="load-error"
+    >
+      <el-button size="small" @click="loadProjects">重试</el-button>
+    </el-alert>
+
+    <!-- 项目卡片网格：内置项目 + 记忆目录合并视图 -->
+    <div class="list-content" v-loading="loading">
+      <div class="project-grid" v-if="filteredCards.length > 0">
+        <ProjectCard
+          v-for="card in filteredCards"
+          :key="card.directory"
+          :project="card"
+          @open="openProject"
+          @forget="confirmForget"
+        />
+      </div>
+      <el-empty v-else-if="!loading" description="暂无项目：OpenCode 服务还没有记录过任何项目目录">
+        <el-button type="primary" @click="openRememberDialog">记住第一个项目目录</el-button>
       </el-empty>
     </div>
-    
-    <!-- 已授权，显示列表 -->
-    <div v-else>
-      <div class="list-header">
-        <el-input
-          v-model="searchQuery"
-          placeholder="搜索项目..."
-          clearable
-          class="search-input"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
-        
-        <el-button type="primary" @click="createProject">
-          <el-icon><Plus /></el-icon>
-          新增项目
-        </el-button>
-      </div>
-      
-      <div class="list-content" v-loading="loading">
-        <div class="project-grid" v-if="filteredProjects.length > 0">
-          <ProjectCard
-            v-for="project in filteredProjects"
-            :key="project.name"
-            :project="project"
-            @click="openProject(project)"
-            @edit="editProject(project)"
-            @delete="confirmDelete(project)"
-          />
-        </div>
-        
-        <el-empty v-else description="暂无项目配置">
-          <el-button type="primary" @click="createProject">创建第一个项目</el-button>
-        </el-empty>
-      </div>
+
+    <!-- 口径说明：会话数来自最近 200 条会话的本地分组 -->
+    <div class="list-footer" v-if="filteredCards.length > 0">
+      共 {{ filteredCards.length }} 个项目；会话数为最近 200 条会话内按项目分组的计数
     </div>
-    
-    <!-- 新增/编辑对话框 -->
-    <el-dialog
-      v-model="dialogVisible"
-      :title="editingProject ? '编辑项目' : '新增项目'"
-      width="500px"
-    >
-      <el-form :model="formData" label-width="100px">
-        <el-form-item label="项目名称" required>
-          <el-input v-model="formData.name" placeholder="如: rc" :disabled="!!editingProject" />
+
+    <!-- 记住项目目录对话框：输入本地绝对路径 -->
+    <el-dialog v-model="rememberDialogVisible" title="记住项目目录" width="520px">
+      <el-form @submit.prevent>
+        <el-form-item label="目录路径" required>
+          <el-input
+            v-model="rememberDirectory"
+            placeholder="/Users/you/WorkStation/your-project"
+            clearable
+            @keyup.enter="submitRemember"
+          />
         </el-form-item>
-        
-        <el-form-item label="项目路径" required>
-          <el-input v-model="formData.path" placeholder="/path/to/project">
-            <template #append>
-              <el-button @click="selectDirectory">选择</el-button>
-            </template>
-          </el-input>
-        </el-form-item>
-        
-        <el-form-item label="技术栈">
-          <el-input v-model="formData.techStack" placeholder="Java, Vue, Python" />
-        </el-form-item>
-        
-        <el-form-item label="描述">
-          <el-input v-model="formData.description" type="textarea" :rows="2" placeholder="项目描述" />
-        </el-form-item>
+        <p class="remember-hint">
+          目录将写入最近项目记忆（~/.config/opencode/amui/projects.json）。
+          OpenCode 服务已见过的项目会自动出现在列表里，无需手动记忆。
+        </p>
       </el-form>
-      
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveProject" :disabled="!formData.name || !formData.path">
-          保存
+        <el-button @click="rememberDialogVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!rememberDirectory.trim()" :loading="remembering" @click="submitRemember">
+          记住
         </el-button>
       </template>
     </el-dialog>
@@ -111,221 +86,127 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search, Plus, More, Upload, Download, UploadFilled, FolderOpened } from '@element-plus/icons-vue'
+import { Search, Plus, Refresh } from '@element-plus/icons-vue'
 import ProjectCard from './ProjectCard.vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { useOpenCodeStore } from '../../stores/opencode.js'
 
 const router = useRouter()
-const route = useRoute()
-const store = useOpenClawStore()
+const store = useOpenCodeStore()
 
 const loading = ref(false)
+const loadError = ref('')
 const searchQuery = ref('')
-const techFilter = ref('')  // 技术栈过滤条件
-const dialogVisible = ref(false)
-const editingProject = ref(null)
-const projects = ref([])
-const hasGranted = ref(false)
+const rememberDialogVisible = ref(false)
+const rememberDirectory = ref('')
+const remembering = ref(false)
 
-const formData = ref({
-  name: '',
-  path: '',
-  techStack: '',
-  description: ''
-})
-
-// 过滤后的项目列表
-const filteredProjects = computed(() => {
-  let result = projects.value
-  
-  // 技术栈过滤
-  if (techFilter.value) {
-    const tech = techFilter.value.toLowerCase()
-    result = result.filter(p => 
-      p.techStack?.toLowerCase().includes(tech)
-    )
-  }
-  
-  // 搜索关键词过滤
-  if (searchQuery.value) {
-    const query = searchQuery.value.toLowerCase()
-    result = result.filter(p => 
-      p.name?.toLowerCase().includes(query) ||
-      p.path?.toLowerCase().includes(query) ||
-      p.description?.toLowerCase().includes(query)
-    )
-  }
-  
-  return result
-})
-
-// 清除技术栈过滤
-function clearTechFilter() {
-  techFilter.value = ''
-  // 清除 URL 参数
-  router.replace({ path: '/project', query: {} })
+// 从路径取目录尾段作展示名（统一 POSIX 形态后切段；根目录回退路径本身）
+function directoryName(directory) {
+  const normalized = String(directory).replace(/\\/g, '/').replace(/\/+$/, '')
+  const segments = normalized.split('/').filter(Boolean)
+  return segments.length > 0 ? segments[segments.length - 1] : normalized || directory
 }
 
-// 授权访问
-async function grantAccess() {
-  try {
-    await store.loadConfig()
-    hasGranted.value = true
-    ElMessage.success('授权成功')
-    // 授权后自动加载项目
-    await loadProjects()
-  } catch (e) {
-    console.error('授权失败:', e)
-    if (e.name === 'AbortError') {
-      ElMessage.info('已取消授权')
-    } else {
-      ElMessage.error('授权失败: ' + e.message)
-    }
-  }
-}
+// 卡片统一视图：内置项目（有 projectID/会话数）+ 记忆目录（不在内置列表的补默认值）
+const cards = computed(() => {
+  const rememberedDirs = new Set(store.rememberedProjects.map((e) => e.directory))
+  const builtin = store.projects.map((p) => ({
+    directory: p.canonical,
+    name: directoryName(p.canonical),
+    projectID: p.id,
+    vcs: typeof p.vcs === 'string' ? p.vcs : null,
+    sessionCount: store.sessionCounts[p.id] ?? null,
+    remembered: rememberedDirs.has(p.canonical),
+    lastActive: p.time?.active ?? null
+  }))
+  // 记忆目录不在内置列表的（服务端还没见过）：追加在后面
+  const builtinDirs = new Set(builtin.map((c) => c.directory))
+  const extra = store.rememberedProjects
+    .filter((e) => !builtinDirs.has(e.directory))
+    .map((e) => ({
+      directory: e.directory,
+      name: directoryName(e.directory),
+      projectID: null,
+      vcs: null,
+      sessionCount: null,
+      remembered: true,
+      lastActive: null
+    }))
+  return [...builtin, ...extra]
+})
 
-// 加载项目列表
+// 搜索过滤：按展示名与路径子串（大小写不敏感）
+const filteredCards = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) return cards.value
+  return cards.value.filter(
+    (c) => c.name.toLowerCase().includes(query) || c.directory.toLowerCase().includes(query)
+  )
+})
+
+// 加载项目列表（内置 + 记忆 + 会话计数）
 async function loadProjects() {
-  if (!hasGranted.value) {
-    ElMessage.warning('请先授权访问')
-    return
-  }
-  
   loading.value = true
+  loadError.value = ''
   try {
-    const projectFiles = await store.loadProjectConfigs()
-    projects.value = projectFiles || []
-    console.log('Loaded projects:', projects.value.length)
+    await store.loadProjects()
   } catch (e) {
-    console.error('Failed to load projects:', e)
-    ElMessage.error('加载项目失败: ' + e.message)
-    projects.value = []
+    loadError.value = '加载项目失败: ' + (e?.message || e)
   } finally {
     loading.value = false
   }
 }
 
-// 创建项目
-function createProject() {
-  editingProject.value = null
-  formData.value = {
-    name: '',
-    path: '',
-    techStack: '',
-    description: ''
-  }
-  dialogVisible.value = true
+// 打开记住对话框
+function openRememberDialog() {
+  rememberDirectory.value = ''
+  rememberDialogVisible.value = true
 }
 
-// 编辑项目
-function editProject(project) {
-  editingProject.value = project
-  formData.value = {
-    name: project.name,
-    path: project.path,
-    techStack: project.techStack,
-    description: project.description
-  }
-  dialogVisible.value = true
-}
-
-// 保存项目
-async function saveProject() {
+// 提交记住：重复目录（已记住）提示后直接关闭（幂等）
+async function submitRemember() {
+  const dir = rememberDirectory.value.trim()
+  if (!dir) return
+  remembering.value = true
   try {
-    const md = `# 项目配置 - ${formData.value.name}
-
-## 基本信息
-
-- **项目名称**: ${formData.value.name}
-- **项目路径**: ${formData.value.path}
-- **技术栈**: ${formData.value.techStack || '未设置'}
-- **描述**: ${formData.value.description || '未设置'}
-`
-    
-    await store.saveProjectConfig(formData.value.name, md)
-    ElMessage.success('保存成功')
-    dialogVisible.value = false
-    loadProjects()
+    const already = store.rememberedProjects.some((e) => e.directory === dir)
+    await store.rememberProject(dir)
+    rememberDialogVisible.value = false
+    ElMessage.success(already ? '该目录已在最近项目里（已置顶）' : '已记住项目目录')
   } catch (e) {
-    ElMessage.error('保存失败: ' + e.message)
+    ElMessage.error('记住失败: ' + (e?.message || e))
+  } finally {
+    remembering.value = false
   }
 }
 
-// 删除项目
-async function confirmDelete(project) {
+// 打开项目详情：详情页只依赖 directory（会话时间线/VCS/项目配置都以目录定位）
+function openProject(card) {
+  router.push({ path: '/project/detail', query: { directory: card.directory } })
+}
+
+// 忘记项目记忆（只删本地记忆条目，不影响服务端项目记录）
+async function confirmForget(card) {
   try {
-    await ElMessageBox.confirm(`确定删除项目 "${project.name}"？`, '删除确认', { type: 'warning' })
-    await store.deleteProjectConfig(project.name)
-    ElMessage.success('删除成功')
-    loadProjects()
+    await ElMessageBox.confirm(
+      `从最近项目记忆中移除 "${card.name}"？（不影响 OpenCode 服务端的项目记录）`,
+      '移除确认',
+      { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' }
+    )
+    await store.forgetProject(card.directory)
+    ElMessage.success('已从最近项目移除')
   } catch (e) {
     if (e !== 'cancel') {
-      ElMessage.error('删除失败: ' + e.message)
-    }
-  }
-}
-
-// 打开项目详情
-function openProject(project) {
-  router.push(`/project/${project.name}`)
-}
-
-// 选择目录
-async function selectDirectory() {
-  try {
-    const handle = await window.showDirectoryPicker()
-    
-    // File System API 只返回目录名，不返回完整路径
-    // 需要用户手动补充完整路径
-    const dirName = handle.name
-    
-    ElMessageBox.prompt(
-      '请输入完整的项目路径（File System API 只能获取目录名）',
-      '项目路径',
-      {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        inputValue: `/Users/mac/WorkStation/${dirName}`,
-        inputPlaceholder: '/Users/mac/WorkStation/your-project'
-      }
-    ).then(({ value }) => {
-      formData.value.path = value
-      if (!formData.value.name) {
-        formData.value.name = dirName
-      }
-    }).catch(() => {
-      // 取消
-    })
-  } catch (e) {
-    if (e.name !== 'AbortError') {
-      console.error(e)
+      ElMessage.error('移除失败: ' + (e?.message || e))
     }
   }
 }
 
 onMounted(() => {
-  // 检查是否已授权
-  hasGranted.value = store.loaded
-  if (hasGranted.value) {
-    loadProjects()
-  }
-  
-  // 从 URL 参数读取技术栈过滤条件
-  if (route.query.tech) {
-    techFilter.value = route.query.tech
-  }
-})
-
-// 监听路由参数变化
-watch(() => route.query.tech, (newTech) => {
-  if (newTech) {
-    techFilter.value = newTech
-  } else {
-    techFilter.value = ''
-  }
+  loadProjects()
 })
 </script>
 
@@ -336,32 +217,38 @@ watch(() => route.query.tech, (newTech) => {
   flex-direction: column;
 }
 
-.filter-banner {
-  margin-bottom: 16px;
-}
-
-.filter-info {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.empty-state {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .list-header {
   display: flex;
+  align-items: center;
   gap: 12px;
   margin-bottom: 20px;
   flex-shrink: 0;
 }
 
+.header-title {
+  display: flex;
+  flex-direction: column;
+  margin-right: auto;
+}
+
+.title-text {
+  font-size: 20px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.title-hint {
+  font-size: 12px;
+  color: #9ca3af;
+  margin-top: 2px;
+}
+
 .search-input {
-  width: 300px;
+  width: 260px;
+}
+
+.load-error {
+  margin-bottom: 16px;
 }
 
 .list-content {
@@ -371,7 +258,21 @@ watch(() => route.query.tech, (newTech) => {
 
 .project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 16px;
+}
+
+.list-footer {
+  padding-top: 12px;
+  font-size: 12px;
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+.remember-hint {
+  font-size: 12px;
+  color: #9ca3af;
+  line-height: 1.6;
+  margin: 0;
 }
 </style>

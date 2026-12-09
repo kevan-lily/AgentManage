@@ -457,6 +457,153 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     }
   }
 
+  // ===== 项目数据链：内置 GET /api/project（服务端已见项目）+ 插件 projects.*（最近项目记忆）=====
+
+  // 服务端已见项目列表（GET /api/project 的数组：{ id, canonical, vcs?, icon?, time, sandboxes }）
+  const projects = ref([])
+  // 最近项目记忆（插件 projects.list 的 [{ directory, addedAt }]，最新在前）
+  const rememberedProjects = ref([])
+  // 项目列表是否已成功加载过一次
+  const projectsLoaded = ref(false)
+  // 会话计数（按 projectID 分组：{ [projectID]: 数量 }，来自最近 200 条会话的本地分组）
+  const sessionCounts = ref({})
+
+  // 加载项目列表：内置列表 + 最近记忆 + 会话计数三路并发。
+  // 内置列表与会话计数失败时中断加载（核心数据）；记忆列表失败只降级为空（辅助数据，不阻塞页面）。
+  async function loadProjects() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const rpc = await getAmuiRpc()
+    const [list, counts, remembered] = await Promise.all([
+      client.project.list(),
+      loadSessionCounts(client),
+      // 记忆文件损坏时插件抛错：降级为空列表 + 告警（页面仍可展示内置项目）
+      rpc.projectsList().catch((e) => {
+        console.warn('读取最近项目记忆失败（文件可能损坏，可人工检查 amui/projects.json）：', e)
+        return []
+      })
+    ])
+    projects.value = list || []
+    sessionCounts.value = counts
+    rememberedProjects.value = remembered
+    projectsLoaded.value = true
+    return projects.value
+  }
+
+  // 会话计数：一次拉最近 200 条会话（updated 倒序，实测默认序），按 projectID 本地分组计数。
+  // 说明：计数口径是「最近 200 条内的会话数」，超长尾项目会显示 0（页脚注明口径）。
+  async function loadSessionCounts(client) {
+    const res = await client.session.list({ limit: 200 })
+    const counts = {}
+    for (const s of res.data || []) {
+      const pid = s.projectID
+      if (!pid) continue
+      counts[pid] = (counts[pid] || 0) + 1
+    }
+    return counts
+  }
+
+  // 记住项目目录（成功后只刷新记忆列表，不重拉内置项目）
+  async function rememberProject(directory) {
+    const rpc = await getAmuiRpc()
+    await rpc.projectsRemember(directory)
+    rememberedProjects.value = await rpc.projectsList()
+  }
+
+  // 忘记项目目录（成功后只刷新记忆列表）
+  async function forgetProject(directory) {
+    const rpc = await getAmuiRpc()
+    await rpc.projectsForget(directory)
+    rememberedProjects.value = await rpc.projectsList()
+  }
+
+  // ===== 会话时间线数据链：按项目目录过滤最近会话（内置 GET /api/session 的 directory 参数）=====
+
+  // 加载项目会话（updated 倒序，服务端默认序）：[{ id, title, agent, model, cost, tokens, time }]
+  async function loadProjectSessions(directory, limit = 50) {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const res = await client.session.list({ directory, limit })
+    return res.data || []
+  }
+
+  // ===== VCS 数据链：git 概览/工作区状态/分支列表（内置 /api/vcs/*，SDK 直查模式）=====
+
+  // git 概览：{ provider, branch: { current, default } }；非 git 目录实测返回 { branch: {} }（200 不报错）
+  async function loadVcsInfo(directory) {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const res = await client.vcs.get({ location: { directory } })
+    return res.data
+  }
+
+  // 工作区变更：[{ file, additions, deletions, status }]
+  async function loadVcsStatus(directory) {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const res = await client.vcs.status({ location: { directory } })
+    return res.data
+  }
+
+  // 分支列表：[分支名]（search/limit 可选，本页不用）
+  async function loadVcsBranches(directory) {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const res = await client.vcs.branch.list({ location: { directory } })
+    return res.data
+  }
+
+  // ===== 项目级配置数据链：插件 projectConfig.*（<directory>/opencode.json 或 .opencode/opencode.json）=====
+
+  // 读项目级配置原文（文件或目录缺失返回 exists:false，不报错）
+  async function loadProjectConfig(directory, scope) {
+    const rpc = await getAmuiRpc()
+    return rpc.projectConfigRead(directory, scope)
+  }
+
+  // 保存项目级配置：前端 parseJsonc 前置校验（非法不发请求），插件侧仍有最终闸门
+  async function saveProjectConfig(directory, scope, text) {
+    parseJsonc(text)
+    const rpc = await getAmuiRpc()
+    await rpc.projectConfigWrite(directory, scope, text)
+  }
+
+  // ===== 命令模板数据链：插件 commands.*（configHome/commands/*.md，frontmatter description + 正文 template）=====
+
+  // 命令模板列表（[{ name, description, template }]，按 name 排序）
+  const commandsList = ref([])
+  // 命令模板列表是否已成功加载过一次
+  const commandsLoaded = ref(false)
+
+  // 加载命令模板列表（目录缺失时插件返回空数组，即空数据新建态）
+  async function loadCommands() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const rpc = await getAmuiRpc()
+    commandsList.value = await rpc.commandsList()
+    commandsLoaded.value = true
+    return commandsList.value
+  }
+
+  // 新建/更新命令模板（表单语义）；成功后重拉列表保持快照一致
+  async function saveCommand(name, description, body) {
+    const rpc = await getAmuiRpc()
+    await rpc.commandsWrite(name, description, body)
+    await loadCommands()
+  }
+
+  // 删除命令模板；成功后重拉列表
+  async function removeCommand(name) {
+    const rpc = await getAmuiRpc()
+    await rpc.commandsRemove(name)
+    await loadCommands()
+  }
+
   return {
     configText,
     configExists,
@@ -513,6 +660,24 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     mcpStatusUnavailable,
     mcpStatusLoaded,
     mcpStatusLoading,
-    loadMcpStatus
+    loadMcpStatus,
+    projects,
+    rememberedProjects,
+    projectsLoaded,
+    sessionCounts,
+    loadProjects,
+    rememberProject,
+    forgetProject,
+    loadProjectSessions,
+    loadVcsInfo,
+    loadVcsStatus,
+    loadVcsBranches,
+    loadProjectConfig,
+    saveProjectConfig,
+    commandsList,
+    commandsLoaded,
+    loadCommands,
+    saveCommand,
+    removeCommand
   }
 })

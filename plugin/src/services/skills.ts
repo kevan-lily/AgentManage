@@ -82,8 +82,11 @@ function unwrapQuotedValue(value: string): string {
   return out
 }
 
-/** 序列化单个值：含换行/引号/反斜杠时用 YAML 双引号标量转义（物理单行，服务端可正确解析），否则原样 */
-function encodeFrontmatterValue(value: string): string {
+/**
+ * 序列化单个值：含换行/引号/反斜杠时用 YAML 双引号标量转义（物理单行，服务端可正确解析），否则原样。
+ * 导出供 projects.ts（commands 模板 frontmatter 序列化）复用，保证全插件同一套转义规则。
+ */
+export function encodeFrontmatterValue(value: string): string {
   if (!/[\n"\\]/.test(value)) return value
   const escaped = value
     .replace(/\\/g, "\\\\")

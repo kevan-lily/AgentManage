@@ -1,18 +1,38 @@
 <template>
   <div class="git-info-container">
-    <!-- 仓库状态卡片 -->
-    <div class="git-status-card" v-if="gitInfo">
+    <!-- 加载失败提示：目录不存在或服务端 VCS 出错（404 LocationNotFound 等） -->
+    <el-alert
+      v-if="loadError"
+      :title="loadError"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="git-load-error"
+    >
+      <el-button size="small" @click="refresh">重试</el-button>
+    </el-alert>
+
+    <!-- 仓库状态卡片：非 git 目录（branch 为空）显示空态 -->
+    <div v-if="vcsInfo && !isGitRepo" class="not-git">
+      <el-empty description="该目录不是 Git 仓库" :image-size="100">
+        <template #description>
+          <p>OpenCode 在该目录下没有检测到 git 仓库</p>
+        </template>
+      </el-empty>
+    </div>
+
+    <div class="git-status-card" v-else-if="vcsInfo && isGitRepo">
       <div class="status-header">
         <div class="status-title">
           <el-icon><Folder /></el-icon>
           <span>仓库状态</span>
         </div>
-        <el-button size="small" text @click="handleRefresh">
+        <el-button size="small" text @click="refresh" :loading="loading">
           <el-icon><Refresh /></el-icon>
           刷新
         </el-button>
       </div>
-      
+
       <div class="status-grid">
         <div class="status-item">
           <div class="status-label">
@@ -20,46 +40,59 @@
             <span>当前分支</span>
           </div>
           <div class="status-value">
-            <el-tag type="primary" size="large">
-              {{ gitInfo.branch || '-' }}
-            </el-tag>
+            <el-tag type="primary" size="large">{{ currentBranch || '-' }}</el-tag>
           </div>
         </div>
-        
+
         <div class="status-item">
           <div class="status-label">
-            <el-icon><Timer /></el-icon>
-            <span>最近提交</span>
+            <el-icon><CollectionTag /></el-icon>
+            <span>默认分支</span>
           </div>
-          <div class="status-value commit-message">
-            {{ gitInfo.lastCommit || '-' }}
-          </div>
-          <div class="status-meta" v-if="gitInfo.updated">
-            <el-icon><Clock /></el-icon>
-            <span>{{ formatTime(gitInfo.updated) }}</span>
+          <div class="status-value">
+            <el-tag size="large" effect="plain">{{ defaultBranch || '-' }}</el-tag>
           </div>
         </div>
-        
+
+        <div class="status-item">
+          <div class="status-label">
+            <el-icon><Document /></el-icon>
+            <span>分支列表（{{ branches.length }}）</span>
+          </div>
+          <div class="status-value">
+            <div class="branch-list" v-if="branches.length > 0">
+              <el-tag
+                v-for="branch in branches"
+                :key="branch"
+                size="small"
+                :type="branch === currentBranch ? 'primary' : 'info'"
+                class="branch-tag"
+              >
+                {{ branch }}
+              </el-tag>
+            </div>
+            <span v-else class="status-empty">-</span>
+          </div>
+        </div>
+
         <div class="status-item">
           <div class="status-label">
             <el-icon><Document /></el-icon>
             <span>工作区状态</span>
           </div>
           <div class="status-value">
-            <!-- 有修改时显示文件列表 -->
-            <div class="status-list" v-if="gitInfo.status && statusLines.length > 0">
-              <div 
-                v-for="(line, index) in statusLines" 
-                :key="index"
-                class="status-line"
-              >
-                <el-tag :type="getStatusType(line)" size="small">
-                  {{ getStatusIcon(line) }}
+            <div class="status-list" v-if="changes.length > 0">
+              <div v-for="change in changes" :key="change.file" class="status-line">
+                <el-tag :type="changeTagType(change.status)" size="small">
+                  {{ changeLabel(change.status) }}
                 </el-tag>
-                <span class="status-file">{{ getStatusFile(line) }}</span>
+                <span class="status-file" :title="change.file">{{ change.file }}</span>
+                <span class="change-nums">
+                  <span class="num-add">+{{ change.additions ?? 0 }}</span>
+                  <span class="num-del">-{{ change.deletions ?? 0 }}</span>
+                </span>
               </div>
             </div>
-            <!-- 没有修改时显示"干净" -->
             <el-tag v-else type="success" size="large">
               <el-icon><CircleCheck /></el-icon>
               工作区干净
@@ -68,114 +101,113 @@
         </div>
       </div>
     </div>
-    
-    <!-- 提交历史 -->
-    <GitCommitTree 
-      v-if="gitInfo"
-      :project-name="projectName"
-      @refresh="handleRefresh"
-    />
-    
-    <el-empty v-else description="该目录不是 Git 仓库">
-      <el-button type="primary" @click="handleSelectPath">
-        <el-icon><FolderOpened /></el-icon>
-        选择项目目录
-      </el-button>
-    </el-empty>
+
+    <!-- 初始加载态（还没有任何数据） -->
+    <div v-else class="not-git" v-loading="loading">
+      <el-empty v-if="!loading" description="暂无仓库信息" />
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { 
-  Folder, Refresh, CollectionTag, Timer, 
-  Clock, Document, FolderOpened, CircleCheck 
-} from '@element-plus/icons-vue'
-import GitCommitTree from './GitCommitTree.vue'
+// 数据源：内置 /api/vcs、/api/vcs/status、/api/vcs/branch（SDK 直查模式）。
+// 实测语义：非 git 目录 GET /api/vcs 返回 200 + { branch: {} }（不报错），据此判空态；
+// 目录不存在返回 404 LocationNotFoundError，落到 loadError 警告条。
+import { ref, computed, watch } from 'vue'
+import { Folder, Refresh, CollectionTag, Document, CircleCheck } from '@element-plus/icons-vue'
+import { useOpenCodeStore } from '../../stores/opencode.js'
 
 const props = defineProps({
-  gitInfo: {
-    type: Object,
-    default: null
-  },
-  projectName: {
+  // 项目目录绝对路径（VCS 查询的 location）
+  directory: {
     type: String,
     default: ''
   }
 })
 
-const emit = defineEmits(['refresh', 'selectPath'])
+const store = useOpenCodeStore()
 
-// 计算状态行
-const statusLines = computed(() => {
-  if (!props.gitInfo?.status) return []
-  return props.gitInfo.status.split('\n').filter(Boolean)
+const loading = ref(false)
+const loadError = ref('')
+const vcsInfo = ref(null)
+const changes = ref([])
+const branches = ref([])
+
+// 是否 git 仓库：provider 为 git 且 branch.current 存在（实测非 git 目录 branch 是空对象）
+const isGitRepo = computed(() => {
+  const info = vcsInfo.value
+  return !!(info && info.provider === 'git' && info.branch && info.branch.current)
 })
 
-// 获取状态类型
-function getStatusType(line) {
-  if (line.startsWith('M ')) return 'warning'    // 已修改
-  if (line.startsWith('A ')) return 'success'    // 已暂存
-  if (line.startsWith('D ')) return 'danger'     // 已删除
-  if (line.startsWith('??')) return 'info'       // 未跟踪
-  if (line.startsWith('R ')) return 'info'       // 已重命名
-  if (line.startsWith('C ')) return 'info'       // 已复制
+const currentBranch = computed(() => vcsInfo.value?.branch?.current || '')
+const defaultBranch = computed(() => vcsInfo.value?.branch?.default || '')
+
+// 加载全部 VCS 数据：概览必须成功（决定 git 与否），状态与分支失败不阻塞概览展示
+async function loadVcs() {
+  if (!props.directory) {
+    vcsInfo.value = null
+    changes.value = []
+    branches.value = []
+    loadError.value = ''
+    return
+  }
+  loading.value = true
+  loadError.value = ''
+  try {
+    vcsInfo.value = await store.loadVcsInfo(props.directory)
+    // 概览拿到后并发拉工作区状态与分支列表；任一失败只留空不报错（概览仍是核心展示）
+    const results = await Promise.allSettled([
+      store.loadVcsStatus(props.directory),
+      store.loadVcsBranches(props.directory)
+    ])
+    changes.value = results[0].status === 'fulfilled' ? results[0].value || [] : []
+    if (results[0].status === 'rejected') console.warn('加载工作区状态失败:', results[0].reason)
+    branches.value = results[1].status === 'fulfilled' ? results[1].value || [] : []
+    if (results[1].status === 'rejected') console.warn('加载分支列表失败:', results[1].reason)
+  } catch (e) {
+    vcsInfo.value = null
+    changes.value = []
+    branches.value = []
+    loadError.value = '仓库信息加载失败: ' + (e?.message || e)
+  } finally {
+    loading.value = false
+  }
+}
+
+// 工作区变更状态 → 标签类型（实测 status 取值 added/modified/deleted 等，未知值兜底 info）
+function changeTagType(status) {
+  if (status === 'modified') return 'warning'
+  if (status === 'added') return 'success'
+  if (status === 'deleted') return 'danger'
   return 'info'
 }
 
-// 获取状态图标/文本
-function getStatusIcon(line) {
-  if (line.startsWith('M ')) return '已修改'
-  if (line.startsWith('A ')) return '已暂存'
-  if (line.startsWith('D ')) return '已删除'
-  if (line.startsWith('??')) return '未跟踪'
-  if (line.startsWith('R ')) return '已重命名'
-  if (line.startsWith('C ')) return '已复制'
-  return '其他'
-}
-
-// 获取文件路径
-function getStatusFile(line) {
-  // git status --short 格式: "XY PATH"
-  // 例如: "M src/main.rs"
-  // 例如: "?? new-file.txt"
-  const match = line.match(/^\s*\S+\s+(.+)$/)
-  return match ? match[1] : line
+// 工作区变更状态 → 中文标签
+function changeLabel(status) {
+  const labels = {
+    added: '新增',
+    modified: '已修改',
+    deleted: '已删除',
+    renamed: '已重命名'
+  }
+  return labels[status] || status || '变更'
 }
 
 // 刷新
-function handleRefresh() {
-  emit('refresh')
+function refresh() {
+  loadVcs()
 }
 
-// 选择路径
-function handleSelectPath() {
-  emit('selectPath')
-}
+// 目录变化时重新加载
+watch(
+  () => props.directory,
+  () => {
+    loadVcs()
+  },
+  { immediate: true }
+)
 
-// 格式化时间
-function formatTime(timeStr) {
-  if (!timeStr) return '-'
-  
-  try {
-    const date = new Date(timeStr)
-    const now = new Date()
-    const diff = now - date
-    
-    if (diff < 60000) return '刚刚'
-    if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前`
-    if (diff < 86400000) return `${Math.floor(diff / 3600000)} 小时前`
-    if (diff < 2592000000) return `${Math.floor(diff / 86400000)} 天前`
-    
-    return date.toLocaleDateString('zh-CN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    })
-  } catch (e) {
-    return timeStr
-  }
-}
+defineExpose({ refresh })
 </script>
 
 <style scoped>
@@ -184,11 +216,18 @@ function formatTime(timeStr) {
   overflow-y: auto;
 }
 
+.git-load-error {
+  margin-bottom: 16px;
+}
+
+.not-git {
+  padding: 20px 0;
+}
+
 .git-status-card {
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   border-radius: 12px;
   padding: 20px;
-  margin-bottom: 20px;
   color: white;
 }
 
@@ -252,17 +291,35 @@ function formatTime(timeStr) {
   font-weight: 500;
 }
 
+.status-empty {
+  opacity: 0.6;
+}
+
+.branch-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.branch-tag {
+  font-size: 11px;
+}
+
 .status-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
 }
 
 .status-line {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 12px;
+  padding: 6px 12px;
   background: rgba(0, 0, 0, 0.1);
   border-radius: 6px;
 }
@@ -271,25 +328,25 @@ function formatTime(timeStr) {
   font-family: 'SF Mono', Monaco, monospace;
   font-size: 13px;
   word-break: break-all;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.commit-message {
+.change-nums {
   font-family: 'SF Mono', Monaco, monospace;
-  word-break: break-all;
-  line-height: 1.5;
+  font-size: 12px;
+  flex-shrink: 0;
 }
 
-.status-meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 8px;
-  font-size: 12px;
-  opacity: 0.7;
+.num-add {
+  color: #a7f3d0;
+  margin-right: 6px;
 }
 
-.status-meta .el-icon {
-  font-size: 12px;
+.num-del {
+  color: #fca5a5;
 }
 
 /* 深色模式适配 */
@@ -297,7 +354,7 @@ function formatTime(timeStr) {
   .git-status-card {
     background: linear-gradient(135deg, #2d3748 0%, #1a202c 100%);
   }
-  
+
   .status-item {
     background: rgba(255, 255, 255, 0.1);
   }

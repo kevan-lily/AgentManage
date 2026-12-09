@@ -216,6 +216,79 @@ export const Amui = Rpc.define({
       input: objectShape<{ name: string }>({ name: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
+    /**
+     * 列最近项目记忆：{} → [{ directory, addedAt }]（最新在前）。
+     * 读 configHome/amui/projects.json（前端「最近项目」持久化记忆）；
+     * 文件缺失返回空数组；损坏（顶层非数组/非法 JSON）时插件抛错（拒绝静默清空用户数据）。
+     */
+    "projects.list": {
+      input: objectShape<Record<string, never>>({}),
+      output: arrayShape<{ directory: string; addedAt: number }>({ directory: "string", addedAt: "number" }),
+    },
+    /** 记住项目目录：{ directory } → { ok }；同目录去重置顶，超出 50 条裁掉最旧 */
+    "projects.remember": {
+      input: objectShape<{ directory: string }>({ directory: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /** 忘记项目目录：{ directory } → { ok }；目标不存在时幂等成功 */
+    "projects.forget": {
+      input: objectShape<{ directory: string }>({ directory: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 读项目级配置：{ directory, scope: "root"|"opencode" } → { text, exists }。
+     * 目标仅限 <directory>/opencode.json（root）或 <directory>/.opencode/opencode.json（opencode），
+     * 文件名固定由插件侧 guard 校验（resolveProjectConfig：scope 白名单 + ".." 段拒绝 + 非目录拒绝）；
+     * 文件或目录缺失返回 exists=false（空数据语义），directory 是文件时拒绝。
+     */
+    "projectConfig.read": {
+      input: objectShape<{ directory: string; scope: string }>({ directory: "string", scope: "string" }),
+      output: objectShape<{ text: string; exists: boolean }>({ text: "string", exists: "boolean" }),
+    },
+    /**
+     * 写项目级配置：{ directory, scope, text } → { ok }；目标限制同 read。
+     * 写前 parseJsonc 校验（容忍注释/尾逗号，非法不落盘）+ 校验项目目录存在；
+     * .opencode 子目录缺失时写路径自动 mkdir -p。
+     */
+    "projectConfig.write": {
+      input: objectShape<{ directory: string; scope: string; text: string }>({
+        directory: "string",
+        scope: "string",
+        text: "string",
+      }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 列命令模板：{} → [{ name, description, template }]。
+     * 扫 configHome/commands/*.md：frontmatter 的 description + 块外正文为 template；
+     * 目录缺失返回空数组；写的是 markdown，不走 JSON 校验。
+     */
+    "commands.list": {
+      input: objectShape<Record<string, never>>({}),
+      output: arrayShape<{ name: string; description: string; template: string }>({
+        name: "string",
+        description: "string",
+        template: "string",
+      }),
+    },
+    /**
+     * 新建/更新命令模板：{ name, description, body } → { ok }；写 configHome/commands/<name>.md
+     * （frontmatter description 经转义与读回互逆 + 正文补尾换行）。
+     * name 经 ^[\w-]+$ 白名单（与 agents/skills 同规则，防穿越第一道门），guard 兜底。
+     */
+    "commands.write": {
+      input: objectShape<{ name: string; description: string; body: string }>({
+        name: "string",
+        description: "string",
+        body: "string",
+      }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /** 删除命令模板：{ name } → { ok }；目标不存在时幂等成功 */
+    "commands.remove": {
+      input: objectShape<{ name: string }>({ name: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
   },
   events: {},
 })

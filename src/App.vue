@@ -140,7 +140,7 @@
                   @click="navigateTo('scripts')"
                 >
                   <el-icon><DocumentCopy /></el-icon>
-                  <span>脚本工具</span>
+                  <span>命令模板</span>
                 </div>
                 <div
                   class="bubble-item"
@@ -504,7 +504,7 @@ const pageConfigs = {
   'memory-long': { title: '长期记忆', icon: '📚' },
   'memory-daily': { title: '每日笔记', icon: '📅' },
   'skills': { title: 'Skills 技能', icon: '✨' },
-  'scripts': { title: '脚本工具', icon: '📜' },
+  'scripts': { title: '命令模板', icon: '📜' },
   'permissions': { title: '权限配置', icon: '🔒' },
   'config-basic': { title: '基本配置', icon: '⚙️' },
   'config-models': { title: '模型配置', icon: '🤖' },

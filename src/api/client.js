@@ -65,6 +65,22 @@ export async function getAmuiRpc() {
     // 写 agent 定义文件（整文件原文覆盖）：{ name, text } → { ok }；name 校验与防穿越由插件侧完成
     agentsWrite: (name, text) => amuiCall('agents.write', { name, text }),
     // 删除 agent 定义文件：{ name } → { ok }；目标不存在时插件侧幂等成功
-    agentsRemove: (name) => amuiCall('agents.remove', { name })
+    agentsRemove: (name) => amuiCall('agents.remove', { name }),
+    // 列最近项目记忆：{} → [{ directory, addedAt }]；读 amui/projects.json，最新在前
+    projectsList: () => amuiCall('projects.list', {}),
+    // 记住项目目录：{ directory } → { ok }；同目录去重置顶
+    projectsRemember: (directory) => amuiCall('projects.remember', { directory }),
+    // 忘记项目目录：{ directory } → { ok }；目标不存在时插件侧幂等成功
+    projectsForget: (directory) => amuiCall('projects.forget', { directory }),
+    // 读项目级配置：{ directory, scope } → { text, exists }；scope 仅限 root / opencode
+    projectConfigRead: (directory, scope) => amuiCall('projectConfig.read', { directory, scope }),
+    // 写项目级配置：{ directory, scope, text } → { ok }；非法 JSON 由插件侧拒绝
+    projectConfigWrite: (directory, scope, text) => amuiCall('projectConfig.write', { directory, scope, text }),
+    // 列命令模板：{} → [{ name, description, template }]；扫 configHome/commands/*.md
+    commandsList: () => amuiCall('commands.list', {}),
+    // 新建/更新命令模板：{ name, description, body } → { ok }；name 白名单由插件侧校验
+    commandsWrite: (name, description, body) => amuiCall('commands.write', { name, description, body }),
+    // 删除命令模板：{ name } → { ok }；目标不存在时插件侧幂等成功
+    commandsRemove: (name) => amuiCall('commands.remove', { name })
   }
 }

@@ -17,6 +17,16 @@ import {
   writeAgentFile,
 } from "./services/agents.ts"
 import { ensureKnownSkills, importSkillFile, listSkills, removeSkill, upsertSkill } from "./services/skills.ts"
+import {
+  forgetProject,
+  listCommands,
+  listRememberedProjects,
+  readProjectConfig,
+  rememberProject,
+  removeCommand,
+  writeCommand,
+  writeProjectConfig,
+} from "./services/projects.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
 export interface HandlerDeps {
@@ -119,6 +129,38 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "agents.remove": async (input) => {
       // 删 agent 定义文件；两目录同名一并删，目标不存在幂等成功
       return removeAgentFile(deps.configHome, input.name)
+    },
+    "projects.list": async () => {
+      // 列最近项目记忆（amui/projects.json）；文件缺失返回空数组，损坏时插件抛错拒读写
+      return listRememberedProjects(deps.configHome)
+    },
+    "projects.remember": async (input) => {
+      // 记住项目目录（去重置顶，上限 50 条）
+      return rememberProject(deps.configHome, input.directory)
+    },
+    "projects.forget": async (input) => {
+      // 忘记项目目录；目标不存在幂等成功
+      return forgetProject(deps.configHome, input.directory)
+    },
+    "projectConfig.read": async (input) => {
+      // 读项目级配置（scope 二选一：root / opencode）；文件或目录缺失返回 exists:false
+      return readProjectConfig(input.directory, input.scope)
+    },
+    "projectConfig.write": async (input) => {
+      // 写项目级配置；非法 JSON 与目录缺失由 writeProjectConfig 内部校验拒绝（不落盘）
+      return writeProjectConfig(input.directory, input.scope, input.text)
+    },
+    "commands.list": async () => {
+      // 列命令模板（commands/*.md 的 frontmatter description + 正文 template）；目录缺失返回空数组
+      return listCommands(deps.configHome)
+    },
+    "commands.write": async (input) => {
+      // 新建/更新命令模板；name 白名单与防穿越由 writeCommand 内部校验（越界必拒、不落盘）
+      return writeCommand(deps.configHome, input.name, input.description, input.body)
+    },
+    "commands.remove": async (input) => {
+      // 删命令模板；目标不存在时幂等成功
+      return removeCommand(deps.configHome, input.name)
     },
   }
 }
