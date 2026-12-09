@@ -86,7 +86,7 @@ onMounted(() => {
 // 今日会话（更新时间倒序）
 const todaySessions = computed(() => sessionsOfDay(usageStore.sessions, localDate(Date.now())))
 
-// 成功会话（outcome 缺失视为未标注，不计入失败）
+// 成功会话（outcome 缺失视为未标注，计入成功侧、不计入失败）
 const succeeded = computed(() => todaySessions.value.filter(s => s.outcome === 'succeeded' || !s.outcome))
 
 // 失败与中断会话

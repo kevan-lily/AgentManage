@@ -81,18 +81,23 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     return res
   }
 
-  // 保存身份文件；user.md 保存成功后刷新配置原文快照
-  // （插件侧已把 user.md 追加进全局配置 instructions，不刷新会让 ConfigEditor 拿旧内容覆盖回写）
+  // 保存身份文件；user.md 保存成功后尽力刷新配置原文快照
+  // （插件侧已把 user.md 追加进全局配置 instructions；刷新失败只告警不报错——
+  //   文件本身已落盘成功，若在这里中断会让用户误以为「保存失败」）
   async function saveIdentity(file, text) {
     const rpc = await getAmuiRpc()
     await rpc.identityWrite(file, text)
     identityText.value[file] = text
     identityExists.value[file] = true
     if (file === 'user.md') {
-      const res = await rpc.configRead()
-      configText.value = res.text
-      configExists.value = res.exists
-      refreshParsed()
+      try {
+        const res = await rpc.configRead()
+        configText.value = res.text
+        configExists.value = res.exists
+        refreshParsed()
+      } catch (e) {
+        console.warn('保存 user.md 后刷新配置快照失败（文件已保存成功）：', e)
+      }
     }
   }
 

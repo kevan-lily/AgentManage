@@ -51,6 +51,10 @@ assert(statsTotalTokens(stats.tokens) === (stats.tokens.input + stats.tokens.out
 const nowTs = Date.now()
 assert(/^\d{4}-\d{2}-\d{2}$/.test(localDate(nowTs)), 'localDate 输出 YYYY-MM-DD')
 assert(localDate(nowTs) === localDate(nowTs), 'localDate 确定性')
+// 固定时间戳 → 固定日期：用本地字段构造 2024-01-16 00:30（东八区下其 UTC 表示已是 01-15），
+// 期望值取本地日期字段；若实现误用 getUTC* 字段（回退 UTC 语义）将得到 '2024-01-15'，此处断言失败
+assert(localDate(new Date(2024, 0, 16, 0, 30).getTime()) === '2024-01-16', 'localDate 固定时间戳取本地日期（防回退 UTC 字段）')
+assert(localDate(new Date(2024, 0, 15, 23, 30).getTime()) === '2024-01-15', 'localDate 固定时间戳不跨日偏移')
 
 // 4. aggregateDailyStats：总量守恒 + 日期倒序
 const daily = aggregateDailyStats(sessions)

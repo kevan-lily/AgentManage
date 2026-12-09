@@ -41,7 +41,7 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import { useUsageStore } from '../../stores/usage'
-import { formatTokens, sessionDurationMinutes, sessionsOfDay, localDate } from '../../utils/usageAgg'
+import { formatTokens, sessionDurationMinutes, sessionTotalTokens, sessionsOfDay, localDate } from '../../utils/usageAgg'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
 
@@ -56,10 +56,7 @@ const sessionStats = computed(() => {
     return { sessions: 0, tokens: '0', duration: '0h' }
   }
 
-  const tokens = todaySessions.reduce((sum, s) => {
-    const t = s.tokens
-    return sum + (t ? (t.input || 0) + (t.output || 0) + (t.reasoning || 0) + (t.cache?.read || 0) + (t.cache?.write || 0) : 0)
-  }, 0)
+  const tokens = todaySessions.reduce((sum, s) => sum + sessionTotalTokens(s), 0)
 
   const totalMinutes = todaySessions.reduce((sum, s) => sum + (sessionDurationMinutes(s) || 0), 0)
   const hours = Math.floor(totalMinutes / 60)
