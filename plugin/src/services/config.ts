@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import nodePath from "node:path"
 import { resolveIn } from "./guard.ts"
@@ -126,7 +126,17 @@ export async function writeConfigFile(configHome: string, text: string): Promise
   await mkdir(configHome, { recursive: true })
   // 临时文件放同目录，保证 rename 原子性（跨设备 rename 会退化为复制）
   const tmpPath = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
-  await writeFile(tmpPath, text, "utf8")
-  await rename(tmpPath, target)
+  try {
+    await writeFile(tmpPath, text, "utf8")
+    await rename(tmpPath, target)
+  } catch (error) {
+    // 写临时文件或 rename 失败时清理 tmp，避免残留垃圾文件后再抛原始错误
+    try {
+      await unlink(tmpPath)
+    } catch {
+      // 清理失败不掩盖原始错误（tmp 可能尚未创建）
+    }
+    throw error
+  }
   return { ok: true }
 }

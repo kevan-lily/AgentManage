@@ -6,8 +6,8 @@
           <span>📋 配置管理（~/.config/opencode/opencode.json）</span>
           <div>
             <el-button :loading="store.loading" @click="loadConfig">连接并加载</el-button>
-            <el-button :disabled="!store.loaded || !store.isConfigValid" @click="validateConfig">验证</el-button>
-            <el-button type="primary" :disabled="!store.loaded || !store.isConfigValid || saving" :loading="saving" @click="saveConfig">保存</el-button>
+            <el-button :disabled="!store.loaded || !editorValid" @click="validateConfig">验证</el-button>
+            <el-button type="primary" :disabled="!store.loaded || !editorValid || saving" :loading="saving" @click="saveConfig">保存</el-button>
           </div>
         </div>
       </template>
@@ -41,7 +41,7 @@
       />
 
       <el-alert
-        v-if="store.loaded && !store.isConfigValid"
+        v-if="store.loaded && !editorValid"
         type="error"
         :closable="false"
         title="JSON 语法错误，修正后才能保存"
@@ -74,7 +74,7 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useOpenCodeStore } from '@/stores/opencode.js'
 import { parseJsonc } from '@/utils/jsonc.js'
 import { ElMessage } from 'element-plus'
@@ -85,6 +85,19 @@ const store = useOpenCodeStore()
 const editorText = ref('')
 const saving = ref(false)
 const validationErrors = ref([])
+
+// 编辑区本地校验（按钮可用性与错误提示条的唯一依据）：
+// 必须基于编辑区文本而非磁盘原文——文件不存在或磁盘内容非法时，
+// 用户在编辑区写出的合法内容也必须能保存（插件侧 parseJsonc 是最终闸门）
+const editorValid = computed(() => {
+  if (!editorText.value.trim()) return false
+  try {
+    parseJsonc(editorText.value)
+    return true
+  } catch {
+    return false
+  }
+})
 
 // store 加载完成后把原文同步进编辑区（只在原文变化时覆盖编辑区）
 watch(() => store.configText, (text) => {

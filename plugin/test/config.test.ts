@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import nodePath from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -52,6 +52,16 @@ describe("parseJsonc", () => {
   it("非法 JSON 抛错", () => {
     expect(() => parseJsonc('{ "a": 1 ~~ }')).toThrow()
     expect(() => parseJsonc("不是 JSON")).toThrow()
+  })
+
+  it("字符串内转义引号后接 // 不误剥为注释", () => {
+    // JSON 文本为 "a\"//b"：剥除器若不处理转义会把 // 当注释起点
+    expect(parseJsonc('"a\\"//b"')).toBe('a"//b')
+  })
+
+  it("未闭合块注释收敛为剥到文件尾（不抛错）", () => {
+    // 现实现：indexOf("*/") 未命中时剥到文本末尾，剩余部分是合法 JSON
+    expect(parseJsonc('{ "a": 1 } /* 未闭合到尾')).toEqual({ a: 1 })
   })
 })
 
@@ -140,6 +150,16 @@ describe("writeConfigFile", () => {
     await writeConfigFile(home, '{ "new": true }')
     expect(readFileSync(nodePath.join(home, "opencode.jsonc"), "utf8")).toBe('{ "new": true }')
     expect(readFileSync(nodePath.join(home, "opencode.json"), "utf8")).toBe('{ "old": 2 }')
+  })
+
+  it("rename 失败时清理临时文件，不残留 tmp-*", async () => {
+    const home = makeTempConfigHome()
+    mkdirSync(home, { recursive: true })
+    // 把目标路径建成目录：写临时文件成功、rename 到目录路径必然失败（EISDIR）
+    mkdirSync(nodePath.join(home, "opencode.json"))
+    await expect(writeConfigFile(home, '{ "x": 1 }')).rejects.toThrow()
+    const leftovers = readdirSync(home).filter((name) => name.startsWith("opencode.json.tmp-"))
+    expect(leftovers).toEqual([])
   })
 })
 

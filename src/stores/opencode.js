@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { getOpencodeClient, getAmuiRpc } from '@/api/client.js'
 import { useConnectionStore } from '@/stores/connection.js'
 import { parseJsonc } from '@/utils/jsonc.js'
@@ -21,17 +21,6 @@ export const useOpenCodeStore = defineStore('opencode', () => {
   const loaded = ref(false)
   // 加载中标记
   const loading = ref(false)
-
-  // 原文能否解析成合法 JSONC（决定保存按钮可用性）
-  const isConfigValid = computed(() => {
-    if (!configText.value.trim()) return false
-    try {
-      parseJsonc(configText.value)
-      return true
-    } catch {
-      return false
-    }
-  })
 
   // 用本地原文刷新 configParsed（校验通过才更新，失败置 null）
   function refreshParsed() {
@@ -83,7 +72,6 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     serverConfig,
     loaded,
     loading,
-    isConfigValid,
     loadConfig,
     saveConfig
   }
