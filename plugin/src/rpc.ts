@@ -289,6 +289,37 @@ export const Amui = Rpc.define({
       input: objectShape<{ name: string }>({ name: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
+    /**
+     * 导出配置备份：{} → { archiveBase64, manifest }。
+     * zip 打包白名单文件（opencode.json(c)、AGENTS.md、user.md、agent|agents、skills、commands、amui）；
+     * opencode.json 先 parse 再深度脱敏（凡 apiKey 字符串 → "__REDACTED__"，无开关），
+     * 解析失败不入备份并在 manifest.skipped 说明。凭据永不进入备份。
+     */
+    "backup.export": {
+      input: objectShape<Record<string, never>>({}),
+      output: objectShape<{
+        archiveBase64: string
+        manifest: {
+          version: string
+          files: string[]
+          exportedAt: string
+          skipped: Array<{ path: string; reason: string }>
+        }
+      }>({ archiveBase64: "string" }),
+    },
+    /**
+     * 导入配置备份：{ archiveBase64 } → { restored, skipped }。
+     * zip 条目路径逐条过备份白名单（穿越条目与白名单外条目计入 skipped，绝不落盘）；
+     * 含 __REDACTED__ 的 opencode.json 不落盘（避免占位假 key 覆盖现网真实 key），计入 skipped；
+     * 恢复的配置先经 parseJsonc 校验（非法不落盘），写入均为原子写。
+     */
+    "backup.import": {
+      input: objectShape<{ archiveBase64: string }>({ archiveBase64: "string" }),
+      output: objectShape<{ restored: string[]; skipped: Array<{ path: string; reason: string }> }>({
+        restored: "array",
+        skipped: "array",
+      }),
+    },
   },
   events: {},
 })

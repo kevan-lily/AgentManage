@@ -27,6 +27,7 @@ import {
   writeCommand,
   writeProjectConfig,
 } from "./services/projects.ts"
+import { exportBackup, importBackup } from "./services/backup.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
 export interface HandlerDeps {
@@ -161,6 +162,14 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "commands.remove": async (input) => {
       // 删命令模板；目标不存在时幂等成功
       return removeCommand(deps.configHome, input.name)
+    },
+    "backup.export": async () => {
+      // 导出配置备份：白名单文件打 zip（base64），凭据永远脱敏
+      return exportBackup(deps.configHome)
+    },
+    "backup.import": async (input) => {
+      // 导入配置备份：zip 条目过白名单逐条恢复，凭据占位条目计入 skipped
+      return importBackup(deps.configHome, input.archiveBase64)
     },
   }
 }

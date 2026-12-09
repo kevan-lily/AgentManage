@@ -81,6 +81,10 @@ export async function getAmuiRpc() {
     // 新建/更新命令模板：{ name, description, body } → { ok }；name 白名单由插件侧校验
     commandsWrite: (name, description, body) => amuiCall('commands.write', { name, description, body }),
     // 删除命令模板：{ name } → { ok }；目标不存在时插件侧幂等成功
-    commandsRemove: (name) => amuiCall('commands.remove', { name })
+    commandsRemove: (name) => amuiCall('commands.remove', { name }),
+    // 导出配置备份：{} → { archiveBase64, manifest }；zip 打包白名单文件，凭据永远脱敏
+    backupExport: () => amuiCall('backup.export', {}),
+    // 导入配置备份：{ archiveBase64 } → { restored, skipped }；白名单外与凭据占位条目计入 skipped
+    backupImport: (archiveBase64) => amuiCall('backup.import', { archiveBase64 })
   }
 }

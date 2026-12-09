@@ -620,6 +620,45 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadCommands()
   }
 
+  // ===== 备份导入导出数据链：插件 backup.*（zip 打包白名单文件，凭据永远脱敏）=====
+
+  // 备份操作进行中标记（导出/导入共用一把锁：zip 组装与解包都可能偏大，防连点重入）
+  let backupBusy = false
+  const backupBusyRef = ref(false)
+
+  // 导出配置备份：{} → { archiveBase64, manifest }；插件不落任何临时文件，前端负责存 zip
+  async function exportBackup() {
+    if (backupBusy) return null
+    backupBusy = true
+    backupBusyRef.value = true
+    try {
+      const ok = await connectionStore.ensureConnected()
+      if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+      const rpc = await getAmuiRpc()
+      return await rpc.backupExport()
+    } finally {
+      backupBusy = false
+      backupBusyRef.value = false
+    }
+  }
+
+  // 导入配置备份：{ archiveBase64 } → { restored, skipped }；
+  // 白名单外条目与含凭据占位符的配置由插件侧拒绝并计入 skipped，前端只透传结果
+  async function importBackup(archiveBase64) {
+    if (backupBusy) return null
+    backupBusy = true
+    backupBusyRef.value = true
+    try {
+      const ok = await connectionStore.ensureConnected()
+      if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+      const rpc = await getAmuiRpc()
+      return await rpc.backupImport(archiveBase64)
+    } finally {
+      backupBusy = false
+      backupBusyRef.value = false
+    }
+  }
+
   return {
     configText,
     configExists,
@@ -694,6 +733,9 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     commandsLoaded,
     loadCommands,
     saveCommand,
-    removeCommand
+    removeCommand,
+    backupBusyRef,
+    exportBackup,
+    importBackup
   }
 })
