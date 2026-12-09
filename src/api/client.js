@@ -60,6 +60,12 @@ export async function getAmuiRpc() {
     chamberMemorySave: (input) => amuiCall('chamberMemory.save', input),
     // 删除记忆条目：{ memoryId } → { ok }；目标不存在时插件侧幂等成功
     chamberMemoryDelete: (memoryId) => amuiCall('chamberMemory.delete', { memoryId }),
+    // 列思维片段：{ tag? } → { entries }；updatedAt 倒序，tag 精确过滤
+    insightList: (tag) => amuiCall('insight.list', tag ? { tag } : {}),
+    // 保存思维片段：{ id?, title, tags, body, source? } → { ok, id }；无 id 新建，tags 必传可为空数组
+    insightSave: (input) => amuiCall('insight.save', input),
+    // 删除思维片段：{ id } → { ok }；目标不存在时插件侧幂等成功
+    insightDelete: (id) => amuiCall('insight.delete', { id }),
     // 读文档树：{} → { groups }；白名单根分组（全局配置 / 接口文档 / 项目文档）
     docsTree: () => amuiCall('docs.tree', {}),
     // 读文档树内文件：{ rootId, path } → { text, exists, truncated, mtime }；超 256KB 截断

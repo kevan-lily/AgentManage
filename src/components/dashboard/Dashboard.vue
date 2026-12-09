@@ -5,9 +5,10 @@
       <WelcomeSection />
     </div>
 
-    <!-- 第一行：今日会话统计 -->
-    <div class="task-row">
-      <TodayOverview ref="todayOverviewRef" />
+    <!-- 第一行：Agent 思维片段 + 失败/中断会话（后者无数据时整卡隐藏，栅格自动收回） -->
+    <div class="insight-row">
+      <InsightStream ref="insightStreamRef" />
+      <ProblemSessions />
     </div>
 
     <!-- 第二行：项目概览 + 工作文档 + 最近会话 -->
@@ -42,7 +43,8 @@ import { useUsageStore } from '../../stores/usage'
 import WelcomeSection from './WelcomeSection.vue'
 import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
-import TodayOverview from './TodayOverview.vue'
+import InsightStream from './InsightStream.vue'
+import ProblemSessions from './ProblemSessions.vue'
 import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import TokenStats from './TokenStats.vue'
@@ -50,7 +52,7 @@ import TokenStats from './TokenStats.vue'
 const usageStore = useUsageStore()
 
 const dashboardRef = ref(null)
-const todayOverviewRef = ref(null)
+const insightStreamRef = ref(null)
 const documentTreeRef = ref(null)
 const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
@@ -75,12 +77,12 @@ function startAutoRefresh() {
 
 // 刷新所有组件
 async function refreshAllComponents() {
-  // 1. 刷新用量数据（会话列表、服务端聚合、服务信息）
+  // 1. 刷新用量数据（会话列表、服务端聚合、服务信息；失败/中断卡片随 store 自动更新）
   await usageStore.loadUsage()
 
-  // 2. 刷新今日概览
-  if (todayOverviewRef.value?.loadData) {
-    todayOverviewRef.value.loadData()
+  // 2. 刷新思维片段
+  if (insightStreamRef.value?.loadData) {
+    insightStreamRef.value.loadData()
   }
   // 3. 刷新项目概览
   if (projectStatsRef.value?.loadProjects) {
@@ -134,9 +136,13 @@ onUnmounted(() => {
   width: 100%;
 }
 
-/* 第一行：今日会话统计 */
-.task-row {
+/* 第一行：思维片段 + 失败/中断会话（auto-fit：单卡隐藏时另一卡自动占满整行） */
+.insight-row {
   width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 16px;
+  align-items: start;
 }
 
 /* 第二行：项目 + 文档 + 会话 */

@@ -195,6 +195,35 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadMemoryEntries()
   }
 
+  // 思维片段（insight.list 的 entries，updatedAt 倒序；agent 与人工共写）
+  const insightEntries = ref([])
+  // 思维片段是否已成功加载过一次
+  const insightEntriesLoaded = ref(false)
+
+  // 加载思维片段（文件缺失/损坏时插件返回空态，即新建态而非错误）
+  async function loadInsightEntries() {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.insightList()
+    insightEntries.value = res.entries
+    insightEntriesLoaded.value = true
+    return insightEntries.value
+  }
+
+  // 保存思维片段（无 id 新建 / 有则更新）；成功后重拉列表保持快照一致
+  async function saveInsightEntry(input) {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.insightSave(input)
+    await loadInsightEntries()
+    return res
+  }
+
+  // 删除思维片段；成功后重拉列表保持快照一致
+  async function deleteInsightEntry(id) {
+    const rpc = await getAmuiRpc()
+    await rpc.insightDelete(id)
+    await loadInsightEntries()
+  }
+
   // 每日笔记列表（notes.list 的 [{ date, title }]，按日期倒序）
   const notesList = ref([])
   // 笔记列表是否已成功加载过一次
@@ -717,6 +746,11 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loadMemoryEntries,
     saveMemoryEntry,
     deleteMemoryEntry,
+    insightEntries,
+    insightEntriesLoaded,
+    loadInsightEntries,
+    saveInsightEntry,
+    deleteInsightEntry,
     notesList,
     notesLoaded,
     loadNotes,

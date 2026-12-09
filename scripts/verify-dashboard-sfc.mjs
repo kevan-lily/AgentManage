@@ -7,11 +7,12 @@ import { dirname, join } from 'node:path'
 const dir = join(dirname(fileURLToPath(import.meta.url)), '../src/components/dashboard')
 const files = readdirSync(dir).filter(f => f.endsWith('.vue'))
 
-// 本任务清单（10 个组件）
+// 本任务清单（12 个组件：T14 思维片段改造 + 既有 dashboard 组件）
 const taskFiles = [
   'TokenStats.vue', 'TokenChart.vue', 'StatsCards.vue', 'SystemStatus.vue',
-  'AlertsPanel.vue', 'Dashboard.vue', 'WelcomeSection.vue', 'TodayOverview.vue',
-  'ProjectStats.vue', 'TaskTimeline.vue'
+  'AlertsPanel.vue', 'Dashboard.vue', 'WelcomeSection.vue',
+  'InsightStream.vue', 'ProblemSessions.vue',
+  'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue'
 ]
 
 let failed = 0
