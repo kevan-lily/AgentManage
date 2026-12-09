@@ -2,6 +2,7 @@ import type { RpcHandlers } from "@opencode/plugin/promise/rpc"
 import type { Amui } from "./rpc.ts"
 import { readConfigFile, writeConfigFile } from "./services/config.ts"
 import { readIdentityFile, writeIdentityFile } from "./services/files.ts"
+import { ensureKnownSkills, importSkillFile, listSkills, removeSkill, upsertSkill } from "./services/skills.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
 export interface HandlerDeps {
@@ -35,6 +36,32 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "identity.write": async (input) => {
       // 写身份文件；user.md 由插件侧自动维护全局配置 instructions（幂等）
       return writeIdentityFile(deps.configHome, input.file, input.text)
+    },
+    "skills.list": async () => {
+      // 列技能 + known-skills 元数据；known-skills.json 缺失/损坏时由 ensureKnownSkills 用内置默认表创建
+      const [items, known] = await Promise.all([listSkills(deps.configHome), ensureKnownSkills(deps.configHome)])
+      return {
+        items,
+        // Record → 数组：前端按 id 合并「已安装 items + 未安装 known」展示
+        known: Object.entries(known).map(([id, meta]) => ({
+          id,
+          name: meta.name,
+          description: meta.description,
+          category: meta.category,
+        })),
+      }
+    },
+    "skills.upsert": async (input) => {
+      // 新建/更新技能；id 白名单与 frontmatter 形状由 upsertSkill 内部校验（越界必拒、不落盘）
+      return upsertSkill(deps.configHome, input.id, input.frontmatter, input.body)
+    },
+    "skills.remove": async (input) => {
+      // 删除技能目录；目标不存在时幂等成功
+      return removeSkill(deps.configHome, input.id)
+    },
+    "skills.importFile": async (input) => {
+      // 导入本地 SKILL.md（前端已读出全文）；content 原样落盘保持保真
+      return importSkillFile(deps.configHome, input.id, input.content)
     },
   }
 }

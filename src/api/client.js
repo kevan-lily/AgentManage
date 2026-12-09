@@ -37,6 +37,14 @@ export async function getAmuiRpc() {
     // 读身份文件：{ file } → { text, exists }；file 仅限 AGENTS.md / user.md 白名单
     identityRead: (file) => amuiCall('identity.read', { file }),
     // 写身份文件：{ file, text } → { ok }；user.md 由插件侧自动维护全局配置 instructions
-    identityWrite: (file, text) => amuiCall('identity.write', { file, text })
+    identityWrite: (file, text) => amuiCall('identity.write', { file, text }),
+    // 列技能：{} → { items, known }；items 扫用户级 skills 目录，known 为 known-skills 元数据数组
+    skillsList: () => amuiCall('skills.list', {}),
+    // 新建/更新技能：{ id, frontmatter, body } → { ok }；id 白名单与防穿越由插件侧校验
+    skillsUpsert: (id, frontmatter, body) => amuiCall('skills.upsert', { id, frontmatter, body }),
+    // 删除技能：{ id } → { ok }；目标不存在时插件侧幂等成功
+    skillsRemove: (id) => amuiCall('skills.remove', { id }),
+    // 导入本地 SKILL.md：{ id, content } → { ok }；content 为前端 FileReader 读出的文件全文
+    skillsImportFile: (id, content) => amuiCall('skills.importFile', { id, content })
   }
 }

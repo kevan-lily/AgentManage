@@ -64,6 +64,18 @@ describe("objectShape 契约校验", () => {
     expect(got.issues).toBeDefined()
     expect(got.issues?.[0]?.message).toContain("name")
   })
+
+  it('"array" 期望字段用 Array.isArray 判定（数组过、对象与非数组拒）', () => {
+    // 同上：断言同步 Result 后再取 issues/value
+    const arrValidate = (v: unknown): { issues?: { message: string }[]; value?: unknown } =>
+      objectShape<{ list: string[] }>({ list: "array" })["~standard"].validate(v) as {
+        issues?: { message: string }[]
+        value?: unknown
+      }
+    expect(arrValidate({ list: ["a"] }).value).toEqual({ list: ["a"] })
+    expect(arrValidate({ list: "不是数组" }).issues).toBeDefined()
+    expect(arrValidate({ list: {} }).issues).toBeDefined()
+  })
 })
 
 describe("resolveIn", () => {

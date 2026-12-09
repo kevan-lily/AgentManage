@@ -1,12 +1,12 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
-/** 字段类型表：key -> 期望的 typeof 类型名 */
-type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" }
+/** 字段类型表：key -> 期望类型名；"array" 映射 Array.isArray 判定（typeof 不返回 "array"） */
+type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" | "array" }
 
 /**
  * 构造一个最小 StandardSchemaV1 校验器：
- * 要求入参是普通对象，且 fields 列出的字段类型匹配。
+ * 要求入参是普通对象，且 fields 列出的字段类型匹配（"array" 用 Array.isArray 判定，其余用 typeof）。
  * 用于 RPC 契约的 input/output schema，零第三方校验库依赖。
  * 导出以便单测直接覆盖校验分支。
  */
@@ -24,7 +24,9 @@ export function objectShape<T extends Record<string, unknown>>(
           return { issues: [{ message: "入参必须是对象" }] }
         }
         for (const [key, expected] of Object.entries(fields)) {
-          if (typeof (value as Record<string, unknown>)[key] !== expected) {
+          const actual = (value as Record<string, unknown>)[key]
+          const ok = expected === "array" ? Array.isArray(actual) : typeof actual === expected
+          if (!ok) {
             return { issues: [{ message: `字段 ${key} 必须是 ${expected}` }] }
           }
         }
@@ -64,6 +66,40 @@ export const Amui = Rpc.define({
     /** 写身份文件：{ file, text } → { ok }；白名单外抛错；user.md 额外幂等维护全局配置 instructions 数组 */
     "identity.write": {
       input: objectShape<{ file: string; text: string }>({ file: "string", text: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 列技能：{} → { items, known }。
+     * items 扫 <configHome>/skills 下各技能子目录的 SKILL.md frontmatter（目录缺失 → 空数组）；
+     * known 是 amui/known-skills.json 元数据的数组形式（缺失时插件用内置默认表创建），前端合并展示「可用技能」。
+     */
+    "skills.list": {
+      input: objectShape<Record<string, never>>({}),
+      output: objectShape<{
+        items: Array<{ id: string; name: string; description: string; enabled: boolean; path: string }>
+        known: Array<{ id: string; name: string; description: string; category: string }>
+      }>({ items: "array", known: "array" }),
+    },
+    /**
+     * 新建/更新技能：{ id, frontmatter, body } → { ok }；写 <configHome>/skills/<id>/SKILL.md。
+     * id 经 ^[\w-]+$ 白名单 + guard 防穿越（../../etc 必拒）；目录缺失自动 mkdir -p。
+     * frontmatter 是字符串键值对象，objectShape 只校验原始类型字段，对象形状由服务层校验。
+     */
+    "skills.upsert": {
+      input: objectShape<{ id: string; frontmatter: Record<string, string>; body: string }>({
+        id: "string",
+        body: "string",
+      }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /** 删除技能：{ id } → { ok }；移除 skills/<id> 目录，目标不存在时幂等成功 */
+    "skills.remove": {
+      input: objectShape<{ id: string }>({ id: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /** 导入本地 SKILL.md：{ id, content } → { ok }；content 为前端 FileReader 读出的文件全文，原样落盘 */
+    "skills.importFile": {
+      input: objectShape<{ id: string; content: string }>({ id: "string", content: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
   },

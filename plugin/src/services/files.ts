@@ -64,9 +64,10 @@ export async function writeIdentityFile(
 /**
  * 原子写：同目录临时文件 + rename，目录缺失自动 mkdir -p。
  * 失败时清理 tmp 再抛原始错误（模式与 config.ts 的 writeConfigFile 一致；
- * 不复用它的原因是它带 parseJsonc 校验与 jsonc/json 候选逻辑，Markdown 不适用）。
+ * 不复用它的原因是它带 parseJsonc 校验与 jsonc/json 候选逻辑，Markdown/JSON 不适用）。
+ * 导出供 skills.ts（技能文件与 known-skills.json 落盘）复用。
  */
-async function atomicWrite(target: string, text: string): Promise<void> {
+export async function atomicWrite(target: string, text: string): Promise<void> {
   await mkdir(nodePath.dirname(target), { recursive: true })
   const tmpPath = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
   try {

@@ -101,6 +101,48 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     }
   }
 
+  // ===== 技能数据链：插件 skills.*（扫 configHome/skills 目录 + amui/known-skills.json 元数据）=====
+
+  // 已安装技能列表（skills.list 的 items：{ id, name, description, enabled, path }）
+  const skillsItems = ref([])
+  // known-skills 元数据数组（{ id, name, description, category }，含未安装的「可用技能」）
+  const knownSkills = ref([])
+  // 技能列表是否已成功加载过一次
+  const skillsLoaded = ref(false)
+
+  // 加载技能列表（items + known）；首次调用时插件侧会自动创建 known-skills.json
+  async function loadSkills() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const rpc = await getAmuiRpc()
+    const res = await rpc.skillsList()
+    skillsItems.value = res.items
+    knownSkills.value = res.known
+    skillsLoaded.value = true
+    return res
+  }
+
+  // 新建/更新技能（表单语义）；成功后重拉列表保持快照一致
+  async function upsertSkill(id, frontmatter, body) {
+    const rpc = await getAmuiRpc()
+    await rpc.skillsUpsert(id, frontmatter, body)
+    await loadSkills()
+  }
+
+  // 删除技能；成功后重拉列表
+  async function removeSkill(id) {
+    const rpc = await getAmuiRpc()
+    await rpc.skillsRemove(id)
+    await loadSkills()
+  }
+
+  // 导入本地 SKILL.md（前端读出全文后传 content）；成功后重拉列表
+  async function importSkillFile(id, content) {
+    const rpc = await getAmuiRpc()
+    await rpc.skillsImportFile(id, content)
+    await loadSkills()
+  }
+
   return {
     configText,
     configExists,
@@ -113,6 +155,13 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     identityText,
     identityExists,
     loadIdentity,
-    saveIdentity
+    saveIdentity,
+    skillsItems,
+    knownSkills,
+    skillsLoaded,
+    loadSkills,
+    upsertSkill,
+    removeSkill,
+    importSkillFile
   }
 })
