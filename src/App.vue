@@ -357,7 +357,7 @@
             <el-autocomplete
               v-model="connForm.baseUrl"
               :fetch-suggestions="queryHistory"
-              placeholder="服务地址，如 http://127.0.0.1:51015"
+              placeholder="服务地址，如 http://127.0.0.1:52898"
               size="small"
               class="conn-input"
               clearable
