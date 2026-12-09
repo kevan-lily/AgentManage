@@ -35,8 +35,9 @@ export function maskSecrets(config) {
 // 输入两种形态都支持：完整 config 对象（含 providers 键）或直接的 providers 映射
 // （{ providerID: { settings: { apiKey } } }）；两参形态必须一致。
 // 规则：
-// - next 里 settings.apiKey 为空串/undefined（用户未改）→ 继承 prev 同名 provider 的 apiKey；
-//   prev 也没有（新增 provider 且未填）→ 删除该空字段，不把空串写进配置文件
+// - next 里 settings.apiKey 为空串/undefined（用户未改）→ 按 prev 补回：
+//   prev 是非空字符串 → 继承；prev 是非字符串（对象/null 等手写值）→ 原样保留不认识就不动；
+//   prev 是 undefined/空串（新增 provider 且未填）→ 删除该空字段，不把空值写进配置文件
 // - next 里 apiKey 为非空字符串（用户填了新值）→ 原样保留
 // - provider 无 settings 或 settings 无 apiKey 字段 → 完全不动（尊重用户手写结构）
 // 返回新对象，next 与 prev 都不被修改。
@@ -63,9 +64,14 @@ export function mergeSecrets(next, prev) {
     const prevSettings = prevRaw[id] && prevRaw[id].settings
     const prevKey = prevSettings && typeof prevSettings === 'object' ? prevSettings.apiKey : undefined
     const nextSettings = { ...settings }
-    if (typeof prevKey === 'string' && prevKey !== '') {
+    if (prevKey !== undefined && prevKey !== '') {
+      // prev 有值就原样补回，分两种语义：
+      // - 非空字符串：常规继承（用户未改 → 保留原密钥）
+      // - 非字符串（用户手写的对象/null 等）：保守「不认识就不动」，原样保留绝不静默删除
+      //   （本函数是备份「凭据永不外泄」语义的先例，策略必须稳）
       nextSettings.apiKey = prevKey
     } else {
+      // prev 无有效密钥（undefined / 空字符串）：删除该空字段，不把空值写进配置文件
       delete nextSettings.apiKey
     }
     mergedProviders[id] = { ...p, settings: nextSettings }

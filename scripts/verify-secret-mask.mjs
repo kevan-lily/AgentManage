@@ -103,6 +103,20 @@ assert(!('apiKey' in mapMerged.fresh.settings), '映射形态：prev 无值则�
 assert(mapMerged !== mapNext && mapMerged.llmproxy !== mapNext.llmproxy, '映射形态：返回新对象不改入参')
 assert(mapNext.llmproxy.settings.apiKey === '', '映射形态：不修改 next')
 
+// 分支 7：prev 里 apiKey 是非字符串（用户手写的对象/null）→ 保守保留原值，不静默删除
+const objNext = { handwrite: { settings: { apiKey: '' } } }
+const objPrev = { handwrite: { settings: { apiKey: { headerAuth: 'X-Key' } } } }
+const objMerged = mergeSecrets(objNext, objPrev)
+assert(objMerged.handwrite.settings.apiKey === objPrev.handwrite.settings.apiKey && typeof objMerged.handwrite.settings.apiKey === 'object', '非字符串 prevKey（对象）原样保留，不静默删除')
+const nullNext = { handwrite: { settings: { apiKey: '' } } }
+const nullPrev = { handwrite: { settings: { apiKey: null } } }
+const nullMerged = mergeSecrets(nullNext, nullPrev)
+assert(nullMerged.handwrite.settings.apiKey === null, '非字符串 prevKey（null）原样保留（与原文件一致）')
+assert(JSON.stringify(nullMerged).includes('"apiKey":null'), 'null prevKey 序列化后保持 apiKey 字段为 null')
+const emptyStrPrev = { handwrite: { settings: { apiKey: '' } } }
+const emptyStrMerged = mergeSecrets({ handwrite: { settings: { apiKey: '' } } }, emptyStrPrev)
+assert(!('apiKey' in emptyStrMerged.handwrite.settings), 'prev 为空串同样删除（不把空值写进配置文件）')
+
 // 占位值形态
 assert(SECRET_PLACEHOLDER === 'sk-***', '占位值固定为 sk-***')
 

@@ -149,7 +149,7 @@ import ModelEditDialog from './ModelEditDialog.vue'
 const store = useOpenCodeStore()
 
 const saving = ref(false)
-// 展开状态默认收起（首个 provider 由外部加载后自动展开一次）
+// 展开状态默认收起；首次加载到非空 providers 视图时自动展开第一个（见下方 watch，只做一次）
 const activeProviders = ref([])
 
 // 展示用打码副本（只读判断密钥状态，绝不参与写回）
@@ -178,7 +178,9 @@ function initForm(p) {
   }
 }
 
-// providers 视图变化时重建编辑副本：已有副本保留（未保存输入不丢），新 provider 初始化
+// providers 视图变化时重建编辑副本：已有副本保留（未保存输入不丢），新 provider 初始化；
+// 首次拿到非空视图时自动展开第一个 provider（只做一次，之后尊重用户手动收起/展开的状态）
+let autoExpanded = false
 watch(
   () => store.providersView,
   (providers) => {
@@ -188,6 +190,10 @@ watch(
     }
     editForms.value = next
     dirty.value = {}
+    if (!autoExpanded && next && Object.keys(next).length > 0) {
+      activeProviders.value = [Object.keys(next)[0]]
+      autoExpanded = true
+    }
   },
   { immediate: true, deep: true }
 )
@@ -254,6 +260,9 @@ async function saveProviderInfo(id) {
     const merged = mergeSecrets(nextProviders, { providers: providersRaw.value })
     await store.saveConfigField('providers', merged.providers)
     dirty.value[id] = false
+    // 保存成功后重置该 provider 的编辑副本（apiKey 输入归空）：
+    // 避免用户刚输入的真实密钥残留在组件状态里；watch 对「已存在的副本」不会自动重置，需显式处理
+    editForms.value[id] = initForm(providersRaw.value[id])
     if (store.providersFieldIsNew) {
       ElMessage.success(`Provider ${id} 已保存`)
     } else {
@@ -300,6 +309,9 @@ async function saveAddProvider() {
     await store.saveConfigField('providers', merged.providers)
     addDialogVisible.value = false
     activeProviders.value = [...activeProviders.value, id]
+    // 新增成功后用刷新后的数据初始化副本并清空对话框输入，密钥不残留在组件状态
+    editForms.value[id] = initForm(providersRaw.value[id])
+    addForm.value = { id: '', baseURL: '', apiKey: '' }
     ElMessage.success(`Provider ${id} 已新增${store.providersFieldIsNew ? '' : '（已写入新版 providers 字段）'}`)
   } catch (e) {
     ElMessage.error('新增失败：' + (e && e.message))

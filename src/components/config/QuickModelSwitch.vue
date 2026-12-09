@@ -24,7 +24,7 @@
         :key="model.key"
         class="model-card"
         :class="{
-          'is-default': model.providerID === current.providerID && model.modelID === current.model,
+          'is-default': isCurrent(model),
           'dragging': dragIndex === index
         }"
         draggable="true"
@@ -34,7 +34,8 @@
         @drop="saveQuickModels"
         @dragend="dragIndex = -1"
       >
-        <div class="card-badge" v-if="model.providerID === current.providerID && model.modelID === current.model">默认</div>
+        <!-- current 可能为 null（用户文件无顶层 model 字段，schema 允许）：判空由 isCurrent 统一处理 -->
+        <div class="card-badge" v-if="isCurrent(model)">默认</div>
         <div class="card-name">{{ model.name || model.modelID }}</div>
         <div class="card-id">{{ model.providerID }}/{{ model.modelID }}</div>
         <el-button
@@ -96,8 +97,13 @@ const searchQuery = ref('')
 const quickModels = ref([]) // [{ key, providerID, modelID, name }]
 const dragIndex = ref(-1)
 
-// 当前默认模型（顶层 model 字段归一化：{ providerID, model } 或 null）
+// 当前默认模型（顶层 model 字段归一化：{ providerID, model } 或 null——无 model 字段时为 null）
 const current = computed(() => store.normalizeModelField(store.configParsed ? store.configParsed.model : undefined))
+
+// 该候选是否为当前默认模型；current 为 null（未配置默认模型）时没有任何卡片命中
+function isCurrent(model) {
+  return !!current.value && model.providerID === current.value.providerID && model.modelID === current.value.model
+}
 
 const currentLabel = computed(() => (current.value ? `${current.value.providerID}/${current.value.model}` : ''))
 

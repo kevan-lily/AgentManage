@@ -46,12 +46,22 @@ import ProviderManager from './ProviderManager.vue'
 
 const store = useOpenCodeStore()
 
-// 刷新：配置原文 + SDK provider/model 两个列表一起拉；配置失败不阻塞列表展示
+// 刷新：三个数据源独立加载、分别提示（任一失败不连坐其他）：
+// 配置原文失败 → configParsed 为空，编辑区不可用；SDK 两列表成功后仍可供只读展示。
+// 编辑区（QuickModelSwitch / ProviderManager）要求 store.loaded：providers 与默认模型的
+// 读写底版是 configParsed，配置加载失败时无法安全写盘，故不显示编辑区。
 async function refreshAll() {
-  try {
-    await Promise.all([store.loadConfig(), store.loadProviders(), store.loadModels()])
-  } catch (e) {
-    ElMessage.error('加载失败：' + (e && e.message))
+  const tasks = [
+    { label: '配置原文', run: () => store.loadConfig() },
+    { label: 'Provider 列表', run: () => store.loadProviders() },
+    { label: '模型列表', run: () => store.loadModels() }
+  ]
+  const results = await Promise.allSettled(tasks.map((t) => t.run()))
+  results.forEach((r, i) => {
+    if (r.status === 'rejected') ElMessage.error(tasks[i].label + '加载失败：' + (r.reason && r.reason.message))
+  })
+  if (results.every((r) => r.status === 'rejected')) {
+    ElMessage.error('全部数据源加载失败，请检查服务连接')
   }
 }
 </script>

@@ -8,7 +8,8 @@
   >
     <el-form :model="form" label-width="110px" v-if="form">
       <el-form-item label="模型 ID" required>
-        <el-input v-model="form.modelId" placeholder="如 glm5.1（provider 内的模型键名）" :disabled="!isNew" />
+        <!-- 编辑态（modelId 有值）锁定键名；新增态可输入。script 已无 isNew，绑定直接用 props.modelId -->
+        <el-input v-model="form.modelId" placeholder="如 glm5.1（provider 内的模型键名）" :disabled="!!modelId" />
         <div class="form-hint">providers.{{ providerId }}.models 的键名；写入后与该 provider 一起保存</div>
       </el-form-item>
 
