@@ -212,6 +212,44 @@ export const Amui = Rpc.define({
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
     /**
+     * 列思维片段：{ tag? } → { entries }，updatedAt 倒序。
+     * 读 amui/insights/insights.json；tag 精确匹配条目 tags（缺省/空串返回全量），
+     * 文件缺失/损坏返回空态。agent 与人工共写，source 记录作者。
+     */
+    "insight.list": {
+      input: objectShape<{ tag?: string }>({}),
+      output: objectShape<{
+        entries: Array<{
+          id: string
+          title: string
+          tags: string[]
+          body: string
+          source: string
+          createdAt: number
+          updatedAt: number
+        }>
+      }>({ entries: "array" }),
+    },
+    /**
+     * 保存思维片段：{ id?, title, tags, body, source? } → { ok, id }。
+     * 无 id 新建（uuid、source 缺省 manual），有则更新（保留 createdAt 与原 source）；
+     * tags 必传（可为空数组）；title 非空、标签 ≤24 字/最多 8 个由服务层校验；
+     * 原子写（tmp+rename），损坏文件写前先留 .bak 备份。
+     */
+    "insight.save": {
+      input: objectShape<{ id?: string; title: string; tags: string[]; body: string; source?: string }>({
+        title: "string",
+        tags: "array",
+        body: "string",
+      }),
+      output: objectShape<{ ok: boolean; id: string }>({ ok: "boolean", id: "string" }),
+    },
+    /** 删除思维片段：{ id } → { ok }；目标不存在幂等成功 */
+    "insight.delete": {
+      input: objectShape<{ id: string }>({ id: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
      * 列每日笔记：{} → [{ date, title }]，按日期倒序。
      * 扫 amui/notes 下 YYYY-MM-DD.md 文件；title 取正文首个 h1 行；目录缺失返回空数组。
      */

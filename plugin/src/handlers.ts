@@ -33,6 +33,12 @@ import {
   listMemory,
   saveMemory,
 } from "./services/chamber-memory.ts"
+import {
+  defaultInsightsPath,
+  deleteInsight,
+  listInsights,
+  saveInsight,
+} from "./services/insights.ts"
 import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
@@ -43,6 +49,8 @@ export interface HandlerDeps {
   readonly docsRoots?: readonly DocRootSpec[]
   /** OpenChamber 记忆文件路径（默认 ~/.config/openchamber/memory.json） */
   readonly chamberMemoryPath?: string
+  /** 思维片段存储文件路径（默认 ~/.config/opencode/amui/insights/insights.json） */
+  readonly insightsPath?: string
 }
 
 /**
@@ -112,6 +120,18 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "chamberMemory.delete": async (input) => {
       // 删除记忆条目；目标不存在幂等成功，损坏文件写前由服务层先留 .bak 备份
       return deleteMemory(deps.chamberMemoryPath ?? defaultMemoryPath(), input.memoryId)
+    },
+    "insight.list": async (input) => {
+      // 列思维片段（可选 tag 精确过滤，updatedAt 倒序）；文件缺失/损坏返回空态
+      return { entries: await listInsights(deps.insightsPath ?? defaultInsightsPath(), input.tag) }
+    },
+    "insight.save": async (input) => {
+      // 保存思维片段（uuid 新建 / id 更新）；标题与标签校验由服务层把关，原子写
+      return saveInsight(deps.insightsPath ?? defaultInsightsPath(), input)
+    },
+    "insight.delete": async (input) => {
+      // 删除思维片段；目标不存在幂等成功，损坏文件写前由服务层先留 .bak 备份
+      return deleteInsight(deps.insightsPath ?? defaultInsightsPath(), input.id)
     },
     "docs.tree": async () => {
       // 文档树：白名单根分组（全局配置 / 接口文档 / 项目文档），符号链接不跟随
