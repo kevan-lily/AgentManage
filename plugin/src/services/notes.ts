@@ -19,9 +19,6 @@ export function assertDate(date: string): void {
   }
 }
 
-/** 长期记忆固定文件在 configHome 下的相对位置 */
-const MEMORY_FILE = nodePath.join("amui", "memory", "MEMORY.md")
-
 /** 每日笔记目录在 configHome 下的相对位置 */
 const NOTES_DIR = nodePath.join("amui", "notes")
 
@@ -39,22 +36,6 @@ async function readTextFile(target: string): Promise<FileText> {
     return { exists: false, text: "" }
   }
   return { exists: true, text: await readFile(target, "utf8") }
-}
-
-/**
- * 读长期记忆（configHome/amui/memory/MEMORY.md）。
- * 目录或文件缺失返回 { exists: false, text: "" }（记忆页上线即空是预期行为，不迁移旧数据）。
- */
-export function readMemory(configHome: string): Promise<FileText> {
-  return readTextFile(resolveIn(configHome, MEMORY_FILE))
-}
-
-/**
- * 写长期记忆（固定文件，覆盖语义），原子写 + 目录缺失自动 mkdir -p。
- */
-export async function writeMemory(configHome: string, text: string): Promise<{ ok: true }> {
-  await atomicWrite(resolveIn(configHome, MEMORY_FILE), text)
-  return { ok: true }
 }
 
 /** notes.list 的条目：日期 + 从正文首个 h1 提取的标题 */

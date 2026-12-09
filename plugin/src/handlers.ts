@@ -4,10 +4,8 @@ import { readConfigFile, writeConfigFile } from "./services/config.ts"
 import { readIdentityFile, writeIdentityFile } from "./services/files.ts"
 import {
   listNotes,
-  readMemory,
   readNote,
   searchNotes,
-  writeMemory,
   writeNote,
 } from "./services/notes.ts"
 import {
@@ -28,11 +26,23 @@ import {
   writeProjectConfig,
 } from "./services/projects.ts"
 import { exportBackup, importBackup } from "./services/backup.ts"
+import { buildDocTree, readDocFile } from "./services/docs.ts"
+import {
+  defaultMemoryPath,
+  deleteMemory,
+  listMemory,
+  saveMemory,
+} from "./services/chamber-memory.ts"
+import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
 export interface HandlerDeps {
   /** 用户级 OpenCode 配置目录（默认 ~/.config/opencode） */
   readonly configHome: string
+  /** 文档树白名单根清单（默认 DEFAULT_DOC_ROOTS：全局配置 / 接口文档 / 项目文档） */
+  readonly docsRoots?: readonly DocRootSpec[]
+  /** OpenChamber 记忆文件路径（默认 ~/.config/openchamber/memory.json） */
+  readonly chamberMemoryPath?: string
 }
 
 /**
@@ -91,13 +101,26 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
       // 导入本地 SKILL.md（前端已读出全文）；content 原样落盘保持保真
       return importSkillFile(deps.configHome, input.id, input.content)
     },
-    "memory.read": async () => {
-      // 读长期记忆（固定文件 amui/memory/MEMORY.md）；缺失返回 exists:false 新建态
-      return readMemory(deps.configHome)
+    "chamberMemory.list": async (input) => {
+      // 列 OpenChamber 记忆条目（可选 query 子串过滤，updatedAt 倒序）；文件缺失/损坏返回空态
+      return { entries: await listMemory(deps.chamberMemoryPath ?? defaultMemoryPath(), input.query) }
     },
-    "memory.write": async (input) => {
-      // 写长期记忆（固定文件覆盖写）；目录缺失自动 mkdir -p
-      return writeMemory(deps.configHome, input.text)
+    "chamberMemory.save": async (input) => {
+      // 保存记忆条目（uuid 新建 / memoryId 更新）；枚举与非空校验由服务层把关，原子写
+      return saveMemory(deps.chamberMemoryPath ?? defaultMemoryPath(), input)
+    },
+    "chamberMemory.delete": async (input) => {
+      // 删除记忆条目；目标不存在幂等成功，损坏文件写前由服务层先留 .bak 备份
+      return deleteMemory(deps.chamberMemoryPath ?? defaultMemoryPath(), input.memoryId)
+    },
+    "docs.tree": async () => {
+      // 文档树：白名单根分组（全局配置 / 接口文档 / 项目文档），符号链接不跟随
+      return { groups: await buildDocTree(deps.docsRoots ?? DEFAULT_DOC_ROOTS) }
+    },
+    "docs.read": async (input) => {
+      // 读文档树内文件：rootId + 根内相对路径双门校验（白名单 + 防穿越），超 256KB 截断
+      const res = await readDocFile(deps.docsRoots ?? DEFAULT_DOC_ROOTS, input.rootId, input.path)
+      return { text: res.text, exists: res.exists, truncated: res.truncated ?? false, mtime: res.mtime ?? 0 }
     },
     "notes.list": async () => {
       // 列每日笔记（amui/notes 下 YYYY-MM-DD.md）；目录缺失返回空数组，按日期倒序

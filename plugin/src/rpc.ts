@@ -140,16 +140,75 @@ export const Amui = Rpc.define({
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
     /**
-     * 读长期记忆：{} → { text, exists }；固定文件 amui/memory/MEMORY.md，
-     * 目录或文件缺失返回 exists=false、text 空串（记忆页上线即空是预期，不迁移旧数据）。
+     * 文档树：{} → { groups }。groups 是按白名单根分组的树（全局配置 / 接口文档 /
+     * 项目文档），节点字段见 DocNode（分组/路径/名称/isDir/文件数/修改时间），
+     * 只列白名单内的常规文件，符号链接不跟随；根目录缺失时该分组整体跳过。
      */
-    "memory.read": {
+    "docs.tree": {
       input: objectShape<Record<string, never>>({}),
-      output: objectShape<{ text: string; exists: boolean }>({ text: "string", exists: "boolean" }),
+      output: objectShape<{
+        groups: Array<{
+          id: string
+          label: string
+          path: string
+          rootId: string
+          isDir: boolean
+          fileCount?: number
+          mtime?: number
+          children?: unknown[]
+        }>
+      }>({ groups: "array" }),
     },
-    /** 写长期记忆：{ text } → { ok }；固定文件覆盖写，目录缺失自动 mkdir -p */
-    "memory.write": {
-      input: objectShape<{ text: string }>({ text: "string" }),
+    /**
+     * 读文档树内文件：{ rootId, path } → { text, exists, truncated, mtime }。
+     * path 是所属根内相对路径；isDocPath 白名单（第一道）+ resolveInAnyRoot 防穿越
+     * （第二道）双门校验，utf8 读取超过 256KB 截断并标记 truncated。
+     */
+    "docs.read": {
+      input: objectShape<{ rootId: string; path: string }>({ rootId: "string", path: "string" }),
+      output: objectShape<{ text: string; exists: boolean; truncated: boolean; mtime: number }>({
+        text: "string",
+        exists: "boolean",
+        truncated: "boolean",
+        mtime: "number",
+      }),
+    },
+    /**
+     * 列 OpenChamber 记忆条目：{ query? } → { entries }。读 ~/.config/openchamber/memory.json
+     * （缺失/损坏按空态处理，绝不写回）；query 对 title/body 子串过滤（可选），
+     * 按 updatedAt 倒序；条目字段残缺时补默认值归一（memoryId 空串标记不可管理条目）。
+     */
+    "chamberMemory.list": {
+      input: objectShape<{ query?: string }>({}),
+      output: objectShape<{
+        entries: Array<{
+          memoryId: string
+          title: string
+          body: string
+          type: string
+          scope: string
+          createdAt: number
+          updatedAt: number
+        }>
+      }>({ entries: "array" }),
+    },
+    /**
+     * 保存记忆条目：{ memoryId?, title, body, type, scope } → { ok, memoryId }。
+     * 无 memoryId 新建（uuid），有则更新（保留 createdAt）；title 非空、type/scope
+     * 枚举白名单由服务层校验；原子写（tmp+rename），损坏文件写前先留 .bak 备份。
+     */
+    "chamberMemory.save": {
+      input: objectShape<{ memoryId?: string; title: string; body: string; type: string; scope: string }>({
+        title: "string",
+        body: "string",
+        type: "string",
+        scope: "string",
+      }),
+      output: objectShape<{ ok: boolean; memoryId: string }>({ ok: "boolean", memoryId: "string" }),
+    },
+    /** 删除记忆条目：{ memoryId } → { ok }；目标不存在幂等成功 */
+    "chamberMemory.delete": {
+      input: objectShape<{ memoryId: string }>({ memoryId: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
     /**

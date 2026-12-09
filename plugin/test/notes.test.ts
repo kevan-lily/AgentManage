@@ -8,10 +8,8 @@ import { createHandlers } from "../src/handlers.ts"
 import {
   assertDate,
   listNotes,
-  readMemory,
   readNote,
   searchNotes,
-  writeMemory,
   writeNote,
 } from "../src/services/notes.ts"
 
@@ -35,7 +33,7 @@ function writeNoteFixture(home: string, date: string, content: string): void {
 
 /** 构造 RPC 调用上下文：notes 方法没有自定义错误，error 工厂在测试里不会被真正调用 */
 function makeCallContext(
-  method: "memory.read" | "memory.write" | "notes.list" | "notes.read" | "notes.write" | "notes.search",
+  method: "notes.list" | "notes.read" | "notes.write" | "notes.search",
 ): RpcCallContext<(typeof Amui)["methods"]["notes.list"]> {
   return {
     signal: new AbortController().signal,
@@ -60,34 +58,6 @@ describe("assertDate：date 格式校验（防穿越第一道门）", () => {
 
   it("错误信息含非法值便于定位", () => {
     expect(() => assertDate("not-a-date")).toThrow(/not-a-date/)
-  })
-})
-
-describe("readMemory / writeMemory：长期记忆固定文件 amui/memory/MEMORY.md", () => {
-  it("目录缺失返回空数据（exists:false、text 空串），不报错", async () => {
-    const home = makeTempConfigHome()
-    const res = await readMemory(home)
-    expect(res).toEqual({ exists: false, text: "" })
-  })
-
-  it("写入后读回一致；目录缺失时自动 mkdir -p", async () => {
-    const home = makeTempConfigHome()
-    await writeMemory(home, "# 长期记忆\n\n用户偏好：简体中文\n")
-    const res = await readMemory(home)
-    expect(res.exists).toBe(true)
-    expect(res.text).toBe("# 长期记忆\n\n用户偏好：简体中文\n")
-    // 落盘位置正确：amui/memory/MEMORY.md
-    expect(
-      existsSync(nodePath.join(home, "amui", "memory", "MEMORY.md")),
-    ).toBe(true)
-  })
-
-  it("重复写入为覆盖语义", async () => {
-    const home = makeTempConfigHome()
-    await writeMemory(home, "第一版")
-    await writeMemory(home, "第二版")
-    const res = await readMemory(home)
-    expect(res.text).toBe("第二版")
   })
 })
 
@@ -230,16 +200,7 @@ describe("searchNotes：子串匹配 + snippet 截取 + limit", () => {
   })
 })
 
-describe("handlers 接线：memory.* / notes.*", () => {
-  it("memory.write → memory.read 全链路经 createHandlers", async () => {
-    const handlers = createHandlers({ configHome: makeTempConfigHome() })
-    const write = handlers["memory.write"] as (input: { text: string }, ctx: RpcCallContext<(typeof Amui)["methods"]["memory.write"]>) => Promise<{ ok: boolean }>
-    const read = handlers["memory.read"] as (input: Record<string, never>, ctx: RpcCallContext<(typeof Amui)["methods"]["memory.read"]>) => Promise<{ exists: boolean; text: string }>
-    await write({ text: "长期记忆内容" }, makeCallContext("memory.write"))
-    const res = await read({}, makeCallContext("memory.read"))
-    expect(res).toEqual({ exists: true, text: "长期记忆内容" })
-  })
-
+describe("handlers 接线：notes.*", () => {
   it("notes.write → notes.list → notes.read 全链路；list 倒序", async () => {
     const handlers = createHandlers({ configHome: makeTempConfigHome() })
     const write = handlers["notes.write"] as (input: { date: string; text: string }, ctx: RpcCallContext<(typeof Amui)["methods"]["notes.write"]>) => Promise<{ ok: boolean }>
