@@ -68,12 +68,16 @@ export function parseMemoryFile(raw: string): MemoryFile {
 /**
  * 条目字段宽容归一：OpenChamber 进程与本插件共写同一文件，字段残缺时补默认值
  * 而不是抛错（list 不因此炸页）；memoryId 补为空串，前端对空 id 条目禁用编辑/删除。
- * 归一只影响本次读取的内存副本，绝不写回（不固化默认值）。
+ * 关键约束：展开保留 raw 上的全部未知字段——OpenChamber 可能写入本插件 schema 之外
+ * 的键（自有日期名、扩展元数据等），读-改-写回链路必须原样保真，绝不能剥离，
+ * 否则一次页面编辑就会静默毁掉 AI 会话写入的记忆数据。schema 字段的容错值
+ * 仅覆盖残缺场景，不覆盖既有合法值。
  */
 function normalizeEntry(raw: unknown): MemoryEntry {
   const obj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
   return {
+    ...obj,
     memoryId: typeof obj.memoryId === "string" ? obj.memoryId : "",
     title: typeof obj.title === "string" ? obj.title : "",
     body: typeof obj.body === "string" ? obj.body : "",
@@ -81,7 +85,7 @@ function normalizeEntry(raw: unknown): MemoryEntry {
     scope: typeof obj.scope === "string" && obj.scope !== "" ? obj.scope : "global",
     createdAt: num(obj.createdAt),
     updatedAt: num(obj.updatedAt),
-  }
+  } as MemoryEntry
 }
 
 /**

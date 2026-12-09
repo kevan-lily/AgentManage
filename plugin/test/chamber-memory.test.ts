@@ -208,6 +208,46 @@ describe("saveMemory：新建与更新", () => {
     expect(kept?.title).toBe("不动")
   })
 
+  it("外来字段保真：OpenChamber 写入的 schema 外键经 save/delete 读改写后原样保留（Critical 防回归）", async () => {
+    const memoryPath = makeTempMemoryPath()
+    const chamberStyle = {
+      memoryId: "chamber-entry",
+      title: "AI 会话写入的记忆",
+      body: "正文",
+      type: "fact",
+      scope: "global",
+      created: "2026-12-09T10:00:00Z",
+      customMeta: { source: "openchamber-session", turns: 3 },
+      pinned: true,
+    }
+    writeFixture(memoryPath, [
+      chamberStyle,
+      makeEntry({ memoryId: "plain-entry", title: "普通条目" }),
+    ])
+    // 页面编辑 AI 写入的条目（save 更新路径）
+    await saveMemory(memoryPath, {
+      memoryId: "chamber-entry",
+      title: "页面改过的标题",
+      body: "正文",
+      type: "fact",
+      scope: "global",
+    })
+    // 插件再新建一条（再次触发全量读改写）
+    await saveMemory(memoryPath, { title: "插件新建", body: "x", type: "reference", scope: "project" })
+    // 删除普通条目（delete 路径同样走全量读改写）
+    await deleteMemory(memoryPath, "plain-entry")
+    const onDisk = JSON.parse(readFileSync(memoryPath, "utf8")) as { entries: Array<Record<string, unknown>> }
+    const survivor = onDisk.entries.find((e) => e.memoryId === "chamber-entry")
+    expect(survivor).toBeDefined()
+    // 外来字段逐字段原样保留（深度相等，不只是键存在）
+    expect(survivor!.created).toBe("2026-12-09T10:00:00Z")
+    expect(survivor!.customMeta).toEqual({ source: "openchamber-session", turns: 3 })
+    expect(survivor!.pinned).toBe(true)
+    // schema 字段照常更新
+    expect(survivor!.title).toBe("页面改过的标题")
+    expect(onDisk.entries.some((e) => e.title === "插件新建")).toBe(true)
+  })
+
   it("更新的 memoryId 不存在时抛错且不落盘", async () => {
     const memoryPath = makeTempMemoryPath()
     writeFixture(memoryPath, [makeEntry({ memoryId: "real" })])
