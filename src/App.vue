@@ -325,6 +325,63 @@
           </div>
         </el-header>
 
+        <!-- OpenCode 服务连接状态条 -->
+        <div class="connection-bar" :class="'is-' + connectionStore.status">
+          <template v-if="connectionStore.status === 'connected'">
+            <span class="conn-dot"></span>
+            <span class="conn-text">已连接 {{ connectionStore.baseUrl }}</span>
+            <el-button text size="small" @click="showConnForm = !showConnForm">切换服务</el-button>
+          </template>
+          <template v-else-if="connectionStore.status === 'connecting'">
+            <el-icon class="conn-loading"><Loading /></el-icon>
+            <span class="conn-text">连接中…</span>
+          </template>
+          <template v-else-if="connectionStore.status === 'auth_error'">
+            <span class="conn-dot"></span>
+            <span class="conn-text">用户名或密码不正确</span>
+            <el-button text size="small" @click="showConnForm = true">修改凭据</el-button>
+          </template>
+          <template v-else-if="connectionStore.status === 'error'">
+            <span class="conn-dot"></span>
+            <span class="conn-text">无法连接 OpenCode 服务，请确认 OpenChamber 已启动</span>
+            <el-button text size="small" @click="showConnForm = true">重试</el-button>
+          </template>
+          <template v-else>
+            <span class="conn-dot"></span>
+            <span class="conn-text">未连接 OpenCode 服务</span>
+            <el-button text size="small" @click="showConnForm = true">连接服务</el-button>
+          </template>
+
+          <!-- 连接表单：填服务地址与 Basic 凭据 -->
+          <div v-if="showConnForm" class="conn-form">
+            <el-autocomplete
+              v-model="connForm.baseUrl"
+              :fetch-suggestions="queryHistory"
+              placeholder="服务地址，如 http://127.0.0.1:51015"
+              size="small"
+              class="conn-input"
+              clearable
+            />
+            <el-input
+              v-model="connForm.basicUser"
+              placeholder="用户名（默认 opencode）"
+              size="small"
+              class="conn-input conn-input-user"
+            />
+            <el-input
+              v-model="connForm.basicPass"
+              type="password"
+              show-password
+              placeholder="密码（OpenChamber 注入的 OPENCODE_PASSWORD）"
+              size="small"
+              class="conn-input conn-input-pass"
+            />
+            <el-button type="primary" size="small" :loading="connectionStore.status === 'connecting'" @click="connectNow">
+              连接
+            </el-button>
+          </div>
+        </div>
+
         <el-main class="app-main">
           <router-view v-slot="{ Component }">
             <transition name="page" mode="out-in">
@@ -338,9 +395,10 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useOpenClawStore } from './stores/openclaw'
+import { useConnectionStore } from './stores/connection'
 import { ElMessage } from 'element-plus'
 import {
   House, User, Document, Tools, Setting,
@@ -353,11 +411,42 @@ import {
 const router = useRouter()
 const route = useRoute()
 const openclawStore = useOpenClawStore()
+const connectionStore = useConnectionStore()
 
 const loading = ref(false)
 const refreshing = ref(false)
 const hoveredMenu = ref(null)
 const tooltipTarget = ref(null)
+
+// ===== OpenCode 服务连接 =====
+// 连接表单是否展开：未连接或出错时默认展开，方便填地址与凭据
+const showConnForm = ref(connectionStore.status !== 'connected')
+const connForm = reactive({
+  baseUrl: connectionStore.baseUrl,
+  basicUser: connectionStore.basicUser,
+  basicPass: ''
+})
+
+// 历史服务地址候选项（el-autocomplete 的 fetch-suggestions）
+const queryHistory = (input, cb) => {
+  const list = connectionStore.baseUrlHistory
+    .filter((u) => !input || u.includes(input))
+    .map((u) => ({ value: u }))
+  cb(list)
+}
+
+// 用表单内容更新 store 并探活连接
+const connectNow = async () => {
+  connectionStore.baseUrl = connForm.baseUrl.trim()
+  connectionStore.basicUser = connForm.basicUser.trim() || 'opencode'
+  connectionStore.basicPass = connForm.basicPass
+  const ok = await connectionStore.connect()
+  if (ok) {
+    showConnForm.value = false
+    connForm.basicPass = ''
+    ElMessage.success('已连接 OpenCode 服务')
+  }
+}
 
 const activeMenu = computed(() => {
   return route.path.replace('/', '') || 'dashboard'
@@ -836,5 +925,86 @@ body {
 .page-leave-to {
   opacity: 0;
   transform: translateY(-10px);
+}
+
+/* ===== OpenCode 服务连接状态条 ===== */
+.connection-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  font-size: 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--el-text-color-secondary);
+}
+
+.connection-bar .conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--el-color-info);
+}
+
+.connection-bar.is-connected .conn-dot {
+  background: var(--el-color-success);
+  box-shadow: 0 0 6px var(--el-color-success);
+}
+
+.connection-bar.is-connected {
+  color: var(--el-color-success);
+}
+
+.connection-bar.is-auth_error .conn-dot,
+.connection-bar.is-error .conn-dot {
+  background: var(--el-color-danger);
+}
+
+.connection-bar.is-auth_error,
+.connection-bar.is-error {
+  color: var(--el-color-danger);
+}
+
+.connection-bar.is-connecting {
+  color: var(--el-color-warning);
+}
+
+.connection-bar .conn-loading {
+  animation: conn-spin 1s linear infinite;
+}
+
+@keyframes conn-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.connection-bar .conn-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 连接表单：展开时横排铺开 */
+.connection-bar .conn-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  margin-left: 12px;
+}
+
+.connection-bar .conn-form .conn-input {
+  width: 240px;
+}
+
+.connection-bar .conn-form .conn-input-user {
+  width: 140px;
+}
+
+.connection-bar .conn-form .conn-input-pass {
+  width: 220px;
 }
 </style>
