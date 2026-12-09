@@ -10,6 +10,12 @@ import {
   writeMemory,
   writeNote,
 } from "./services/notes.ts"
+import {
+  listAgentFiles,
+  readAgentFile,
+  removeAgentFile,
+  writeAgentFile,
+} from "./services/agents.ts"
 import { ensureKnownSkills, importSkillFile, listSkills, removeSkill, upsertSkill } from "./services/skills.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
@@ -97,6 +103,22 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "notes.search": async (input) => {
       // 搜每日笔记：子串匹配 + snippet（命中点前后各 80 字符），limit 缺省 20
       return searchNotes(deps.configHome, input.query, input.limit)
+    },
+    "agents.list.files": async () => {
+      // 列文件 agent（agent|agents 两目录合并去重）；目录缺失返回空数组
+      return listAgentFiles(deps.configHome)
+    },
+    "agents.read": async (input) => {
+      // 读 agent 定义文件；name 白名单正则 + guard 兜底（越界必拒）
+      return readAgentFile(deps.configHome, input.name)
+    },
+    "agents.write": async (input) => {
+      // 写 agent 定义文件（整文件原文覆盖）；name 校验同 read，新文件落复数 agents/ 目录
+      return writeAgentFile(deps.configHome, input.name, input.text)
+    },
+    "agents.remove": async (input) => {
+      // 删 agent 定义文件；两目录同名一并删，目标不存在幂等成功
+      return removeAgentFile(deps.configHome, input.name)
     },
   }
 }

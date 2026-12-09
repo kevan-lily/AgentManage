@@ -186,6 +186,36 @@ export const Amui = Rpc.define({
         snippet: "string",
       }),
     },
+    /**
+     * 列文件 agent：{} → [{ name, path }]。
+     * 扫 configHome/agents/*.md 与 configHome/agent/*.md（两个历史目录名都兼容，同名去重取复数）；
+     * 目录缺失返回空数组。内置 agent（build/plan 等）不在文件系统，前端经内置 API client.agent.list 获取。
+     */
+    "agents.list.files": {
+      input: objectShape<Record<string, never>>({}),
+      output: arrayShape<{ name: string; path: string }>({ name: "string", path: "string" }),
+    },
+    /**
+     * 读 agent 定义文件：{ name } → { text, exists }；name 校验 ^[\w-]+$
+     * （防穿越第一道门），复数 agents/ 优先回落单数 agent/，缺失返回 exists=false。
+     */
+    "agents.read": {
+      input: objectShape<{ name: string }>({ name: "string" }),
+      output: objectShape<{ text: string; exists: boolean }>({ text: "string", exists: "boolean" }),
+    },
+    /**
+     * 写 agent 定义文件（整文件原文覆盖）：{ name, text } → { ok }；name 同上校验，
+     * 新文件落 configHome/agents/，单数 agent/ 已有的原位写回；目录缺失自动 mkdir -p。
+     */
+    "agents.write": {
+      input: objectShape<{ name: string; text: string }>({ name: "string", text: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /** 删除 agent 定义文件：{ name } → { ok }；两目录同名文件一并删，目标不存在时幂等成功 */
+    "agents.remove": {
+      input: objectShape<{ name: string }>({ name: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
   },
   events: {},
 })
