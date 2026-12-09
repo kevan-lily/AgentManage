@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { getOpencodeClient, getAmuiRpc } from '@/api/client.js'
 import { useConnectionStore } from '@/stores/connection.js'
 import { parseJsonc } from '@/utils/jsonc.js'
@@ -270,6 +270,101 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await saveConfig(JSON.stringify(next, null, 2) + '\n')
   }
 
+  // ===== Provider / 模型数据链：内置 SDK 列表只读对照 + configParsed.providers 可写编辑 =====
+
+  // SDK 内置 provider 列表（client.provider.list 的 data：[{ id, name, activation, package, settings }]）
+  // 只读对照用：标记 configParsed.providers 里的 providerID 是否被 SDK 识别（内置已知 provider）
+  const providerList = ref([])
+  // provider 列表是否已成功加载过一次
+  const providerListLoaded = ref(false)
+
+  // 加载 SDK provider 列表
+  async function loadProviders() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const res = await client.provider.list()
+    providerList.value = res.data || []
+    providerListLoaded.value = true
+    return providerList.value
+  }
+
+  // SDK 可用模型列表（client.model.list 的 data：[{ id, modelID, providerID, name, capabilities, limit, cost, ... }]）
+  // 内置与用户自定义模型的运行时合并视图（只读），快速切换默认模型的候选用它
+  const modelList = ref([])
+  // 模型列表是否已成功加载过一次
+  const modelListLoaded = ref(false)
+
+  // 加载 SDK 模型列表
+  async function loadModels() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const res = await client.model.list()
+    modelList.value = res.data || []
+    modelListLoaded.value = true
+    return modelList.value
+  }
+
+  // 把顶层 model 字段值归一化为 { providerID, model }；无法识别时返回 null。
+  // OpenCode 顶层 model 允许两种形态（官方 schema）：
+  // 字符串 "providerID/model"（ModelShort，可带 #variant）或对象 { providerID, model, variant? }
+  function normalizeModelField(value) {
+    if (!value) return null
+    if (typeof value === 'string') {
+      const i = value.indexOf('/')
+      if (i <= 0 || i === value.length - 1) return null
+      return { providerID: value.slice(0, i), model: value.slice(i + 1) }
+    }
+    if (typeof value === 'object' && typeof value.providerID === 'string' && typeof value.model === 'string') {
+      return { providerID: value.providerID, model: value.model }
+    }
+    return null
+  }
+
+  // 切换默认模型：写顶层 model 字段（保留配置里已有的形态——原为字符串则继续写字符串）；
+  // 复用 saveConfigField 的「深拷贝 parsed → 改字段 → 整体保存」写路径
+  async function setDefaultModel(providerID, modelID) {
+    const prev = configParsed.value ? configParsed.value.model : undefined
+    // 原值为合法 "providerID/model" 字符串 → 保留字符串形态写入；缺失或对象形态 → 写对象
+    const nextModel = typeof prev === 'string' && normalizeModelField(prev) ? `${providerID}/${modelID}` : { providerID, model: modelID }
+    await saveConfigField('model', nextModel)
+  }
+
+  // providers 统一视图（展示与写底版共用）：
+  // 新字段 providers 优先；用户文件只有旧字段 provider（deprecated，单数）时映射出新形态视图——
+  // npm → package、options → settings、models 原样，其余未知键保留（服务端会剥不认识的键）。
+  // 新旧并存时服务端以 providers 为准（本机实测确认），所以写路径始终写新字段 providers，
+  // 旧字段不动（deprecated 不再生效，由用户自行清理）。
+  const providersView = computed(() => {
+    const parsed = configParsed.value
+    if (!parsed) return {}
+    if (parsed.providers && typeof parsed.providers === 'object') return parsed.providers
+    const legacy = parsed.provider
+    if (!legacy || typeof legacy !== 'object') return {}
+    const view = {}
+    for (const [id, p] of Object.entries(legacy)) {
+      if (!p || typeof p !== 'object') continue
+      const entry = { ...p }
+      if (entry.options && typeof entry.options === 'object') {
+        entry.settings = { ...entry.options }
+        delete entry.options
+      }
+      if (entry.npm !== undefined) {
+        entry.package = entry.npm
+        delete entry.npm
+      }
+      view[id] = entry
+    }
+    return view
+  })
+
+  // 用户文件是否已用新 providers 字段（false = 仅有旧 provider 字段，首次保存会新增 providers 键）
+  const providersFieldIsNew = computed(() => {
+    const parsed = configParsed.value
+    return !!(parsed && parsed.providers && typeof parsed.providers === 'object')
+  })
+
   return {
     configText,
     configExists,
@@ -309,6 +404,16 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     readAgentFile,
     saveAgentFile,
     removeAgentFile,
-    saveConfigField
+    saveConfigField,
+    providerList,
+    providerListLoaded,
+    loadProviders,
+    modelList,
+    modelListLoaded,
+    loadModels,
+    normalizeModelField,
+    setDefaultModel,
+    providersView,
+    providersFieldIsNew
   }
 })

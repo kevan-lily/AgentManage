@@ -2,72 +2,76 @@
   <div class="quick-switch">
     <div class="section-header">
       <span class="section-icon">⚡</span>
-      <span class="section-title">快速切换</span>
+      <span class="section-title">快速切换默认模型</span>
+      <span class="current-hint" v-if="currentLabel">当前默认：{{ currentLabel }}</span>
       <el-button size="small" text @click="showAddDialog = true">
         <el-icon><Plus /></el-icon>
         添加
       </el-button>
     </div>
-    
+
+    <el-alert
+      v-if="!store.modelListLoaded"
+      type="info"
+      :closable="false"
+      style="margin-bottom: 12px"
+      title="模型候选来自 OpenCode 服务的运行时模型列表，点击页面顶部「刷新」加载。"
+    />
+
     <div class="model-cards" v-if="quickModels.length > 0">
       <div
         v-for="(model, index) in quickModels"
-        :key="model.id"
+        :key="model.key"
         class="model-card"
-        :class="{ 
-          'is-default': model.id === currentModel,
+        :class="{
+          'is-default': model.providerID === current.providerID && model.modelID === current.model,
           'dragging': dragIndex === index
         }"
         draggable="true"
-        @click="selectModel(model.id)"
+        @click="selectModel(model)"
         @dragstart="onDragStart(index, $event)"
         @dragover.prevent="onDragOver(index)"
-        @drop="onDrop(index)"
-        @dragend="onDragEnd"
+        @drop="saveQuickModels"
+        @dragend="dragIndex = -1"
       >
-        <div class="card-badge" v-if="model.id === currentModel">默认</div>
-        <div class="card-name">{{ model.alias || model.name || model.id.split('/').pop() }}</div>
-        <div class="card-id">{{ model.id }}</div>
-        <el-button 
-          class="card-remove" 
-          size="small" 
-          circle 
-          @click.stop="removeModel(index)"
+        <div class="card-badge" v-if="model.providerID === current.providerID && model.modelID === current.model">默认</div>
+        <div class="card-name">{{ model.name || model.modelID }}</div>
+        <div class="card-id">{{ model.providerID }}/{{ model.modelID }}</div>
+        <el-button
+          class="card-remove"
+          size="small"
+          circle
+          @click.stop="removeQuickModel(index)"
           v-if="quickModels.length > 1"
         >
           <el-icon><Close /></el-icon>
         </el-button>
       </div>
     </div>
-    
-    <el-empty v-else description="暂无常用模型，请添加" :image-size="60" />
-    
-    <!-- 添加模型对话框 -->
-    <el-dialog v-model="showAddDialog" title="添加常用模型" width="500px">
-      <el-input
-        v-model="searchQuery"
-        placeholder="搜索模型..."
-        prefix-icon="Search"
-        clearable
-        style="margin-bottom: 16px"
-      />
-      
+
+    <el-empty v-else description="暂无常用模型，点击「添加」从服务模型列表选择" :image-size="60" />
+
+    <!-- 添加常用模型对话框：候选 = SDK model.list（运行时合并视图，只读） -->
+    <el-dialog v-model="showAddDialog" title="添加常用模型" width="520px">
+      <el-input v-model="searchQuery" placeholder="按模型 ID 或名称搜索…" clearable style="margin-bottom: 16px" />
+
       <div class="model-list">
         <div
           v-for="model in filteredModels"
-          :key="model.id"
+          :key="model.key"
           class="model-option"
-          :class="{ 'is-added': isAdded(model.id) }"
+          :class="{ 'is-added': isAdded(model.key) }"
           @click="toggleModel(model)"
         >
           <div class="option-info">
-            <span class="option-name">{{ model.name || model.id.split('/').pop() }}</span>
-            <span class="option-id">{{ model.id }}</span>
+            <span class="option-name">{{ model.name || model.modelID }}</span>
+            <span class="option-id">{{ model.providerID }}/{{ model.modelID }}</span>
           </div>
-          <el-icon v-if="isAdded(model.id)" class="option-check"><Check /></el-icon>
+          <el-icon v-if="isAdded(model.key)" class="option-check"><Check /></el-icon>
         </div>
+        <el-empty v-if="filteredModels.length === 0" description="无匹配模型（请先刷新加载模型列表）" :image-size="50" />
       </div>
-      
+
       <template #footer>
         <el-button @click="showAddDialog = false">完成</el-button>
       </template>
@@ -76,166 +80,122 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+// 快速切换默认模型（OpenCode 语义）：
+// - 候选 = client.model.list（服务运行时模型列表，含内置与用户自定义，只读）
+// - 切换 = 写用户配置文件顶层 model 字段（store.setDefaultModel；形态跟随原值：字符串或对象）
+// - 常用列表存 localStorage（纯界面偏好，键 quickModels，值为 "providerID/modelID" 数组，支持拖拽排序）
+import { ref, computed, watch } from 'vue'
+import { useOpenCodeStore } from '../../stores/opencode.js'
 import { ElMessage } from 'element-plus'
 import { Plus, Close, Check } from '@element-plus/icons-vue'
 
-const props = defineProps({
-  currentModel: {
-    type: String,
-    default: ''
-  }
-})
-
-const emit = defineEmits(['update:currentModel', 'change'])
-
-const store = useOpenClawStore()
+const store = useOpenCodeStore()
 
 const showAddDialog = ref(false)
 const searchQuery = ref('')
-const quickModels = ref([])
+const quickModels = ref([]) // [{ key, providerID, modelID, name }]
 const dragIndex = ref(-1)
 
-// 所有可用模型
-const allModels = computed(() => {
-  const models = []
-  const providers = store.providers || {}
-  
-  for (const [providerName, provider] of Object.entries(providers)) {
-    if (provider.models) {
-      provider.models.forEach(model => {
-        models.push({
-          ...model,
-          provider: providerName,
-          alias: store.modelAliases?.[model.id]?.alias || ''
-        })
-      })
-    }
-  }
-  
-  return models
-})
+// 当前默认模型（顶层 model 字段归一化：{ providerID, model } 或 null）
+const current = computed(() => store.normalizeModelField(store.configParsed ? store.configParsed.model : undefined))
 
-// 过滤后的模型列表
+const currentLabel = computed(() => (current.value ? `${current.value.providerID}/${current.value.model}` : ''))
+
+// SDK 模型列表 → 候选条目（key = providerID/modelID 唯一标识）
+const allModels = computed(() =>
+  store.modelList.map((m) => ({
+    key: `${m.providerID}/${m.modelID}`,
+    providerID: m.providerID,
+    modelID: m.modelID,
+    name: m.name
+  }))
+)
+
+// 添加对话框里按关键字过滤
 const filteredModels = computed(() => {
-  if (!searchQuery.value) return allModels.value
-  
-  const query = searchQuery.value.toLowerCase()
-  return allModels.value.filter(model => 
-    model.id.toLowerCase().includes(query) ||
-    (model.name && model.name.toLowerCase().includes(query)) ||
-    (model.alias && model.alias.toLowerCase().includes(query))
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return allModels.value
+  return allModels.value.filter(
+    (m) => m.key.toLowerCase().includes(q) || (m.name && m.name.toLowerCase().includes(q))
   )
 })
 
-// 检查模型是否已添加
-function isAdded(modelId) {
-  return quickModels.value.some(m => m.id === modelId)
+function isAdded(key) {
+  return quickModels.value.some((m) => m.key === key)
 }
 
-// 切换模型添加状态
 function toggleModel(model) {
-  const index = quickModels.value.findIndex(m => m.id === model.id)
-  if (index >= 0) {
-    quickModels.value.splice(index, 1)
-  } else {
-    quickModels.value.push(model)
+  const i = quickModels.value.findIndex((m) => m.key === model.key)
+  if (i >= 0) quickModels.value.splice(i, 1)
+  else quickModels.value.push({ ...model })
+}
+
+// 切换默认模型：写顶层 model 字段（复用 store 写路径），成功后提示
+async function selectModel(model) {
+  if (current.value && model.providerID === current.value.providerID && model.modelID === current.value.model) return
+  try {
+    await store.setDefaultModel(model.providerID, model.modelID)
+    ElMessage.success(`默认模型已切换为 ${model.providerID}/${model.modelID}`)
+  } catch (e) {
+    ElMessage.error('切换失败：' + (e && e.message))
   }
 }
 
-// 选择模型
-async function selectModel(modelId) {
-  if (modelId === props.currentModel) return
-  
-  emit('update:currentModel', modelId)
-  emit('change', modelId)
-}
-
-// 移除模型
-function removeModel(index) {
-  const model = quickModels.value[index]
-  if (model.id === props.currentModel && quickModels.value.length > 1) {
-    // 如果移除的是当前默认模型，切换到第一个
-    const newIndex = index === 0 ? 1 : 0
-    emit('update:currentModel', quickModels.value[newIndex].id)
-  }
+function removeQuickModel(index) {
   quickModels.value.splice(index, 1)
   saveQuickModels()
 }
 
-// 拖拽相关
+// 拖拽排序
 function onDragStart(index, event) {
   dragIndex.value = index
   event.dataTransfer.effectAllowed = 'move'
 }
 
 function onDragOver(index) {
-  if (dragIndex.value === index) return
-  
+  if (dragIndex.value === index || dragIndex.value < 0) return
   const models = [...quickModels.value]
-  const draggedModel = models[dragIndex.value]
+  const dragged = models[dragIndex.value]
   models.splice(dragIndex.value, 1)
-  models.splice(index, 0, draggedModel)
+  models.splice(index, 0, dragged)
   quickModels.value = models
   dragIndex.value = index
 }
 
-function onDrop(index) {
-  saveQuickModels()
+function saveQuickModels() {
+  localStorage.setItem('quickModels', JSON.stringify(quickModels.value.map((m) => m.key)))
 }
 
-function onDragEnd() {
-  dragIndex.value = -1
-}
-
-// 保存常用模型列表
-async function saveQuickModels() {
-  const modelIds = quickModels.value.map(m => m.id)
-  localStorage.setItem('quickModels', JSON.stringify(modelIds))
-}
-
-// 加载常用模型列表
+// 常用列表恢复：localStorage 里有存档就用它；否则取当前默认模型；再否则取列表前 4 个
 function loadQuickModels() {
+  let keys = []
   try {
     const saved = localStorage.getItem('quickModels')
-    if (saved) {
-      const modelIds = JSON.parse(saved)
-      quickModels.value = modelIds
-        .map(id => allModels.value.find(m => m.id === id))
-        .filter(Boolean)
-    }
+    if (saved) keys = JSON.parse(saved) || []
   } catch (e) {
-    console.error('Failed to load quick models:', e)
+    console.warn('常用模型存档解析失败，忽略：', e)
   }
-  
-  // 如果没有保存的模型，使用当前默认模型
-  if (quickModels.value.length === 0 && props.currentModel) {
-    const currentModelData = allModels.value.find(m => m.id === props.currentModel)
-    if (currentModelData) {
-      quickModels.value = [currentModelData]
+  const found = keys.map((k) => allModels.value.find((m) => m.key === k)).filter(Boolean)
+  if (found.length > 0) {
+    quickModels.value = found
+    return
+  }
+  if (current.value) {
+    const c = allModels.value.find((m) => m.providerID === current.value.providerID && m.modelID === current.value.model)
+    if (c) {
+      quickModels.value = [c]
+      return
     }
   }
-  
-  // 如果还是没有，添加所有模型
-  if (quickModels.value.length === 0 && allModels.value.length > 0) {
-    quickModels.value = allModels.value.slice(0, 4)
-  }
+  quickModels.value = allModels.value.slice(0, 4)
 }
 
-// 监听对话框关闭，保存配置
-watch(showAddDialog, (newVal) => {
-  if (!newVal) {
-    saveQuickModels()
-  }
-})
+// 模型列表或默认模型变化时重建常用列表（保持常用卡片信息最新）
+watch([allModels, current], () => loadQuickModels(), { immediate: true })
 
-// 初始化
-onMounted(() => {
-  // 等待 store 加载完成
-  watch(() => store.providers, () => {
-    loadQuickModels()
-  }, { immediate: true, deep: true })
+// 添加对话框关闭时存档
+watch(showAddDialog, (open) => {
+  if (!open) saveQuickModels()
 })
 </script>
 
@@ -258,8 +218,14 @@ onMounted(() => {
 .section-title {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--el-text-color-primary);
   flex: 1;
+}
+
+.current-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-right: 8px;
 }
 
 .model-cards {
@@ -270,25 +236,25 @@ onMounted(() => {
 
 .model-card {
   position: relative;
-  min-width: 120px;
-  padding: 16px 20px;
-  background: white;
-  border: 2px solid #e5e7eb;
+  min-width: 130px;
+  padding: 14px 18px;
+  background: var(--el-bg-color);
+  border: 2px solid var(--el-border-color-lighter);
   border-radius: 12px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
   text-align: center;
 }
 
 .model-card:hover {
-  border-color: #3b82f6;
+  border-color: var(--el-color-primary-light-5);
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
+  box-shadow: var(--el-box-shadow-light);
 }
 
 .model-card.is-default {
-  border-color: #10b981;
-  background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
+  border-color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
 }
 
 .model-card.dragging {
@@ -300,8 +266,8 @@ onMounted(() => {
   position: absolute;
   top: -8px;
   right: -8px;
-  background: #10b981;
-  color: white;
+  background: var(--el-color-success);
+  color: #fff;
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
@@ -309,43 +275,26 @@ onMounted(() => {
 }
 
 .card-name {
-  font-size: 18px;
-  font-weight: 700;
-  color: #1f2937;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
   margin-bottom: 4px;
 }
 
 .card-id {
   font-size: 11px;
-  color: #9ca3af;
-  font-family: 'SF Mono', Monaco, monospace;
+  color: var(--el-text-color-secondary);
+  font-family: var(--el-font-family, monospace);
 }
 
 .card-remove {
   position: absolute;
-  top: -6px;
-  left: -6px;
-  width: 20px;
-  height: 20px;
-  background: white;
-  border: 1px solid #e5e7eb;
-  opacity: 0;
-  transition: opacity 0.2s;
+  top: -8px;
+  left: -8px;
 }
 
-.model-card:hover .card-remove {
-  opacity: 1;
-}
-
-.card-remove:hover {
-  background: #fee2e2;
-  border-color: #ef4444;
-  color: #ef4444;
-}
-
-/* 对话框样式 */
 .model-list {
-  max-height: 400px;
+  max-height: 320px;
   overflow-y: auto;
 }
 
@@ -353,55 +302,36 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  margin-bottom: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
   cursor: pointer;
-  transition: all 0.2s;
 }
 
 .model-option:hover {
-  background: #f9fafb;
-  border-color: #3b82f6;
+  background: var(--el-fill-color-light);
 }
 
 .model-option.is-added {
-  background: #eff6ff;
-  border-color: #3b82f6;
+  opacity: 0.55;
 }
 
 .option-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 
 .option-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #1f2937;
+  font-size: 13px;
+  color: var(--el-text-color-primary);
 }
 
 .option-id {
-  font-size: 12px;
-  color: #9ca3af;
-  font-family: 'SF Mono', Monaco, monospace;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  font-family: var(--el-font-family, monospace);
 }
 
 .option-check {
-  color: #3b82f6;
-  font-size: 18px;
-}
-
-/* 响应式 */
-@media (max-width: 768px) {
-  .model-cards {
-    flex-direction: column;
-  }
-  
-  .model-card {
-    min-width: auto;
-  }
+  color: var(--el-color-success);
 }
 </style>
