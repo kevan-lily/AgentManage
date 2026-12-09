@@ -2,8 +2,8 @@
   <div class="stats-cards">
     <el-row :gutter="16">
       <el-col :xs="24" :sm="12" :md="8" :lg="4.8" v-for="(stat, index) in stats" :key="stat.key">
-        <div 
-          class="stat-card" 
+        <div
+          class="stat-card"
           :style="{ '--gradient': stat.gradient }"
           @mouseenter="hoveredCard = index"
           @mouseleave="hoveredCard = null"
@@ -28,10 +28,9 @@
 
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { useUsageStore } from '../../stores/usage'
 import { CountUp } from 'countup.js'
-
-const openclawStore = useOpenClawStore()
+const usageStore = useUsageStore()
 const hoveredCard = ref(null)
 const countRefs = ref([])
 
@@ -41,89 +40,55 @@ const setCountRef = (el, index) => {
   }
 }
 
-// 统计数据
+// 统计卡片：数据来自用量 store（服务端聚合 + 最近会话列表）
 const stats = computed(() => [
   {
-    key: 'memory',
-    icon: '💾',
-    label: '记忆库',
-    value: getMemoryCount(),
-    suffix: '条',
+    key: 'sessions',
+    icon: '💬',
+    label: '会话总数',
+    value: usageStore.totals?.sessions || 0,
+    suffix: '个',
     gradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
   },
   {
-    key: 'notes',
-    icon: '📝',
-    label: '今日笔记',
-    value: getTodayNotesCount(),
-    suffix: '条',
+    key: 'tokens',
+    icon: '📊',
+    label: '总 Token',
+    value: usageStore.totalTokens,
+    suffix: '',
     gradient: 'linear-gradient(135deg, #43e97b 0%, #38f9d7 100%)'
   },
   {
-    key: 'identity',
-    icon: '🎭',
-    label: 'Agent 身份',
-    value: getIdentityName(),
-    suffix: '',
+    key: 'activeDays',
+    icon: '🔥',
+    label: '活跃天数',
+    value: usageStore.totals?.activeDays || 0,
+    suffix: '天',
     gradient: 'linear-gradient(135deg, #fa709a 0%, #fee140 100%)'
   },
   {
-    key: 'skills',
-    icon: '🔧',
-    label: '已装技能',
-    value: openclawStore.skills?.length || 0,
-    suffix: '个',
+    key: 'streak',
+    icon: '⚡',
+    label: '连续活跃',
+    value: usageStore.totals?.streak || 0,
+    suffix: '天',
     gradient: 'linear-gradient(135deg, #f093fb 0%, #f5576c 100%)'
   },
   {
-    key: 'active',
-    icon: '⏱️',
-    label: '活跃时长',
-    value: getActiveHours(),
-    suffix: 'h',
+    key: 'model',
+    icon: '🤖',
+    label: '当前模型',
+    value: usageStore.latestSession?.model?.id || '未知',
+    suffix: '',
     gradient: 'linear-gradient(135deg, #4facfe 0%, #00f2fe 100%)'
   }
 ])
 
-function getMemoryCount() {
-  const memory = openclawStore.workspaceFiles['MEMORY.md']
-  if (!memory) return 0
-  // 统计非空、非标题的行数
-  return memory.split('\n').filter(line => {
-    const trimmed = line.trim()
-    return trimmed && !trimmed.startsWith('#') && !trimmed.startsWith('---')
-  }).length
-}
-
-function getTodayNotesCount() {
-  const today = new Date().toISOString().split('T')[0]
-  const notes = openclawStore.workspaceFiles.memory || {}
-  const todayFile = notes[`${today}.md`]
-  if (!todayFile) return 0
-  return todayFile.split('\n').filter(line => {
-    const trimmed = line.trim()
-    return trimmed && (trimmed.startsWith('-') || trimmed.startsWith('*'))
-  }).length
-}
-
-function getIdentityName() {
-  const soul = openclawStore.workspaceFiles['SOUL.md']
-  if (!soul) return '未设置'
-  // 尝试从 SOUL.md 提取名称
-  const nameMatch = soul.match(/\*\*名称\*\*[：:]\s*(.+)/)
-  if (nameMatch) return nameMatch[1].trim()
-  return '小小怪'
-}
-
-function getActiveHours() {
-  // 简化处理，基于今日笔记条数估算
-  const notesCount = getTodayNotesCount()
-  return Math.max(0.5, Math.round(notesCount * 0.5 * 10) / 10)
-}
-
 onMounted(async () => {
+  // 独立使用时自取数据（与父组件的加载互斥，防重入）
+  usageStore.loadUsage()
   await nextTick()
-  // 初始化数字滚动动画
+  // 初始化数字滚动动画（仅对数字类型的值生效）
   countRefs.value.forEach((el, index) => {
     if (el && typeof stats.value[index].value === 'number') {
       new CountUp(el, stats.value[index].value, {
@@ -249,16 +214,16 @@ onMounted(async () => {
     height: 100px;
     padding: 16px;
   }
-  
+
   .stat-icon-wrapper {
     width: 48px;
     height: 48px;
   }
-  
+
   .stat-icon {
     font-size: 26px;
   }
-  
+
   .stat-value {
     font-size: 20px;
   }

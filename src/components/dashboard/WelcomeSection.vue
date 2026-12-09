@@ -9,28 +9,28 @@
           <span class="greeting-date">{{ shortDate }}</span>
         </div>
       </div>
-      
-      <!-- 统计卡片 -->
+
+      <!-- 今日统计卡片 -->
       <div class="stats-row">
         <div class="stat-item">
           <span class="stat-icon">💬</span>
           <div class="stat-data">
-            <span class="stat-value">{{ sessionStats.messages }}</span>
-            <span class="stat-label">消息</span>
+            <span class="stat-value">{{ sessionStats.sessions }}</span>
+            <span class="stat-label">今日会话</span>
           </div>
         </div>
         <div class="stat-item">
-          <span class="stat-icon">⚡</span>
+          <span class="stat-icon">📊</span>
           <div class="stat-data">
-            <span class="stat-value">{{ sessionStats.tasks }}</span>
-            <span class="stat-label">任务</span>
+            <span class="stat-value">{{ sessionStats.tokens }}</span>
+            <span class="stat-label">今日 Token</span>
           </div>
         </div>
         <div class="stat-item">
           <span class="stat-icon">⏱️</span>
           <div class="stat-data">
             <span class="stat-value">{{ sessionStats.duration }}</span>
-            <span class="stat-label">时长</span>
+            <span class="stat-label">今日时长</span>
           </div>
         </div>
       </div>
@@ -39,110 +39,44 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { computed, onMounted } from 'vue'
+import { useUsageStore } from '../../stores/usage'
+import { formatTokens, sessionDurationMinutes, sessionsOfDay, localDate } from '../../utils/usageAgg'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
 
 dayjs.locale('zh-cn')
 
-const openclawStore = useOpenClawStore()
+const usageStore = useUsageStore()
 
-// 会话统计
+// 今日会话统计：会话数 / Token / 累计时长（created → updated 求和）
 const sessionStats = computed(() => {
-  return calculateSessionStats()
-})
-
-function calculateSessionStats() {
-  const today = dayjs().format('YYYY-MM-DD')
-  const memoryFiles = openclawStore.workspaceFiles?.memory || {}
-  const todayContent = memoryFiles[`${today}.md`]
-  
-  if (!todayContent) {
-    return { messages: 0, tasks: 0, duration: '0h' }
+  const todaySessions = sessionsOfDay(usageStore.sessions, localDate(Date.now()))
+  if (todaySessions.length === 0) {
+    return { sessions: 0, tokens: '0', duration: '0h' }
   }
-  
-  const result = parseTodayStats(todayContent)
-  result.messages = estimateMessages(result.tasks)
-  
-  return result
-}
 
-function parseTodayStats(content) {
-  const lines = content.split('\n')
-  let taskCount = 0
-  let totalMinutes = 0
-  
-  lines.forEach(line => {
-    const trimmed = line.trim()
-    
-    if (trimmed.startsWith('- [x]')) {
-      const rawTitle = trimmed.substring(5).trim()
-      const parsed = parseTimeFromTitle(rawTitle)
-      
-      if (parsed.startTime) {
-        taskCount++
-        
-        if (parsed.startTime && parsed.endTime) {
-          const [sh, sm] = parsed.startTime.split(':').map(Number)
-          const [eh, em] = parsed.endTime.split(':').map(Number)
-          const diff = (eh * 60 + em) - (sh * 60 + sm)
-          if (diff > 0) {
-            totalMinutes += diff
-          }
-        } else if (parsed.startTime) {
-          totalMinutes += 30
-        }
-      }
-    }
-  })
-  
+  const tokens = todaySessions.reduce((sum, s) => {
+    const t = s.tokens
+    return sum + (t ? (t.input || 0) + (t.output || 0) + (t.reasoning || 0) + (t.cache?.read || 0) + (t.cache?.write || 0) : 0)
+  }, 0)
+
+  const totalMinutes = todaySessions.reduce((sum, s) => sum + (sessionDurationMinutes(s) || 0), 0)
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
-  let duration = ''
-  if (hours > 0 && minutes > 0) {
-    duration = `${hours}h${minutes}m`
-  } else if (hours > 0) {
-    duration = `${hours}h`
-  } else if (minutes > 0) {
-    duration = `${minutes}m`
-  } else {
-    duration = '0h'
-  }
-  
+  let duration = '0h'
+  if (hours > 0 && minutes > 0) duration = `${hours}h${minutes}m`
+  else if (hours > 0) duration = `${hours}h`
+  else if (minutes > 0) duration = `${minutes}m`
+
   return {
-    tasks: taskCount,
-    duration: duration
+    sessions: todaySessions.length,
+    tokens: formatTokens(tokens),
+    duration
   }
-}
+})
 
-function parseTimeFromTitle(title) {
-  const timeRangeMatch = title.match(/^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(.+)$/)
-  const timeMatch = title.match(/^(\d{1,2}:\d{2})\s+(.+)$/)
-  
-  if (timeRangeMatch) {
-    return {
-      startTime: timeRangeMatch[1],
-      endTime: timeRangeMatch[2],
-      title: timeRangeMatch[3]
-    }
-  } else if (timeMatch) {
-    return {
-      startTime: timeMatch[1],
-      endTime: null,
-      title: timeMatch[2]
-    }
-  }
-  
-  return { startTime: null, endTime: null, title }
-}
-
-function estimateMessages(taskCount) {
-  if (taskCount === 0) return 0
-  return taskCount * 4 + Math.floor(Math.random() * 3)
-}
-
-// 问候语
+// 问候语（按当前时段）
 const greeting = computed(() => {
   const hour = dayjs().hour()
   if (hour >= 5 && hour < 12) return '早上好'
@@ -165,6 +99,10 @@ const shortDate = computed(() => {
   const weekdays = ['日', '一', '二', '三', '四', '五', '六']
   const d = dayjs()
   return `${d.month() + 1}月${d.date()}日 周${weekdays[d.day()]}`
+})
+
+onMounted(() => {
+  usageStore.loadUsage()
 })
 </script>
 

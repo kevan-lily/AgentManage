@@ -7,76 +7,77 @@
           <span class="header-title">Token 使用统计</span>
         </div>
         <div class="header-right">
-          <el-button text size="small" @click="refresh" :loading="statsLoading">
+          <el-button text size="small" @click="refresh" :loading="loading">
             <el-icon><Refresh /></el-icon>
           </el-button>
         </div>
       </div>
     </template>
-    
-    <div v-if="statsLoading && !totals" class="loading-state">
-      <el-skeleton :rows="4" animated />
-    </div>
-    
-    <div v-else-if="statsError && !totals" class="error-state">
-      <el-empty :description="statsError" :image-size="60">
+
+    <!-- 用量端点不可用：显示占位而非崩溃 -->
+    <div v-if="usageStore.unavailable" class="error-state">
+      <el-empty description="用量数据不可用" :image-size="60">
         <template #extra>
           <el-button size="small" @click="refresh">重试</el-button>
         </template>
       </el-empty>
     </div>
-    
-    <div v-else-if="!currentSession" class="empty-state">
+
+    <div v-else-if="loading && !usageStore.totals" class="loading-state">
+      <el-skeleton :rows="4" animated />
+    </div>
+
+    <div v-else-if="!usageStore.latestSession" class="empty-state">
       <el-empty description="暂无会话数据" :image-size="60" />
     </div>
-    
+
     <div v-else class="stats-content">
-      <!-- 当前会话 -->
-      <div class="current-session" v-if="currentSessionUsage">
+      <!-- 最近会话 -->
+      <div class="current-session" v-if="latestUsage">
         <div class="session-header">
-          <span class="session-label">当前会话</span>
-          <span class="model-badge">{{ currentSessionUsage.model }}</span>
+          <span class="session-label">最近会话</span>
+          <span class="model-badge">{{ latestUsage.model }}</span>
         </div>
-        <div class="session-name" :title="currentSession.key">
-          {{ getSessionDisplayName(currentSession.key) }}
+        <div class="session-name" :title="latestSession.title">
+          {{ latestSession.title || '未命名会话' }}
         </div>
-        <el-progress 
-          :percentage="currentSessionUsage.percent"
+        <el-progress
+          :percentage="latestUsage.percent"
           :stroke-width="10"
-          :color="getProgressColor(currentSessionUsage.percent)"
+          :color="getProgressColor(latestUsage.percent)"
           class="session-progress"
         />
         <div class="session-stats">
           <div class="stat-item">
-            <span class="stat-label">已用</span>
-            <span class="stat-value">{{ formatTokens(currentSessionUsage.used) }}</span>
+            <span class="stat-label">本会话</span>
+            <span class="stat-value">{{ formatTokens(latestUsage.used) }}</span>
           </div>
           <div class="stat-divider"></div>
           <div class="stat-item">
-            <span class="stat-label">总量</span>
-            <span class="stat-value">{{ formatTokens(currentSessionUsage.total) }}</span>
+            <span class="stat-label">近 7 天</span>
+            <span class="stat-value">{{ formatTokens(latestUsage.total) }}</span>
           </div>
         </div>
       </div>
-      
+
       <!-- 总计统计 -->
       <div class="totals-section">
         <div class="total-item">
           <span class="total-icon">📝</span>
           <div class="total-info">
-            <span class="total-value">{{ formatTokens(monthlyTokens) }}</span>
+            <span class="total-value">{{ formatTokens(totalTokens) }}</span>
             <span class="total-label">总 Token</span>
           </div>
         </div>
         <div class="total-item">
           <span class="total-icon">📊</span>
           <div class="total-info">
-            <span class="total-value">{{ totals?.sessions || 0 }}</span>
+            <span class="total-value">{{ usageStore.totals?.sessions || 0 }}</span>
             <span class="total-label">会话数</span>
           </div>
         </div>
       </div>
-      
+
       <!-- 今日统计 -->
       <div class="today-section" v-if="todayStats">
         <div class="section-title">
@@ -97,7 +98,7 @@
           </div>
         </div>
       </div>
-      
+
       <!-- 趋势图表 -->
       <div class="chart-section" v-if="recentDays.length > 0">
         <div class="section-title">
@@ -113,67 +114,38 @@
 </template>
 
 <script setup>
-import { onMounted, computed } from 'vue'
-import { useTokenStatsStore } from '../../stores/tokenStats'
+import { computed, onMounted } from 'vue'
+import { useUsageStore } from '../../stores/usage'
+import { formatTokens, sessionTotalTokens } from '../../utils/usageAgg'
 import { Refresh } from '@element-plus/icons-vue'
 import TokenChart from './TokenChart.vue'
 
-const tokenStatsStore = useTokenStatsStore()
+const usageStore = useUsageStore()
 
-// Getters
-const statsLoading = computed(() => tokenStatsStore.statsLoading)
-const statsError = computed(() => tokenStatsStore.statsError)
-const totals = computed(() => tokenStatsStore.totals)
-const currentSession = computed(() => tokenStatsStore.currentSession)
-const currentSessionUsage = computed(() => tokenStatsStore.currentSessionUsage)
-const monthlyTokens = computed(() => tokenStatsStore.monthlyTokens)
-const todayStats = computed(() => tokenStatsStore.todayStats)
-const recentDays = computed(() => tokenStatsStore.recentDays)
+// 最近会话及其 Token 占近 7 天总量的比例（无上下文窗口数据，改用占比口径）
+const latestSession = computed(() => usageStore.latestSession)
+const latestUsage = computed(() => {
+  const session = latestSession.value
+  if (!session) return null
+  const used = sessionTotalTokens(session)
+  const total = usageStore.recentDays.reduce((sum, d) => sum + d.totalTokens, 0)
+  return {
+    used,
+    total,
+    percent: total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0,
+    model: session.model?.id || '-'
+  }
+})
 
-// Methods
-const refresh = () => tokenStatsStore.refresh()
+// 今日聚合
+const todayStats = computed(() => usageStore.today)
+// 全量 Token 总和（服务端口径）
+const totalTokens = computed(() => usageStore.totalTokens)
+// 最近 7 天趋势（升序）
+const recentDays = computed(() => usageStore.recentDays)
 
-// 获取会话显示名称
-function getSessionDisplayName(key) {
-  if (!key) return '未知会话'
-  
-  // key 格式: agent:main:channel:type:id 或 agent:main:main
-  const parts = key.split(':')
-  
-  if (parts.length === 3 && parts[2] === 'main') {
-    return '本地调试会话'
-  }
-  
-  // 提取渠道和类型
-  const channel = parts[2] || ''
-  const chatType = parts[3] || ''
-  
-  if (channel === 'openclaw-weixin') {
-    return '微信会话'
-  }
-  if (channel === 'feishu') {
-    return chatType === 'direct' ? '飞书私聊' : '飞书群聊'
-  }
-  if (channel === 'telegram') {
-    return 'Telegram'
-  }
-  
-  // 截取最后一段作为短名称
-  const lastPart = parts[parts.length - 1]
-  if (lastPart && lastPart.length > 20) {
-    return lastPart.substring(0, 20) + '...'
-  }
-  
-  return lastPart || key
-}
-
-// Token 数量格式化
-function formatTokens(num) {
-  if (!num) return '0'
-  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`
-  return num.toString()
-}
+// 刷新数据
+const refresh = () => usageStore.loadUsage()
 
 // 进度条颜色
 function getProgressColor(percent) {
@@ -183,8 +155,11 @@ function getProgressColor(percent) {
 }
 
 onMounted(() => {
-  tokenStatsStore.initialize()
+  usageStore.loadUsage()
 })
+
+// 暴露刷新方法供父组件自动刷新调用
+defineExpose({ refresh })
 </script>
 
 <style scoped>
@@ -241,7 +216,7 @@ onMounted(() => {
   gap: 16px;
 }
 
-/* 当前会话 */
+/* 最近会话 */
 .current-session {
   padding: 12px;
   background: #f9fafb;

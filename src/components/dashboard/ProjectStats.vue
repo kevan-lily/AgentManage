@@ -1,5 +1,5 @@
 <template>
-  <el-card class="project-stats-card" @click="goToProjectList">
+  <el-card class="project-stats-card">
     <template #header>
       <div class="card-header">
         <div class="header-left">
@@ -7,131 +7,101 @@
           <span class="header-title">项目概览</span>
         </div>
         <div class="header-right">
-          <span class="project-count">{{ projects.length }} 个项目</span>
-          <el-button text size="small" @click.stop="loadProjects" :loading="loading">
+          <span class="project-count">{{ projects.length }} 个目录</span>
+          <el-button text size="small" @click="loadProjects" :loading="loading">
             <el-icon><Refresh /></el-icon>
           </el-button>
         </div>
       </div>
     </template>
-    
-    <div v-if="!openclawStore.loaded" class="empty-state">
-      <el-empty description="请先加载配置" :image-size="80" />
+
+    <!-- 用量数据不可用占位 -->
+    <div v-if="usageStore.unavailable" class="empty-state">
+      <el-empty description="用量数据不可用" :image-size="80" />
     </div>
-    
-    <div v-else-if="projects.length === 0" class="empty-state" @click.stop>
-      <el-empty description="暂无项目配置" :image-size="80">
-        <el-button type="primary" size="small" @click="goToProject">创建项目</el-button>
-      </el-empty>
+
+    <div v-else-if="projects.length === 0" class="empty-state">
+      <el-empty :description="loading ? '加载中…' : '暂无会话记录'" :image-size="80" />
     </div>
-    
-    <div v-else class="stats-content" @click.stop>
-      <!-- 项目卡片列表 -->
+
+    <div v-else class="stats-content">
+      <!-- 目录卡片列表（按最近活跃排序） -->
       <div class="project-list">
-        <div 
-          v-for="project in projects" 
-          :key="project.name"
+        <div
+          v-for="project in projects"
+          :key="project.directory"
           class="project-card"
-          @click.stop="openProject(project)"
         >
           <div class="project-header">
             <span class="project-icon">{{ getProjectIcon(project) }}</span>
             <div class="project-info">
-              <div class="project-name">{{ project.name }}</div>
+              <div class="project-name" :title="project.directory">{{ dirName(project.directory) }}</div>
               <div class="project-meta">
-                <el-tag v-if="project.branch" size="small" type="success">
-                  {{ project.branch }}
-                </el-tag>
-                <span v-if="project.techStack" class="tech-text">{{ project.techStack }}</span>
+                <el-tag size="small" type="info">{{ project.sessions }} 个会话</el-tag>
+                <span class="tech-text">{{ formatTokens(project.tokens) }} tokens</span>
               </div>
             </div>
-            <el-icon class="arrow-icon"><ArrowRight /></el-icon>
+            <span class="last-active">{{ formatLastActive(project.lastActive) }}</span>
           </div>
-          <div class="project-desc" v-if="project.description">
-            {{ truncateDesc(project.description) }}
+          <div class="project-desc">
+            {{ project.directory }}
           </div>
         </div>
-      </div>
-      
-      <!-- 添加项目按钮 -->
-      <div class="add-project-btn" @click.stop="goToProject">
-        <el-icon><Plus /></el-icon>
-        <span>添加新项目</span>
       </div>
     </div>
   </el-card>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { useOpenClawStore } from '../../stores/openclaw'
-import { Refresh, ArrowRight, Plus } from '@element-plus/icons-vue'
+import { computed, onMounted } from 'vue'
+import { useUsageStore } from '../../stores/usage'
+import { formatTokens } from '../../utils/usageAgg'
+import { Refresh } from '@element-plus/icons-vue'
 
-const router = useRouter()
-const openclawStore = useOpenClawStore()
-
-const projects = ref([])
-const loading = ref(false)
-
-// 截断描述
-function truncateDesc(desc) {
-  if (!desc) return ''
-  return desc.length > 50 ? desc.substring(0, 50) + '...' : desc
-}
-
-// 获取项目图标
-function getProjectIcon(project) {
-  if (project.techStack) {
-    const techs = project.techStack.split(',').map(t => t.trim().toLowerCase())
-    if (techs.some(t => t.includes('java'))) return '☕'
-    if (techs.some(t => t.includes('vue'))) return '💚'
-    if (techs.some(t => t.includes('python'))) return '🐍'
-    if (techs.some(t => t.includes('go'))) return '🔵'
-    if (techs.some(t => t.includes('react'))) return '⚛️'
-  }
-  return project.branch ? '🌿' : '📁'
-}
-
-// 加载项目列表
-async function loadProjects() {
-  if (!openclawStore.loaded) return
-  
-  loading.value = true
-  try {
-    const data = await openclawStore.loadProjectConfigs()
-    projects.value = data || []
-  } catch (e) {
-    console.error('Failed to load projects:', e)
-  } finally {
-    loading.value = false
-  }
-}
-
-// 跳转到项目列表（创建项目按钮）
-function goToProject() {
-  router.push('/project')
-}
-
-// 打开项目详情
-function openProject(project) {
-  router.push(`/project/${project.name}`)
-}
+const usageStore = useUsageStore()
+const loading = computed(() => usageStore.loading)
 
 onMounted(() => {
-  loadProjects()
+  usageStore.loadUsage()
 })
 
-// 暴露加载方法供父组件调用
-defineExpose({
-  loadProjects
-})
+// 按目录聚合：取目录名最后一段做显示名
+const projects = computed(() => usageStore.byProject)
+
+// 目录显示名：路径最后一段
+function dirName(directory) {
+  const parts = (directory || '').split('/').filter(Boolean)
+  return parts[parts.length - 1] || directory
+}
+
+// 项目图标：非用户目录显示工作台图标，家目录下的显示文件夹
+function getProjectIcon(project) {
+  const name = project.directory || ''
+  return name.includes('Desktop') || name.includes('WorkStation') ? '🌿' : '📁'
+}
+
+// 最后活跃时间（当天显示时:分，否则显示月/日）
+function formatLastActive(ts) {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const now = new Date()
+  if (d.toDateString() === now.toDateString()) {
+    return `今天 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+  return `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+// 刷新（数据在 store，供父组件自动刷新调用）
+function loadProjects() {
+  return usageStore.loadUsage()
+}
+
+defineExpose({ loadProjects })
 </script>
 
 <style scoped>
 .project-stats-card {
   height: 100%;
-  cursor: pointer;
   transition: all 0.3s;
 }
 
@@ -189,7 +159,7 @@ defineExpose({
   gap: 12px;
 }
 
-/* 项目卡片列表 */
+/* 目录卡片列表 */
 .project-list {
   display: flex;
   flex-direction: column;
@@ -216,14 +186,12 @@ defineExpose({
   background: #f9fafb;
   border: 1px solid #e5e7eb;
   border-radius: 10px;
-  cursor: pointer;
   transition: all 0.2s;
 }
 
 .project-card:hover {
   background: #f3f4f6;
   border-color: #3b82f6;
-  transform: translateX(4px);
 }
 
 .project-header {
@@ -261,9 +229,9 @@ defineExpose({
   color: #6b7280;
 }
 
-.arrow-icon {
+.last-active {
+  font-size: 11px;
   color: #9ca3af;
-  font-size: 16px;
   flex-shrink: 0;
 }
 
@@ -273,33 +241,15 @@ defineExpose({
   color: #6b7280;
   line-height: 1.5;
   padding-left: 34px;
-}
-
-/* 添加项目按钮 */
-.add-project-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 12px;
-  border: 2px dashed #d1d5db;
-  border-radius: 10px;
-  color: #6b7280;
-  font-size: 14px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.add-project-btn:hover {
-  border-color: #3b82f6;
-  color: #3b82f6;
-  background: #eff6ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 响应式 */
 @media (max-width: 768px) {
-  .stats-grid {
-    grid-template-columns: 1fr;
+  .project-list {
+    max-height: none;
   }
 }
 </style>

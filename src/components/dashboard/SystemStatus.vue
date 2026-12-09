@@ -2,71 +2,73 @@
   <el-card class="system-status-card">
     <template #header>
       <div class="card-header">
-        <span class="header-icon" :class="gatewayStatusClass">●</span>
+        <span class="header-icon" :class="serviceStatusClass">●</span>
         <span class="header-title">系统状态</span>
         <el-button text size="small" @click="refreshStatus" :loading="loading">
           <el-icon><Refresh /></el-icon>
         </el-button>
       </div>
     </template>
-    
+
     <div class="status-grid" v-loading="loading">
-      <!-- Gateway 状态 -->
+      <!-- 服务状态 -->
       <div class="status-item">
-        <div class="status-icon" :class="gatewayStatusClass">
-          {{ status.gateway === 'running' ? '●' : '○' }}
+        <div class="status-icon" :class="serviceStatusClass">
+          {{ connectionStore.isConnected ? '●' : '○' }}
         </div>
         <div class="status-info">
-          <div class="status-label">Gateway</div>
-          <div class="status-value" :class="gatewayStatusClass">
-            {{ status.gateway === 'running' ? '运行中' : '已停止' }}
+          <div class="status-label">服务状态</div>
+          <div class="status-value" :class="serviceStatusClass">
+            {{ serviceStatusText }}
           </div>
         </div>
       </div>
-      
-      <!-- 当前模型 -->
+
+      <!-- 服务版本 -->
       <div class="status-item">
-        <div class="status-icon model">🤖</div>
+        <div class="status-icon model">🏷️</div>
         <div class="status-info">
-          <div class="status-label">当前模型</div>
-          <div class="status-value">{{ status.model || '未设置' }}</div>
+          <div class="status-label">服务版本</div>
+          <div class="status-value">{{ usageStore.info?.version || '未知' }}</div>
         </div>
       </div>
-      
+
       <!-- 活跃会话 -->
       <div class="status-item">
         <div class="status-icon session">💬</div>
         <div class="status-info">
-          <div class="status-label">活跃会话</div>
-          <div class="status-value">{{ status.activeSessions }} 个</div>
+          <div class="status-label">活跃会话（24h）</div>
+          <div class="status-value">{{ usageStore.activeCount }} 个</div>
         </div>
       </div>
-      
+
       <!-- 今日 Token -->
       <div class="status-item">
         <div class="status-icon token">📊</div>
         <div class="status-info">
-          <div class="status-label">今日请求</div>
-          <div class="status-value">{{ formatNumber(status.todayRequests) }}</div>
+          <div class="status-label">今日 Token</div>
+          <div class="status-value">{{ todayTokens }}</div>
         </div>
       </div>
     </div>
-    
-    <!-- 连接延迟 -->
-    <div class="latency-bar" v-if="status.latency">
-      <span class="latency-label">响应延迟</span>
-      <span class="latency-value" :class="latencyClass">{{ status.latency }}ms</span>
+
+    <!-- 主机信息 -->
+    <div class="host-bar" v-if="usageStore.info">
+      <span class="host-label">主机</span>
+      <span class="host-value">{{ usageStore.info.hostname }} · PID {{ usageStore.info.pid }}</span>
     </div>
-    
+
+    <!-- 连接延迟 -->
+    <div class="latency-bar" v-if="usageStore.latency !== null">
+      <span class="latency-label">响应延迟</span>
+      <span class="latency-value" :class="latencyClass">{{ usageStore.latency }}ms</span>
+    </div>
+
     <!-- 快速操作 -->
     <div class="quick-actions">
-      <el-button size="small" @click="restartGateway" :loading="restarting">
+      <el-button size="small" @click="refreshStatus" :loading="loading">
         <el-icon><RefreshRight /></el-icon>
-        重启
-      </el-button>
-      <el-button size="small" @click="viewLogs">
-        <el-icon><Document /></el-icon>
-        日志
+        刷新
       </el-button>
       <el-button size="small" @click="openConfig">
         <el-icon><Setting /></el-icon>
@@ -77,162 +79,53 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Refresh, RefreshRight, Document, Setting } from '@element-plus/icons-vue'
-import { useOpenClawStore } from '../../stores/openclaw'
-import { ElMessage } from 'element-plus'
+import { Refresh, RefreshRight, Setting } from '@element-plus/icons-vue'
+import { useUsageStore } from '../../stores/usage'
+import { useConnectionStore } from '../../stores/connection'
+import { formatTokens } from '../../utils/usageAgg'
 
 const router = useRouter()
-const store = useOpenClawStore()
+const usageStore = useUsageStore()
+const connectionStore = useConnectionStore()
 
-const loading = ref(false)
-const restarting = ref(false)
+const loading = computed(() => usageStore.loading)
 
-const status = ref({
-  gateway: 'unknown',
-  model: '',
-  activeSessions: 0,
-  todayRequests: 0,
-  latency: null
+// 今日 Token：服务端 activity 只有 steps 无按天 Token，故用最近会话按天聚合的今日值
+const todayTokens = computed(() => formatTokens(usageStore.today?.totalTokens || 0))
+
+// 服务状态样式与文案
+const serviceStatusClass = computed(() => {
+  if (connectionStore.isConnected) return 'success'
+  if (connectionStore.status === 'connecting') return 'warning'
+  return 'error'
 })
 
-// Gateway 配置
-const gatewayConfig = computed(() => {
-  if (!store.config) return null
-  return {
-    port: store.config.gateway?.port || 18789,
-    token: store.config.gateway?.auth?.token || ''
-  }
-})
-
-// Gateway 状态样式
-const gatewayStatusClass = computed(() => {
-  if (status.value.gateway === 'running') return 'success'
-  if (status.value.gateway === 'stopped') return 'error'
-  return 'warning'
+const serviceStatusText = computed(() => {
+  if (connectionStore.isConnected) return '运行中'
+  if (connectionStore.status === 'connecting') return '连接中'
+  if (connectionStore.status === 'auth_error') return '凭据错误'
+  return '未连接'
 })
 
 // 延迟样式
 const latencyClass = computed(() => {
-  const latency = status.value.latency
+  const latency = usageStore.latency
   if (!latency) return ''
   if (latency < 100) return 'fast'
   if (latency < 300) return 'normal'
   return 'slow'
 })
 
-// 检查 Gateway 状态
-async function checkGatewayStatus() {
-  if (!gatewayConfig.value) return
-  
-  const startTime = Date.now()
-  
-  try {
-    const response = await fetch(`http://localhost:${gatewayConfig.value.port}/health`, {
-      method: 'GET',
-      signal: AbortSignal.timeout(3000)
-    })
-    
-    if (response.ok) {
-      status.value.gateway = 'running'
-      status.value.latency = Date.now() - startTime
-    } else {
-      status.value.gateway = 'stopped'
-      status.value.latency = null
-    }
-  } catch (err) {
-    status.value.gateway = 'stopped'
-    status.value.latency = null
-  }
-}
-
-// 获取活跃会话数（从 Gateway 日志统计）
-async function getActiveSessions() {
-  try {
-    // 这里可以通过分析日志文件或调用 Gateway API 获取
-    // 暂时从日志文件统计今天的请求数
-    const today = new Date().toISOString().split('T')[0]
-    
-    // 读取今天的日志，统计唯一会话
-    // 由于浏览器限制，这里使用模拟数据
-    // 实际应该通过后端 API 获取
-    
-    // 模拟：基于最近日志条数估算
-    status.value.activeSessions = Math.floor(Math.random() * 5) + 1
-    status.value.todayRequests = Math.floor(Math.random() * 50) + 10
-  } catch (err) {
-    console.warn('获取会话统计失败:', err)
-  }
-}
-
-// 刷新状态
+// 刷新状态（用量 store 同时拉取 info 与延迟）
 async function refreshStatus() {
-  loading.value = true
-  
-  try {
-    // 1. 检查 Gateway 状态
-    await checkGatewayStatus()
-    
-    // 2. 从 store 获取模型配置
-    if (store.loaded) {
-      status.value.model = store.defaultModel || '未设置'
-    }
-    
-    // 3. 获取会话统计
-    await getActiveSessions()
-    
-  } catch (err) {
-    console.error('获取系统状态失败:', err)
-  } finally {
-    loading.value = false
-  }
+  await usageStore.loadUsage()
 }
 
-// 重启 Gateway
-async function restartGateway() {
-  restarting.value = true
-  
-  try {
-    // 调用系统命令重启 Gateway
-    // 由于浏览器限制，这里需要通过后端代理
-    ElMessage.info('正在重启 Gateway...')
-    
-    // 模拟重启
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    
-    // 重新检查状态
-    await refreshStatus()
-    
-    if (status.value.gateway === 'running') {
-      ElMessage.success('Gateway 重启成功')
-    } else {
-      ElMessage.warning('Gateway 重启后仍未响应')
-    }
-  } catch (err) {
-    ElMessage.error('重启失败: ' + err.message)
-  } finally {
-    restarting.value = false
-  }
-}
-
-// 查看日志
-function viewLogs() {
-  // 打开日志查看器（可以跳转到专门的日志页面）
-  ElMessage.info('日志功能开发中...')
-}
-
-// 打开配置
+// 打开配置页
 function openConfig() {
   router.push('/config-basic')
-}
-
-// 格式化数字
-function formatNumber(num) {
-  if (!num) return '0'
-  if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M'
-  if (num >= 1000) return (num / 1000).toFixed(1) + 'K'
-  return num.toString()
 }
 
 // 自动刷新
@@ -366,6 +259,30 @@ onUnmounted(() => {
 
 .status-value.error {
   color: #ef4444;
+}
+
+/* 主机信息 */
+.host-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: #f9fafb;
+  border-radius: 6px;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+
+.host-label {
+  color: #9ca3af;
+}
+
+.host-value {
+  color: #374151;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 延迟条 */

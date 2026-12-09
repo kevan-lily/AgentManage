@@ -3,100 +3,100 @@
     <template #header>
       <div class="card-header">
         <span class="header-icon">📊</span>
-        <span class="header-title">今日任务统计</span>
+        <span class="header-title">今日会话统计</span>
         <span class="progress-badge" :class="progressClass">{{ progressPercent }}%</span>
       </div>
     </template>
-    
-    <div class="stats-container">
-      <!-- 左侧：已完成 -->
-      <div class="stat-box completed">
-        <div class="stat-header">
-          <span class="stat-icon">✅</span>
-          <span class="stat-label">已完成</span>
-          <span class="stat-count">{{ stats.completed }}</span>
+
+    <!-- 用量数据不可用占位 -->
+    <div v-if="usageStore.unavailable" class="empty-hint">
+      用量数据不可用
+    </div>
+
+    <template v-else>
+      <div class="stats-container">
+        <!-- 左侧：成功会话 -->
+        <div class="stat-box completed">
+          <div class="stat-header">
+            <span class="stat-icon">✅</span>
+            <span class="stat-label">成功会话</span>
+            <span class="stat-count">{{ succeeded.length }}</span>
+          </div>
+          <div class="session-list" v-if="succeeded.length > 0">
+            <div class="session-item" v-for="s in succeeded" :key="s.id">
+              <el-icon class="done-icon"><Select /></el-icon>
+              <span class="session-text">{{ s.title || '未命名会话' }}</span>
+              <span class="session-time" v-if="s.time?.updated">{{ formatTime(s.time.updated) }}</span>
+            </div>
+          </div>
+          <div class="empty-hint" v-else>今日暂无成功会话</div>
         </div>
-        <div class="stat-tasks" v-if="completedTasks.length > 0">
-          <div class="task-item" v-for="task in completedTasks" :key="task.id">
-            <el-checkbox :model-value="true" disabled size="small" />
-            <span class="task-text">{{ task.title }}</span>
-            <span class="task-time" v-if="task.startTime">{{ task.startTime }}</span>
+
+        <!-- 右侧：失败/中断 -->
+        <div class="stat-box pending">
+          <div class="stat-header">
+            <span class="stat-icon">⚠️</span>
+            <span class="stat-label">失败 / 中断</span>
+            <span class="stat-count">{{ problems.length }}</span>
+          </div>
+          <div class="session-list" v-if="problems.length > 0">
+            <div class="session-item" v-for="s in problems" :key="s.id">
+              <el-icon class="problem-icon"><WarningFilled /></el-icon>
+              <span class="session-text">{{ s.title || '未命名会话' }}</span>
+              <el-tag size="small" :type="s.outcome === 'failed' ? 'danger' : 'warning'" class="outcome-tag">
+                {{ s.outcome === 'failed' ? '失败' : '中断' }}
+              </el-tag>
+            </div>
+          </div>
+          <div class="empty-hint" v-else>
+            <template v-if="succeeded.length > 0">🎉 今日全部成功！</template>
+            <template v-else>今日暂无会话</template>
           </div>
         </div>
-        <div class="empty-hint" v-else>暂无已完成任务</div>
       </div>
-      
-      <!-- 右侧：待处理 -->
-      <div class="stat-box pending">
-        <div class="stat-header">
-          <span class="stat-icon">📋</span>
-          <span class="stat-label">待处理</span>
-          <span class="stat-count">{{ stats.pending }}</span>
-        </div>
-        <div class="stat-tasks" v-if="pendingTasks.length > 0">
-          <div class="task-item" v-for="task in pendingTasks" :key="task.id">
-            <el-checkbox disabled size="small" />
-            <span class="task-text">{{ task.title }}</span>
-          </div>
-        </div>
-        <div class="empty-hint" v-else>
-          <template v-if="stats.completed > 0">🎉 任务全部完成！</template>
-          <template v-else>暂无待办任务</template>
-        </div>
+
+      <!-- 底部进度条：成功率 -->
+      <div class="progress-section">
+        <el-progress
+          :percentage="progressPercent"
+          :stroke-width="10"
+          :color="progressColor"
+        >
+          <template #default="{ percentage }">
+            <span class="progress-text">成功率 {{ percentage }}%</span>
+          </template>
+        </el-progress>
       </div>
-    </div>
-    
-    <!-- 底部进度条 -->
-    <div class="progress-section">
-      <el-progress 
-        :percentage="progressPercent" 
-        :stroke-width="10"
-        :color="progressColor"
-      >
-        <template #default="{ percentage }">
-          <span class="progress-text">总进度 {{ percentage }}%</span>
-        </template>
-      </el-progress>
-    </div>
+    </template>
   </el-card>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { computed, onMounted } from 'vue'
+import { useUsageStore } from '../../stores/usage'
+import { sessionsOfDay, localDate } from '../../utils/usageAgg'
+import { Select, WarningFilled } from '@element-plus/icons-vue'
 
-const openclawStore = useOpenClawStore()
+const usageStore = useUsageStore()
 
-// 从 memory 文件解析今日任务
-const todayTasks = computed(() => {
-  const today = new Date().toISOString().split('T')[0]
-  const memoryFiles = openclawStore.workspaceFiles?.memory || {}
-  const todayContent = memoryFiles[`${today}.md`]
-  if (!todayContent) return []
-  return parseTasks(todayContent)
+onMounted(() => {
+  usageStore.loadUsage()
 })
 
-// 统计数据
-const stats = computed(() => {
-  const completed = todayTasks.value.filter(t => t.completed).length
-  const pending = todayTasks.value.filter(t => !t.completed).length
-  return { completed, pending, total: todayTasks.value.length }
-})
+// 今日会话（更新时间倒序）
+const todaySessions = computed(() => sessionsOfDay(usageStore.sessions, localDate(Date.now())))
 
-// 已完成任务
-const completedTasks = computed(() => 
-  todayTasks.value.filter(t => t.completed)
-)
+// 成功会话（outcome 缺失视为未标注，不计入失败）
+const succeeded = computed(() => todaySessions.value.filter(s => s.outcome === 'succeeded' || !s.outcome))
 
-// 待办任务
-const pendingTasks = computed(() => 
-  todayTasks.value.filter(t => !t.completed)
-)
+// 失败与中断会话
+const problems = computed(() => todaySessions.value.filter(s => s.outcome === 'failed' || s.outcome === 'interrupted'))
 
-// 进度百分比
+// 成功率（无会话时 0%）
 const progressPercent = computed(() => {
-  if (stats.value.total === 0) return 0
-  return Math.round((stats.value.completed / stats.value.total) * 100)
+  const total = todaySessions.value.length
+  if (total === 0) return 0
+  return Math.round((succeeded.value.length / total) * 100)
 })
 
 // 进度条颜色
@@ -113,43 +113,18 @@ const progressClass = computed(() => {
   return 'danger'
 })
 
-// 解析任务
-function parseTasks(content) {
-  const lines = content.split('\n')
-  const tasks = []
-  let taskIndex = 0
-  
-  lines.forEach(line => {
-    const trimmed = line.trim()
-    if (trimmed.startsWith('- [ ]') || trimmed.startsWith('- [x]')) {
-      const isCompleted = trimmed.startsWith('- [x]')
-      const rawTitle = trimmed.replace(/- \[[x ]\]\s*/, '')
-      const parsed = parseTimeFromTitle(rawTitle)
-      
-      taskIndex++
-      tasks.push({
-        id: taskIndex,
-        title: parsed.title,
-        completed: isCompleted,
-        startTime: parsed.startTime
-      })
-    }
-  })
-  return tasks
+// 时间戳 → 时:分
+function formatTime(ts) {
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-// 解析时间
-function parseTimeFromTitle(title) {
-  const timeRangeMatch = title.match(/^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s+(.+)$/)
-  const timeMatch = title.match(/^(\d{1,2}:\d{2})\s+(.+)$/)
-  
-  if (timeRangeMatch) {
-    return { startTime: timeRangeMatch[1], title: timeRangeMatch[3] }
-  } else if (timeMatch) {
-    return { startTime: timeMatch[1], title: timeMatch[2] }
-  }
-  return { startTime: null, title }
+// 暴露加载方法供父组件自动刷新调用（数据在 store，父组件刷新 store 即可）
+function loadData() {
+  return usageStore.loadUsage()
 }
+
+defineExpose({ loadData })
 </script>
 
 <style scoped>
@@ -252,8 +227,8 @@ function parseTimeFromTitle(title) {
   color: #d97706;
 }
 
-/* 任务列表 */
-.stat-tasks {
+/* 会话列表 */
+.session-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -261,7 +236,7 @@ function parseTimeFromTitle(title) {
   overflow-y: auto;
 }
 
-.task-item {
+.session-item {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -271,11 +246,19 @@ function parseTimeFromTitle(title) {
   transition: background 0.2s;
 }
 
-.task-item:hover {
+.session-item:hover {
   background: rgba(255, 255, 255, 0.9);
 }
 
-.task-text {
+.done-icon {
+  color: #10b981;
+}
+
+.problem-icon {
+  color: #f59e0b;
+}
+
+.session-text {
   flex: 1;
   font-size: 13px;
   color: #374151;
@@ -284,13 +267,17 @@ function parseTimeFromTitle(title) {
   white-space: nowrap;
 }
 
-.task-time {
+.session-time {
   font-size: 11px;
   color: #9ca3af;
   font-family: 'SF Mono', monospace;
   background: rgba(0, 0, 0, 0.05);
   padding: 2px 6px;
   border-radius: 4px;
+}
+
+.outcome-tag {
+  flex-shrink: 0;
 }
 
 .empty-hint {
@@ -313,15 +300,15 @@ function parseTimeFromTitle(title) {
 }
 
 /* 滚动条样式 */
-.stat-tasks::-webkit-scrollbar {
+.session-list::-webkit-scrollbar {
   width: 4px;
 }
 
-.stat-tasks::-webkit-scrollbar-track {
+.session-list::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.stat-tasks::-webkit-scrollbar-thumb {
+.session-list::-webkit-scrollbar-thumb {
   background: rgba(0, 0, 0, 0.1);
   border-radius: 2px;
 }
