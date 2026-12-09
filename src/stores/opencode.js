@@ -143,6 +143,64 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadSkills()
   }
 
+  // ===== 记忆与笔记数据链：插件 memory.* / notes.*（自管理目录 ~/.config/opencode/amui/）=====
+
+  // 长期记忆原文（amui/memory/MEMORY.md；文件缺失时为空串，属新建态而非错误）
+  const memoryText = ref('')
+  // 长期记忆文件是否存在（false 为新建态）
+  const memoryExists = ref(false)
+
+  // 读长期记忆（目录或文件缺失视为空数据，不报错）
+  async function loadMemory() {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.memoryRead()
+    memoryText.value = res.text
+    memoryExists.value = res.exists
+    return res
+  }
+
+  // 保存长期记忆（固定文件覆盖写）
+  async function saveMemory(text) {
+    const rpc = await getAmuiRpc()
+    await rpc.memoryWrite(text)
+    memoryText.value = text
+    memoryExists.value = true
+  }
+
+  // 每日笔记列表（notes.list 的 [{ date, title }]，按日期倒序）
+  const notesList = ref([])
+  // 笔记列表是否已成功加载过一次
+  const notesLoaded = ref(false)
+
+  // 加载每日笔记列表（目录缺失时插件返回空数组，即空数据新建态）
+  async function loadNotes() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const rpc = await getAmuiRpc()
+    notesList.value = await rpc.notesList()
+    notesLoaded.value = true
+    return notesList.value
+  }
+
+  // 读单篇笔记内容（按需拉取，不在 store 缓存全量正文）
+  async function readNote(date) {
+    const rpc = await getAmuiRpc()
+    return rpc.notesRead(date)
+  }
+
+  // 保存笔记；成功后重拉列表（首个 h1 标题可能变化），保持快照一致
+  async function saveNote(date, text) {
+    const rpc = await getAmuiRpc()
+    await rpc.notesWrite(date, text)
+    await loadNotes()
+  }
+
+  // 搜索每日笔记（子串匹配，snippet 含命中点前后 80 字符，limit 缺省 20）
+  async function searchNotes(query, limit) {
+    const rpc = await getAmuiRpc()
+    return rpc.notesSearch(query, limit)
+  }
+
   return {
     configText,
     configExists,
@@ -162,6 +220,16 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loadSkills,
     upsertSkill,
     removeSkill,
-    importSkillFile
+    importSkillFile,
+    memoryText,
+    memoryExists,
+    loadMemory,
+    saveMemory,
+    notesList,
+    notesLoaded,
+    loadNotes,
+    readNote,
+    saveNote,
+    searchNotes
   }
 })

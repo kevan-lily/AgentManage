@@ -48,11 +48,12 @@
       </el-col>
     </el-row>
 
-    <el-card shadow="never" class="main-card">
+    <el-card shadow="never" class="main-card" v-loading="loading">
       <template #header>
         <div class="card-header">
           <div class="header-left">
             <span class="title">📅 每日笔记</span>
+            <span class="location-hint">存放于 ~/.config/opencode/amui/notes/</span>
             <el-tag v-if="filteredNotes.length !== sortedNotes.length" type="info" size="small">
               筛选: {{ filteredNotes.length }} / {{ sortedNotes.length }}
             </el-tag>
@@ -183,7 +184,7 @@
             </template>
           </el-table-column>
           
-          <el-table-column label="操作" width="200" fixed="right">
+          <el-table-column label="操作" width="160" fixed="right">
             <template #default="{ row }">
               <el-button-group>
                 <el-button size="small" @click="viewNote(row)" title="查看">
@@ -194,9 +195,6 @@
                 </el-button>
                 <el-button size="small" @click="copyContent(row)" title="复制内容">
                   <el-icon><CopyDocument /></el-icon>
-                </el-button>
-                <el-button size="small" type="danger" @click="confirmDelete(row.filename)" title="删除">
-                  <el-icon><Delete /></el-icon>
                 </el-button>
               </el-button-group>
             </template>
@@ -209,7 +207,7 @@
         <div class="card-grid">
           <el-card 
             v-for="note in filteredNotes" 
-            :key="note.filename" 
+            :key="note.date" 
             class="note-card"
             shadow="hover"
             @click="viewNote(note)"
@@ -311,17 +309,19 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ref, computed, watch, nextTick, onMounted } from 'vue'
+import { useOpenCodeStore } from '../../stores/opencode.js'
+import { ElMessage } from 'element-plus'
 import { marked } from 'marked'
 import { 
-  Search, Plus, Close, Calendar, Document, Edit, Delete, View, 
+  Search, Plus, Close, Calendar, Document, Edit, View, 
   CopyDocument, ChatLineSquare, TrendCharts, Tickets, Check,
   Grid, List
 } from '@element-plus/icons-vue'
 
-const store = useOpenClawStore()
+// 数据源：OpenCode 插件 RPC（notes.list / notes.read / notes.write），
+// 文件为 ~/.config/opencode/amui/notes/YYYY-MM-DD.md
+const store = useOpenCodeStore()
 
 // 视图模式
 const viewMode = ref('table') // table | card
@@ -339,28 +339,60 @@ const editContent = ref('')
 const previewRef = ref(null)
 const scrollToTag = ref(null)
 
-// 计算所有笔记
+// 首屏加载中标记（列表 + 全部正文并行拉取）
+const loading = ref(false)
+
+// 笔记正文缓存：date → content（列表加载后并行拉取，保存后按篇更新）
+const contentMap = ref({})
+
+// 计算所有笔记：列表来自插件 notes.list（已是日期倒序），正文从 contentMap 补充统计字段
 const sortedNotes = computed(() => {
-  const notes = Object.entries(store.dailyNotes || {}).map(([filename, content]) => ({
-    filename,
-    date: filename.replace('.md', ''),
-    tags: extractTags(content),
-    preview: getPreview(content),
-    size: formatSize(content?.length || 0),
-    words: countWords(content),
-    lines: content?.split('\n').length || 0,
-    content
-  }))
-  return notes.sort((a, b) => new Date(b.date) - new Date(a.date))
+  const notes = (store.notesList || []).map(({ date, title }) => {
+    const content = contentMap.value[date] ?? ''
+    return {
+      date,
+      title,
+      tags: extractTags(content),
+      preview: getPreview(content),
+      size: formatSize(content.length),
+      words: countWords(content),
+      lines: content.split('\n').length,
+      content
+    }
+  })
+  return notes
 })
 
-// 筛选后的笔记
-const filteredNotes = ref([])
+// 首屏加载：拉列表后并行读全部正文（笔记为逐日小文件，本地 RPC 毫秒级）
+async function loadAll() {
+  loading.value = true
+  try {
+    const list = await store.loadNotes()
+    const results = await Promise.allSettled(
+      list.map(({ date }) => store.readNote(date))
+    )
+    const map = {}
+    list.forEach(({ date }, i) => {
+      const r = results[i]
+      if (r.status === 'fulfilled' && r.value.exists) map[date] = r.value.text
+    })
+    contentMap.value = map
+  } catch (e) {
+    ElMessage.error('笔记加载失败: ' + e.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadAll)
 
 // 是否有筛选条件
 const hasFilters = computed(() => {
   return searchQuery.value.trim() || (dateRange.value && dateRange.value.length === 2)
 })
+
+// 筛选后的笔记（本地过滤 + 排序；数据已在插件侧按日期倒序）
+const filteredNotes = ref([])
 
 // 统计数据
 const totalWords = computed(() => 
@@ -577,15 +609,13 @@ async function copyContent(note) {
   }
 }
 
-// 保存笔记
+// 保存笔记：经插件 RPC 覆盖写 amui/notes/<date>.md，成功后同步本地正文缓存
 async function saveNote() {
-  if (!currentNote.value || !store.loaded) {
-    ElMessage.warning('请先加载配置目录')
-    return
-  }
-  
+  if (!currentNote.value) return
+
   try {
-    await store.saveWorkspaceFile(`memory/${currentNote.value.filename}`, editContent.value)
+    await store.saveNote(currentNote.value.date, editContent.value)
+    contentMap.value[currentNote.value.date] = editContent.value
     editDialogVisible.value = false
     ElMessage.success('笔记已保存')
   } catch (e) {
@@ -593,33 +623,13 @@ async function saveNote() {
   }
 }
 
-// 确认删除
-function confirmDelete(filename) {
-  ElMessageBox.confirm('确定要删除这条笔记吗？此操作不可恢复。', '确认删除', {
-    confirmButtonText: '删除',
-    cancelButtonText: '取消',
-    type: 'warning'
-  }).then(() => deleteNote(filename)).catch(() => {})
-}
-
-// 删除笔记
-async function deleteNote(filename) {
-  if (!store.loaded) return
-  try {
-    await store.deleteWorkspaceFile(`memory/${filename}`)
-    ElMessage.success('笔记已删除')
-  } catch (e) {
-    ElMessage.error('删除失败: ' + e.message)
-  }
-}
-
-// 新建笔记
+// 新建（或打开当日）笔记：写入今日模板后进入编辑
 async function createNewNote() {
   const today = new Date().toISOString().slice(0, 10)
-  const filename = `${today}.md`
-  
-  if (sortedNotes.value.find(n => n.filename === filename)) {
-    editNote(sortedNotes.value.find(n => n.filename === filename))
+
+  const existed = sortedNotes.value.find(n => n.date === today)
+  if (existed) {
+    editNote(existed)
     return
   }
   
@@ -644,23 +654,19 @@ async function createNewNote() {
 ---
 _更新时间：${new Date().toLocaleString('zh-CN')}_`
   
-  if (store.loaded) {
-    try {
-      await store.saveWorkspaceFile(`memory/${filename}`, content)
-      ElMessage.success('新建笔记成功')
-      const note = sortedNotes.value.find(n => n.filename === filename)
-      if (note) editNote(note)
-    } catch (e) {
-      ElMessage.error('创建失败: ' + e.message)
-    }
-  } else {
-    ElMessage.warning('请先加载配置目录')
+  try {
+    await store.saveNote(today, content)
+    contentMap.value[today] = content
+    ElMessage.success('新建笔记成功')
+    const note = sortedNotes.value.find(n => n.date === today)
+    if (note) editNote(note)
+  } catch (e) {
+    ElMessage.error('创建失败: ' + e.message)
   }
 }
 
-// 监听变化
-watch(() => store.dailyNotes, () => filterNotes(), { deep: true, immediate: true })
-watch(() => store.loaded, (loaded) => { if (loaded) filterNotes() })
+// store 列表刷新时重算筛选视图（保存后 loadNotes 会触发）
+watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true })
 </script>
 
 <style scoped>
@@ -717,6 +723,13 @@ watch(() => store.loaded, (loaded) => { if (loaded) filterNotes() })
 /* 主卡片 */
 .main-card {
   border-radius: 12px;
+}
+
+/* 数据存放路径提示（去 OpenClaw 化） */
+.location-hint {
+  font-size: 12px;
+  color: #909399;
+  margin-left: 10px;
 }
 
 .card-header {

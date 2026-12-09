@@ -45,6 +45,18 @@ export async function getAmuiRpc() {
     // 删除技能：{ id } → { ok }；目标不存在时插件侧幂等成功
     skillsRemove: (id) => amuiCall('skills.remove', { id }),
     // 导入本地 SKILL.md：{ id, content } → { ok }；content 为前端 FileReader 读出的文件全文
-    skillsImportFile: (id, content) => amuiCall('skills.importFile', { id, content })
+    skillsImportFile: (id, content) => amuiCall('skills.importFile', { id, content }),
+    // 读长期记忆：{} → { text, exists }；固定文件 amui/memory/MEMORY.md，缺失返回 exists=false
+    memoryRead: () => amuiCall('memory.read', {}),
+    // 写长期记忆：{ text } → { ok }；固定文件覆盖写，目录缺失自动创建
+    memoryWrite: (text) => amuiCall('memory.write', { text }),
+    // 列每日笔记：{} → [{ date, title }]；按日期倒序，目录缺失返回空数组
+    notesList: () => amuiCall('notes.list', {}),
+    // 读每日笔记：{ date } → { text, exists }；date 须为 YYYY-MM-DD
+    notesRead: (date) => amuiCall('notes.read', { date }),
+    // 写每日笔记：{ date, text } → { ok }；date 须为 YYYY-MM-DD，覆盖写
+    notesWrite: (date, text) => amuiCall('notes.write', { date, text }),
+    // 搜索每日笔记：{ query, limit? } → [{ date, title, snippet }]；snippet 含命中点前后 80 字符
+    notesSearch: (query, limit) => amuiCall('notes.search', limit === undefined ? { query } : { query, limit })
   }
 }

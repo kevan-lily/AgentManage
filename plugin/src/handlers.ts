@@ -2,6 +2,14 @@ import type { RpcHandlers } from "@opencode/plugin/promise/rpc"
 import type { Amui } from "./rpc.ts"
 import { readConfigFile, writeConfigFile } from "./services/config.ts"
 import { readIdentityFile, writeIdentityFile } from "./services/files.ts"
+import {
+  listNotes,
+  readMemory,
+  readNote,
+  searchNotes,
+  writeMemory,
+  writeNote,
+} from "./services/notes.ts"
 import { ensureKnownSkills, importSkillFile, listSkills, removeSkill, upsertSkill } from "./services/skills.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
@@ -65,6 +73,30 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "skills.importFile": async (input) => {
       // 导入本地 SKILL.md（前端已读出全文）；content 原样落盘保持保真
       return importSkillFile(deps.configHome, input.id, input.content)
+    },
+    "memory.read": async () => {
+      // 读长期记忆（固定文件 amui/memory/MEMORY.md）；缺失返回 exists:false 新建态
+      return readMemory(deps.configHome)
+    },
+    "memory.write": async (input) => {
+      // 写长期记忆（固定文件覆盖写）；目录缺失自动 mkdir -p
+      return writeMemory(deps.configHome, input.text)
+    },
+    "notes.list": async () => {
+      // 列每日笔记（amui/notes 下 YYYY-MM-DD.md）；目录缺失返回空数组，按日期倒序
+      return listNotes(deps.configHome)
+    },
+    "notes.read": async (input) => {
+      // 读单篇笔记；date 白名单正则 + guard 兜底（越界必拒）
+      return readNote(deps.configHome, input.date)
+    },
+    "notes.write": async (input) => {
+      // 写单篇笔记（覆盖语义）；date 校验同 read
+      return writeNote(deps.configHome, input.date, input.text)
+    },
+    "notes.search": async (input) => {
+      // 搜每日笔记：子串匹配 + snippet（命中点前后各 80 字符），limit 缺省 20
+      return searchNotes(deps.configHome, input.query, input.limit)
     },
   }
 }

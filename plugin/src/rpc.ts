@@ -37,6 +37,43 @@ export function objectShape<T extends Record<string, unknown>>(
 }
 
 /**
+ * 构造一个校验「对象数组」的最小 StandardSchemaV1 校验器：
+ * 要求出参是数组，且每个元素是普通对象、fields 列出的字段类型匹配。
+ * 用于 notes.list / notes.search 这类直接返回数组的契约。
+ * 与 objectShape 同一套判定规则（"array" 用 Array.isArray 判定，其余用 typeof）。
+ */
+export function arrayShape<T extends Record<string, unknown>>(
+  fields: FieldSpec = {},
+): StandardSchemaV1<T[], T[]> {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "amui",
+      // 类型占位：仅用于 TS 类型推导（InferInput/InferOutput），运行时不读取
+      types: { input: null as unknown as T[], output: null as unknown as T[] },
+      validate: (value) => {
+        if (!Array.isArray(value)) {
+          return { issues: [{ message: "出参必须是数组" }] }
+        }
+        for (const item of value) {
+          if (typeof item !== "object" || item === null || Array.isArray(item)) {
+            return { issues: [{ message: "数组元素必须是对象" }] }
+          }
+          for (const [key, expected] of Object.entries(fields)) {
+            const actual = (item as Record<string, unknown>)[key]
+            const ok = expected === "array" ? Array.isArray(actual) : typeof actual === expected
+            if (!ok) {
+              return { issues: [{ message: `元素字段 ${key} 必须是 ${expected}` }] }
+            }
+          }
+        }
+        return { value: value as T[] }
+      },
+    },
+  }
+}
+
+/**
  * Amui 插件的 RPC 契约：管理前端与插件进程之间的唯一接口定义。
  * 前端经 POST /api/rpc/amui/<method>（或 @opencode/client 的 rpc.call）调用。
  */
@@ -101,6 +138,53 @@ export const Amui = Rpc.define({
     "skills.importFile": {
       input: objectShape<{ id: string; content: string }>({ id: "string", content: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 读长期记忆：{} → { text, exists }；固定文件 amui/memory/MEMORY.md，
+     * 目录或文件缺失返回 exists=false、text 空串（记忆页上线即空是预期，不迁移旧数据）。
+     */
+    "memory.read": {
+      input: objectShape<Record<string, never>>({}),
+      output: objectShape<{ text: string; exists: boolean }>({ text: "string", exists: "boolean" }),
+    },
+    /** 写长期记忆：{ text } → { ok }；固定文件覆盖写，目录缺失自动 mkdir -p */
+    "memory.write": {
+      input: objectShape<{ text: string }>({ text: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 列每日笔记：{} → [{ date, title }]，按日期倒序。
+     * 扫 amui/notes 下 YYYY-MM-DD.md 文件；title 取正文首个 h1 行；目录缺失返回空数组。
+     */
+    "notes.list": {
+      input: objectShape<Record<string, never>>({}),
+      output: arrayShape<{ date: string; title: string }>({ date: "string", title: "string" }),
+    },
+    /**
+     * 读每日笔记：{ date } → { text, exists }；date 校验 ^\d{4}-\d{2}-\d{2}$
+     * （防穿越第一道门），文件缺失返回 exists=false。
+     */
+    "notes.read": {
+      input: objectShape<{ date: string }>({ date: "string" }),
+      output: objectShape<{ text: string; exists: boolean }>({ text: "string", exists: "boolean" }),
+    },
+    /** 写每日笔记：{ date, text } → { ok }；date 同上校验，目录缺失自动 mkdir -p，覆盖写 */
+    "notes.write": {
+      input: objectShape<{ date: string; text: string }>({ date: "string", text: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 搜索每日笔记：{ query, limit? } → [{ date, title, snippet }]。
+     * 子串匹配（区分大小写），snippet 为命中点前后各 80 字符截取（截断侧加省略号），
+     * limit 缺省 20；limit 是可选字段，objectShape 只校验存在字段，缺省合法性由服务层保证。
+     */
+    "notes.search": {
+      input: objectShape<{ query: string; limit?: number }>({ query: "string" }),
+      output: arrayShape<{ date: string; title: string; snippet: string }>({
+        date: "string",
+        title: "string",
+        snippet: "string",
+      }),
     },
   },
   events: {},

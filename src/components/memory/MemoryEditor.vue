@@ -3,10 +3,13 @@
     <el-card>
       <template #header>
         <div class="card-header">
-          <span>📝 长期记忆 - MEMORY.md</span>
+          <div>
+            <span>📝 长期记忆 - MEMORY.md</span>
+            <div class="memory-location">记忆库（存放于 ~/.config/opencode/amui/）</div>
+          </div>
           <div>
             <el-button @click="addSection">添加分类</el-button>
-            <el-button type="primary" @click="saveMemory">保存</el-button>
+            <el-button type="primary" @click="saveMemory" :loading="saving">保存</el-button>
           </div>
         </div>
       </template>
@@ -77,16 +80,18 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
+import { useOpenCodeStore } from '../../stores/opencode.js'
 import { ElMessage } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import { marked } from 'marked'
 
-const store = useOpenClawStore()
+// 数据源：OpenCode 插件 RPC（memory.read / memory.write），文件为 amui/memory/MEMORY.md
+const store = useOpenCodeStore()
 
 const activeTab = ref('visual')
 const rawContent = ref('')
 const sections = ref([])
+const saving = ref(false)
 
 // 计算属性
 const lineCount = computed(() => {
@@ -185,16 +190,18 @@ function removeSection(index) {
   sections.value.splice(index, 1)
 }
 
-// 保存
+// 保存：经插件 RPC 覆盖写 amui/memory/MEMORY.md
 async function saveMemory() {
   const content = generateMemory()
   rawContent.value = content
-  
-  if (store.loaded) {
-    await store.saveWorkspaceFile('MEMORY.md', content)
+  saving.value = true
+  try {
+    await store.saveMemory(content)
     ElMessage.success('记忆已保存')
-  } else {
-    ElMessage.warning('请先加载配置目录')
+  } catch (e) {
+    ElMessage.error('保存失败: ' + e.message)
+  } finally {
+    saving.value = false
   }
 }
 
@@ -212,29 +219,23 @@ watch(rawContent, () => {
   }
 })
 
-// 初始化
-onMounted(() => {
-  if (store.loaded && store.memory) {
-    rawContent.value = store.memory
-    parseMemory(store.memory)
+// 初始化：从插件拉取长期记忆（目录缺失即空内容，新建态）
+onMounted(async () => {
+  try {
+    await store.loadMemory()
+  } catch (e) {
+    ElMessage.error('记忆加载失败: ' + e.message)
+    return
   }
+  rawContent.value = store.memoryText
+  parseMemory(store.memoryText)
 })
 
-// 监听 store 加载完成和 memory 变化
+// store 的记忆快照变化时（本组件外保存的场景）同步到编辑器
 watch(
-  () => store.loaded,
-  (loaded) => {
-    if (loaded && store.memory) {
-      rawContent.value = store.memory
-      parseMemory(store.memory)
-    }
-  }
-)
-
-watch(
-  () => store.memory,
+  () => store.memoryText,
   (memory) => {
-    if (memory && store.loaded) {
+    if (memory !== rawContent.value) {
       rawContent.value = memory
       parseMemory(memory)
     }
@@ -251,6 +252,13 @@ watch(
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+/* 记忆库路径提示（去 OpenClaw 化：数据存放于 OpenCode 自管理目录） */
+.memory-location {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 4px;
 }
 
 .memory-sections {
