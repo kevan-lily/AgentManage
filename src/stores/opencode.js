@@ -143,28 +143,56 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadSkills()
   }
 
-  // ===== 记忆与笔记数据链：插件 memory.* / notes.*（自管理目录 ~/.config/opencode/amui/）=====
+  // ===== 记忆与笔记数据链：OpenChamber 记忆走 chamberMemory.*（~/.config/openchamber/memory.json），
+  // 每日笔记走插件 notes.*（自管理目录 ~/.config/opencode/amui/）=====
 
-  // 长期记忆原文（amui/memory/MEMORY.md；文件缺失时为空串，属新建态而非错误）
-  const memoryText = ref('')
-  // 长期记忆文件是否存在（false 为新建态）
-  const memoryExists = ref(false)
+  // 文档树（docs.tree 的分组树：全局配置 / 接口文档 / 项目文档，白名单内真实文件）
+  const docsGroups = ref([])
+  // 文档树是否已成功加载过一次
+  const docsLoaded = ref(false)
 
-  // 读长期记忆（目录或文件缺失视为空数据，不报错）
-  async function loadMemory() {
+  // 加载文档树（根目录缺失的分组由插件侧跳过，空数组即无文档态）
+  async function loadDocs() {
     const rpc = await getAmuiRpc()
-    const res = await rpc.memoryRead()
-    memoryText.value = res.text
-    memoryExists.value = res.exists
+    const res = await rpc.docsTree()
+    docsGroups.value = res.groups
+    docsLoaded.value = true
     return res
   }
 
-  // 保存长期记忆（固定文件覆盖写）
-  async function saveMemory(text) {
+  // 读文档树内文件（rootId + 根内相对路径；超 256KB 插件侧截断标记 truncated）
+  async function readDoc(rootId, path) {
     const rpc = await getAmuiRpc()
-    await rpc.memoryWrite(text)
-    memoryText.value = text
-    memoryExists.value = true
+    return rpc.docsRead(rootId, path)
+  }
+
+  // OpenChamber 记忆条目（chamberMemory.list 的 entries，updatedAt 倒序）
+  const memoryEntries = ref([])
+  // 记忆条目是否已成功加载过一次
+  const memoryEntriesLoaded = ref(false)
+
+  // 加载 OpenChamber 记忆条目（文件缺失/损坏时插件返回空态，即新建态而非错误）
+  async function loadMemoryEntries() {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.chamberMemoryList()
+    memoryEntries.value = res.entries
+    memoryEntriesLoaded.value = true
+    return memoryEntries.value
+  }
+
+  // 保存记忆条目（无 memoryId 新建 / 有则更新）；成功后重拉列表保持快照一致
+  async function saveMemoryEntry(input) {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.chamberMemorySave(input)
+    await loadMemoryEntries()
+    return res
+  }
+
+  // 删除记忆条目；成功后重拉列表保持快照一致
+  async function deleteMemoryEntry(memoryId) {
+    const rpc = await getAmuiRpc()
+    await rpc.chamberMemoryDelete(memoryId)
+    await loadMemoryEntries()
   }
 
   // 每日笔记列表（notes.list 的 [{ date, title }]，按日期倒序）
@@ -680,10 +708,15 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     upsertSkill,
     removeSkill,
     importSkillFile,
-    memoryText,
-    memoryExists,
-    loadMemory,
-    saveMemory,
+    docsGroups,
+    docsLoaded,
+    loadDocs,
+    readDoc,
+    memoryEntries,
+    memoryEntriesLoaded,
+    loadMemoryEntries,
+    saveMemoryEntry,
+    deleteMemoryEntry,
     notesList,
     notesLoaded,
     loadNotes,

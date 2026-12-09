@@ -5,12 +5,12 @@
         <div class="card-header">
           <div>
             <span>🔍 搜索记忆与笔记</span>
-            <div class="location-hint">记忆库（存放于 ~/.config/opencode/amui/）</div>
+            <div class="location-hint">记忆库 ~/.config/openchamber/memory.json · 每日笔记 ~/.config/opencode/amui/notes/</div>
           </div>
-          <el-tag v-if="store.notesLoaded" type="success">已加载 {{ store.notesList.length }} 篇笔记</el-tag>
+          <el-tag v-if="store.memoryEntriesLoaded" type="success">已加载 {{ store.memoryEntries.length }} 条记忆</el-tag>
         </div>
       </template>
-      
+
       <el-form :inline="true" @submit.prevent="search" class="search-form">
         <el-input
           v-model="query"
@@ -27,41 +27,73 @@
           搜索
         </el-button>
       </el-form>
-      
+
       <!-- 搜索结果 -->
-      <div v-if="results.length > 0" class="results-container">
-        <div class="results-header">
-          <span>找到 <strong>{{ results.length }}</strong> 条结果</span>
-        </div>
-        
-        <div v-for="(result, index) in results" :key="index" class="result-item" @click="viewResult(result)">
-          <div class="result-meta">
-            <el-tag size="small" :type="result.kind === 'memory' ? 'primary' : 'success'">
-              {{ result.kind === 'memory' ? '长期记忆 MEMORY.md' : result.date }}
-            </el-tag>
-            <span v-if="result.kind === 'memory'" class="result-line">第 {{ result.lineNumber }} 行</span>
-            <span v-else-if="result.title" class="result-line">{{ result.title }}</span>
+      <div v-if="memoryHits.length > 0 || noteHits.length > 0" class="results-container">
+        <!-- 记忆条目命中 -->
+        <template v-if="memoryHits.length > 0">
+          <div class="group-header">
+            <span>记忆条目 · {{ memoryHits.length }} 条</span>
           </div>
-          <div class="result-content" v-html="result.kind === 'memory' ? result.highlight : result.snippetHtml"></div>
-        </div>
+          <div v-for="hit in memoryHits" :key="hit.entry.memoryId" class="result-item" @click="viewMemory(hit)">
+            <div class="result-meta">
+              <el-tag size="small" type="primary">{{ typeNameMap[hit.entry.type] ?? hit.entry.type }}</el-tag>
+              <el-tag size="small" effect="plain" :type="hit.entry.scope === 'global' ? 'danger' : 'warning'">
+                {{ scopeNameMap[hit.entry.scope] ?? hit.entry.scope }}
+              </el-tag>
+              <span class="result-title">{{ hit.entry.title }}</span>
+            </div>
+            <div class="result-content" v-html="highlightText(hit.entry.body, keyword)"></div>
+          </div>
+        </template>
+
+        <!-- 每日笔记命中 -->
+        <template v-if="noteHits.length > 0">
+          <div class="group-header">
+            <span>每日笔记 · {{ noteHits.length }} 条</span>
+          </div>
+          <div v-for="(hit, index) in noteHits" :key="'note-' + index" class="result-item" @click="viewNote(hit)">
+            <div class="result-meta">
+              <el-tag size="small" type="success">{{ hit.date }}</el-tag>
+              <span v-if="hit.title" class="result-title">{{ hit.title }}</span>
+            </div>
+            <div class="result-content" v-html="hit.snippetHtml"></div>
+          </div>
+        </template>
       </div>
-      
+
       <el-empty v-else-if="hasSearched" description="未找到匹配结果" />
-      <el-empty v-else description="输入关键词搜索长期记忆与每日笔记（精确子串匹配）" />
+      <el-empty v-else description="输入关键词，同时搜索长期记忆与每日笔记（子串匹配）" />
     </el-card>
-    
-    <!-- 查看详情对话框 -->
-    <el-dialog 
-      v-model="detailDialogVisible" 
-      :title="detailTitle"
+
+    <!-- 记忆条目详情对话框 -->
+    <el-dialog
+      v-model="memoryDialogVisible"
+      :title="currentMemory?.entry.title || '记忆详情'"
       width="70%"
       top="5vh"
     >
       <div class="detail-header">
-        <el-tag>{{ currentResult?.kind === 'memory' ? '长期记忆 MEMORY.md' : currentResult?.date }}</el-tag>
-        <span v-if="currentResult?.kind === 'memory'" class="detail-line">匹配位置：第 {{ currentResult?.lineNumber }} 行</span>
+        <el-tag size="small" type="primary">{{ typeNameMap[currentMemory?.entry.type] ?? currentMemory?.entry.type }}</el-tag>
+        <el-tag size="small" effect="plain" :type="currentMemory?.entry.scope === 'global' ? 'danger' : 'warning'">
+          {{ scopeNameMap[currentMemory?.entry.scope] ?? currentMemory?.entry.scope }}
+        </el-tag>
+        <span class="detail-line">更新于 {{ formatTime(currentMemory?.entry.updatedAt) }}</span>
       </div>
-      <div class="detail-content" v-html="detailRendered"></div>
+      <div class="detail-content detail-pre">{{ currentMemory?.entry.body }}</div>
+    </el-dialog>
+
+    <!-- 每日笔记详情对话框 -->
+    <el-dialog
+      v-model="noteDialogVisible"
+      :title="currentNoteTitle"
+      width="70%"
+      top="5vh"
+    >
+      <div class="detail-header">
+        <el-tag size="small" type="success">{{ currentNote?.date }}</el-tag>
+      </div>
+      <div class="detail-content" v-html="noteRendered"></div>
     </el-dialog>
   </div>
 </template>
@@ -73,25 +105,34 @@ import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { marked } from 'marked'
 
-// 数据源：每日笔记走插件 notes.search（服务端子串匹配 + snippet），
-// 长期记忆文件小，在 store.memoryText 上本地按行过滤
+// 数据源：OpenChamber 记忆条目走 chamberMemory.list（拉全量后前端子串过滤），
+// 每日笔记走插件 notes.search（服务端子串匹配 + snippet）。旧 MEMORY.md 按行搜索已退役
 const store = useOpenCodeStore()
 
 const query = ref('')
+const keyword = ref('')
 const searching = ref(false)
 const hasSearched = ref(false)
-const results = ref([])
-const detailDialogVisible = ref(false)
-const currentResult = ref(null)
+const memoryHits = ref([])
+const noteHits = ref([])
+const memoryDialogVisible = ref(false)
+const noteDialogVisible = ref(false)
+const currentMemory = ref(null)
+const currentNote = ref(null)
 
-const detailTitle = computed(() => {
-  if (!currentResult.value) return ''
-  return currentResult.value.kind === 'memory' ? '长期记忆 MEMORY.md' : `笔记 ${currentResult.value.date}`
+// 类型与范围的中文映射（与记忆编辑页一致）
+const typeNameMap = { fact: '事实', preference: '偏好', reference: '参考' }
+const scopeNameMap = { global: '全局', project: '项目' }
+
+const currentNoteTitle = computed(() => currentNote.value?.title || `笔记 ${currentNote.value?.date}`)
+
+const noteRendered = computed(() => {
+  return marked(currentNote.value?.text || '')
 })
 
 // 转义 HTML 特殊字符（snippet/highlight 先转义再包 <mark>，防注入）
 function escapeHtml(text) {
-  return text
+  return String(text ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -104,61 +145,58 @@ function escapeRegExp(string) {
 }
 
 // 给纯文本包上关键词高亮（先转义 HTML 再替换，保证 <mark> 是唯一新增标签）
-function highlightText(text, keyword) {
+function highlightText(text, kw) {
   const safe = escapeHtml(text)
-  const regex = new RegExp(`(${escapeRegExp(escapeHtml(keyword))})`, 'g')
+  if (!kw) return safe
+  const regex = new RegExp(`(${escapeRegExp(escapeHtml(kw))})`, 'gi')
   return safe.replace(regex, '<mark class="highlight">$1</mark>')
 }
 
-// 搜索：长期记忆本地按行过滤 + 每日笔记走插件 RPC
+// 时间格式化；字段残缺显示占位符
+function formatTime(ms) {
+  if (!ms || ms <= 0) return '—'
+  return new Date(ms).toLocaleString('zh-CN', { hour12: false })
+}
+
+// 搜索：记忆条目前端过滤 + 每日笔记服务端搜索
 async function search() {
-  if (!query.value.trim()) {
+  const kw = query.value.trim()
+  if (!kw) {
     ElMessage.warning('请输入搜索关键词')
     return
   }
-  
+
   searching.value = true
-  results.value = []
-  
+  memoryHits.value = []
+  noteHits.value = []
+
   try {
-    const keyword = query.value
-    
-    // 长期记忆：本地按行子串过滤（区分大小写，与插件子串匹配语义一致）
-    if (!store.memoryExists) {
-      // 记忆尚未加载过则拉一次（新建态为空文本，不会命中）
+    keyword.value = kw
+
+    // 记忆条目：确保已拉全量，前端对标题与正文做子串过滤（不区分大小写便于检索）
+    if (!store.memoryEntriesLoaded) {
       try {
-        await store.loadMemory()
+        await store.loadMemoryEntries()
       } catch (e) {
-        ElMessage.warning('长期记忆加载失败，仅搜索每日笔记: ' + e.message)
+        ElMessage.warning('记忆加载失败，仅搜索每日笔记: ' + e.message)
       }
     }
-    store.memoryText.split('\n').forEach((line, index) => {
-      if (line.includes(keyword)) {
-        results.value.push({
-          kind: 'memory',
-          lineNumber: index + 1,
-          highlight: highlightText(line.trim(), keyword)
-        })
-      }
-    })
-    
+    const kwLower = kw.toLowerCase()
+    memoryHits.value = store.memoryEntries
+      .filter((e) => e.title.toLowerCase().includes(kwLower) || e.body.toLowerCase().includes(kwLower))
+      .map((entry) => ({ entry }))
+
     // 每日笔记：插件服务端搜索（snippet 含命中点前后 80 字符）
-    const hits = await store.searchNotes(keyword)
-    for (const hit of hits) {
-      results.value.push({
-        kind: 'note',
-        date: hit.date,
-        title: hit.title,
-        snippetHtml: highlightText(hit.snippet, keyword)
-      })
-    }
-    
+    const hits = await store.searchNotes(kw)
+    noteHits.value = hits.map((hit) => ({
+      ...hit,
+      snippetHtml: highlightText(hit.snippet, kw)
+    }))
+
     hasSearched.value = true
-    
-    if (results.value.length === 0) {
+
+    if (memoryHits.value.length === 0 && noteHits.value.length === 0) {
       ElMessage.info('未找到匹配结果')
-    } else {
-      ElMessage.success(`找到 ${results.value.length} 条结果`)
     }
   } catch (e) {
     ElMessage.error('搜索失败: ' + e.message)
@@ -167,34 +205,27 @@ async function search() {
   }
 }
 
-// 查看结果详情：笔记按需读全文，长期记忆用已加载原文
-async function viewResult(result) {
-  currentResult.value = result
-  detailDialogVisible.value = true
-  if (result.kind === 'note' && !result.fullContent) {
-    try {
-      const res = await store.readNote(result.date)
-      result.fullContent = res.exists ? res.text : ''
-    } catch (e) {
-      result.fullContent = ''
-      ElMessage.error('笔记内容读取失败: ' + e.message)
-    }
-  }
+// 查看记忆条目详情
+function viewMemory(hit) {
+  currentMemory.value = hit
+  memoryDialogVisible.value = true
 }
 
-// 详情渲染：长期记忆用 store 原文，笔记用按需读回的全文
-const detailRendered = computed(() => {
-  if (!currentResult.value) return ''
-  const content = currentResult.value.kind === 'memory'
-    ? store.memoryText
-    : currentResult.value.fullContent || ''
-  return marked(content)
-})
+// 查看每日笔记详情（按需拉全文）
+async function viewNote(hit) {
+  try {
+    const res = await store.readNote(hit.date)
+    currentNote.value = { ...hit, text: res.exists ? res.text : '（笔记内容不存在）' }
+    noteDialogVisible.value = true
+  } catch (e) {
+    ElMessage.error('读取笔记失败: ' + e.message)
+  }
+}
 </script>
 
 <style scoped>
 .memory-search {
-  max-width: 1000px;
+  padding: 16px;
 }
 
 .card-header {
@@ -203,113 +234,97 @@ const detailRendered = computed(() => {
   align-items: center;
 }
 
-/* 记忆库路径提示 */
+.card-header > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.card-header span {
+  font-size: 16px;
+  font-weight: 600;
+}
+
 .location-hint {
   font-size: 12px;
-  color: #909399;
-  margin-top: 4px;
+  color: var(--el-text-color-secondary);
 }
 
 .search-form {
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 
 .results-container {
-  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.results-header {
-  margin-bottom: 15px;
-  color: #606266;
+.group-header {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary);
+  margin: 12px 0 6px;
 }
 
 .result-item {
-  padding: 15px;
-  border: 1px solid #e4e7ed;
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
-  margin-bottom: 12px;
+  padding: 10px 14px;
+  margin-bottom: 8px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: box-shadow 0.2s;
 }
 
 .result-item:hover {
-  background: #f5f7fa;
-  border-color: #409eff;
-  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.1);
+  box-shadow: var(--el-box-shadow-light);
 }
 
 .result-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
-.result-line {
-  font-size: 12px;
-  color: #909399;
+.result-title {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .result-content {
-  font-size: 14px;
-  color: #606266;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
   line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
+  word-break: break-word;
 }
 
-.result-content :deep(.highlight),
-.result-content :deep(mark) {
-  background: #fef3cd;
-  color: #856404;
-  padding: 2px 4px;
-  border-radius: 3px;
-  font-weight: 600;
+.result-content :deep(mark.highlight) {
+  background: var(--el-color-warning-light-7);
+  color: var(--el-color-warning-dark-2);
+  padding: 0 2px;
+  border-radius: 2px;
 }
 
 .detail-header {
   display: flex;
   align-items: center;
-  gap: 15px;
-  margin-bottom: 20px;
-  padding-bottom: 15px;
-  border-bottom: 1px solid #eee;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .detail-line {
-  color: #909399;
-  font-size: 14px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .detail-content {
-  padding: 20px;
-  background: #fafafa;
-  border-radius: 8px;
-  max-height: 60vh;
-  overflow-y: auto;
+  font-size: 14px;
+  line-height: 1.7;
+  word-break: break-word;
 }
 
-.detail-content :deep(h1),
-.detail-content :deep(h2),
-.detail-content :deep(h3) {
-  margin-top: 20px;
-}
-
-.detail-content :deep(h1) {
-  font-size: 22px;
-  border-bottom: 1px solid #eee;
-  padding-bottom: 10px;
-}
-
-.detail-content :deep(code) {
-  background: #f0f0f0;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-family: monospace;
-}
-
-.detail-content :deep(ul),
-.detail-content :deep(ol) {
-  padding-left: 20px;
+.detail-pre {
+  white-space: pre-wrap;
 }
 </style>

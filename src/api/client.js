@@ -46,10 +46,6 @@ export async function getAmuiRpc() {
     skillsRemove: (id) => amuiCall('skills.remove', { id }),
     // 导入本地 SKILL.md：{ id, content } → { ok }；content 为前端 FileReader 读出的文件全文
     skillsImportFile: (id, content) => amuiCall('skills.importFile', { id, content }),
-    // 读长期记忆：{} → { text, exists }；固定文件 amui/memory/MEMORY.md，缺失返回 exists=false
-    memoryRead: () => amuiCall('memory.read', {}),
-    // 写长期记忆：{ text } → { ok }；固定文件覆盖写，目录缺失自动创建
-    memoryWrite: (text) => amuiCall('memory.write', { text }),
     // 列每日笔记：{} → [{ date, title }]；按日期倒序，目录缺失返回空数组
     notesList: () => amuiCall('notes.list', {}),
     // 读每日笔记：{ date } → { text, exists }；date 须为 YYYY-MM-DD
@@ -58,6 +54,16 @@ export async function getAmuiRpc() {
     notesWrite: (date, text) => amuiCall('notes.write', { date, text }),
     // 搜索每日笔记：{ query, limit? } → [{ date, title, snippet }]；snippet 含命中点前后 80 字符
     notesSearch: (query, limit) => amuiCall('notes.search', limit === undefined ? { query } : { query, limit }),
+    // 列 OpenChamber 记忆条目：{ query? } → { entries }；读 ~/.config/openchamber/memory.json，updatedAt 倒序
+    chamberMemoryList: (query) => amuiCall('chamberMemory.list', query ? { query } : {}),
+    // 保存记忆条目：{ memoryId?, title, body, type, scope } → { ok, memoryId }；无 memoryId 新建
+    chamberMemorySave: (input) => amuiCall('chamberMemory.save', input),
+    // 删除记忆条目：{ memoryId } → { ok }；目标不存在时插件侧幂等成功
+    chamberMemoryDelete: (memoryId) => amuiCall('chamberMemory.delete', { memoryId }),
+    // 读文档树：{} → { groups }；白名单根分组（全局配置 / 接口文档 / 项目文档）
+    docsTree: () => amuiCall('docs.tree', {}),
+    // 读文档树内文件：{ rootId, path } → { text, exists, truncated, mtime }；超 256KB 截断
+    docsRead: (rootId, path) => amuiCall('docs.read', { rootId, path }),
     // 列文件 agent：{} → [{ name, path }]；agent|agents 两目录合并去重，目录缺失返回空数组
     agentsListFiles: () => amuiCall('agents.list.files', {}),
     // 读 agent 定义文件：{ name } → { text, exists }；name 仅限字母、数字、下划线、连字符

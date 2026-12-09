@@ -4,200 +4,180 @@
       <template #header>
         <div class="card-header">
           <div>
-            <span>📝 长期记忆 - MEMORY.md</span>
-            <div class="memory-location">记忆库（存放于 ~/.config/opencode/amui/）</div>
+            <span>📚 长期记忆（OpenChamber）</span>
+            <div class="memory-location">记忆库：~/.config/openchamber/memory.json（与 AI 助手共用）</div>
           </div>
           <div>
-            <el-button @click="addSection">添加分类</el-button>
-            <el-button type="primary" @click="saveMemory" :loading="saving">保存</el-button>
+            <el-button @click="loadEntries" :loading="loading">刷新</el-button>
+            <el-button type="primary" @click="openCreate">新建记忆</el-button>
           </div>
         </div>
       </template>
-      
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="可视化编辑" name="visual">
-          <div class="memory-sections">
-            <div 
-              v-for="(section, index) in sections" 
-              :key="index" 
-              class="memory-section"
-            >
-              <div class="section-header">
-                <el-input 
-                  v-model="section.title" 
-                  placeholder="分类名称"
-                  class="section-title"
-                >
-                  <template #prepend>
-                    <span class="section-emoji">{{ section.icon }}</span>
-                  </template>
-                </el-input>
-                <el-button 
-                  type="danger" 
-                  :icon="Delete"
-                  circle
-                  @click="removeSection(index)"
-                />
-              </div>
-              
-              <el-input
-                v-model="section.content"
-                type="textarea"
-                :rows="4"
-                placeholder="记忆内容..."
-              />
-            </div>
-            
-            <el-empty v-if="sections.length === 0" description="暂无记忆">
-              <el-button type="primary" @click="addSection">添加第一条记忆</el-button>
-            </el-empty>
-          </div>
-        </el-tab-pane>
-        
-        <el-tab-pane label="源码编辑" name="source">
-          <el-input
-            v-model="rawContent"
-            type="textarea"
-            :rows="25"
-            placeholder="直接编辑 MEMORY.md 源码..."
-            class="raw-editor"
-          />
-        </el-tab-pane>
-        
-        <el-tab-pane label="预览" name="preview">
-          <div class="preview-content" v-html="renderedContent"></div>
-        </el-tab-pane>
-      </el-tabs>
-      
-      <div class="memory-stats">
-        <el-tag>总行数: {{ lineCount }}</el-tag>
-        <el-tag type="success">分类数: {{ sections.length }}</el-tag>
-        <el-tag type="warning">字符数: {{ charCount }}</el-tag>
+
+      <!-- 统计条 -->
+      <div class="memory-stats-bar" v-if="filteredEntries.length > 0">
+        <el-tag>共 {{ entries.length }} 条记忆</el-tag>
+        <el-tag v-for="(count, type) in typeCounts" :key="type" size="small" :type="typeTagMap[type] ?? 'info'" class="stat-tag">
+          {{ typeNameMap[type] ?? type }} {{ count }}
+        </el-tag>
       </div>
+
+      <!-- 条目卡片列表：按更新时间倒序 -->
+      <div v-if="filteredEntries.length > 0" class="entry-list">
+        <div v-for="entry in filteredEntries" :key="entry.memoryId || entry.title" class="entry-card">
+          <div class="entry-header">
+            <span class="entry-title">{{ entry.title || '（无标题）' }}</span>
+            <div class="entry-badges">
+              <el-tag size="small" :type="typeTagMap[entry.type] ?? 'info'">{{ typeNameMap[entry.type] ?? entry.type }}</el-tag>
+              <el-tag size="small" :type="entry.scope === 'global' ? 'danger' : 'warning'" effect="plain">
+                {{ scopeNameMap[entry.scope] ?? entry.scope }}
+              </el-tag>
+            </div>
+          </div>
+          <div class="entry-body">{{ entry.body }}</div>
+          <div class="entry-footer">
+            <span class="entry-time">{{ formatTime(entry.updatedAt) }}</span>
+            <div class="entry-actions">
+              <el-button text size="small" type="primary" :disabled="!entry.memoryId" @click="openEdit(entry)">编辑</el-button>
+              <el-button text size="small" type="danger" :disabled="!entry.memoryId" @click="removeEntry(entry)">删除</el-button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 空态引导 -->
+      <el-empty v-else-if="!loading" description="还没有记忆条目">
+        <template #description>
+          <div class="empty-guide">
+            <p>AI 助手在协作中会自动沉淀三类记忆：</p>
+            <p><el-tag size="small" type="primary">事实</el-tag> 客观成立的事 · <el-tag size="small" type="warning">偏好</el-tag> 你的工作习惯 · <el-tag size="small" type="success">参考</el-tag> 难找的资源</p>
+            <p>也可以在这里手动维护，保存后 AI 下次会话即可读到。</p>
+          </div>
+        </template>
+        <el-button type="primary" @click="openCreate">新建第一条记忆</el-button>
+      </el-empty>
+
+      <!-- 新建/编辑对话框 -->
+      <el-dialog
+        v-model="dialogVisible"
+        :title="editingId ? '编辑记忆' : '新建记忆'"
+        width="560px"
+        destroy-on-close
+      >
+        <el-form label-width="72px">
+          <el-form-item label="标题" required>
+            <el-input v-model="form.title" placeholder="一句话说明这条记忆存的是什么" maxlength="60" show-word-limit />
+          </el-form-item>
+          <el-form-item label="类型">
+            <el-select v-model="form.type" style="width: 100%">
+              <el-option label="事实（fact）— 客观成立的事" value="fact" />
+              <el-option label="偏好（preference）— 你的工作习惯" value="preference" />
+              <el-option label="参考（reference）— 难以再次找到的资源" value="reference" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="范围">
+            <el-select v-model="form.scope" style="width: 100%">
+              <el-option label="项目（project）— 仅当前代码库" value="project" />
+              <el-option label="全局（global）— 所有项目生效" value="global" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="正文">
+            <el-input v-model="form.body" type="textarea" :rows="6" placeholder="记忆内容，建议 2000 字以内，写清楚上下文让脱离本次对话也能看懂" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="dialogVisible = false">取消</el-button>
+          <el-button type="primary" @click="submitForm" :loading="saving">保存</el-button>
+        </template>
+      </el-dialog>
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
-import { ElMessage } from 'element-plus'
-import { Delete } from '@element-plus/icons-vue'
-import { marked } from 'marked'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
-// 数据源：OpenCode 插件 RPC（memory.read / memory.write），文件为 amui/memory/MEMORY.md
+// 数据源：OpenChamber 记忆文件 ~/.config/openchamber/memory.json（与 AI 助手共用的记忆库），
+// 经插件 chamberMemory.list / save / delete 读写；旧 MEMORY.md 单文件模式已退役
 const store = useOpenCodeStore()
 
-const activeTab = ref('visual')
-const rawContent = ref('')
-const sections = ref([])
+const loading = ref(false)
 const saving = ref(false)
+const dialogVisible = ref(false)
+const editingId = ref(null)
+const form = ref({ title: '', body: '', type: 'fact', scope: 'project' })
 
-// 计算属性
-const lineCount = computed(() => {
-  return rawContent.value.split('\n').length
+// 类型与范围的中文映射（OpenChamber memory 工具语义）
+const typeNameMap = { fact: '事实', preference: '偏好', reference: '参考' }
+const scopeNameMap = { global: '全局', project: '项目' }
+const typeTagMap = { fact: 'primary', preference: 'warning', reference: 'success' }
+
+const entries = computed(() => store.memoryEntries)
+
+// 按类型统计（统计条展示）
+const typeCounts = computed(() => {
+  const counts = {}
+  for (const e of entries.value) {
+    counts[e.type] = (counts[e.type] || 0) + 1
+  }
+  return counts
 })
 
-const charCount = computed(() => {
-  return rawContent.value.length
-})
+// 列表已是 updatedAt 倒序（插件侧保证），直接展示
+const filteredEntries = computed(() => entries.value)
 
-const renderedContent = computed(() => {
-  return marked(rawContent.value)
-})
+// 时间格式化；字段残缺（0/缺省）显示占位符
+function formatTime(ms) {
+  if (!ms || ms <= 0) return '—'
+  return new Date(ms).toLocaleString('zh-CN', { hour12: false })
+}
 
-// 解析 MEMORY.md 为结构化数据
-function parseMemory(content) {
-  sections.value = []
-  const lines = content.split('\n')
-  let currentSection = null
-  let currentContent = []
-  
-  for (const line of lines) {
-    // 检测标题
-    const headerMatch = line.match(/^##\s+(.+)/)
-    if (headerMatch) {
-      // 保存前一个 section
-      if (currentSection) {
-        sections.value.push({
-          title: currentSection,
-          content: currentContent.join('\n').trim(),
-          icon: getIconForTitle(currentSection)
-        })
-      }
-      currentSection = headerMatch[1]
-      currentContent = []
-    } else if (currentSection) {
-      currentContent.push(line)
-    }
-  }
-  
-  // 保存最后一个 section
-  if (currentSection) {
-    sections.value.push({
-      title: currentSection,
-      content: currentContent.join('\n').trim(),
-      icon: getIconForTitle(currentSection)
-    })
+// 加载条目列表（服务端已按更新时间倒序）
+async function loadEntries() {
+  loading.value = true
+  try {
+    await store.loadMemoryEntries()
+  } catch (e) {
+    ElMessage.error('加载记忆失败: ' + e.message)
+  } finally {
+    loading.value = false
   }
 }
 
-// 根据标题获取图标
-function getIconForTitle(title) {
-  const iconMap = {
-    '身份信息': '🆔',
-    '用户信息': '👤',
-    '用户偏好': '⚙️',
-    '重要决策': '📌',
-    '项目': '📁',
-    '开发规范': '🏗️',
-    '其他重要信息': '📋',
-    '系统增强功能': '🔧'
+// 打开新建对话框（表单复位为默认值）
+function openCreate() {
+  editingId.value = null
+  form.value = { title: '', body: '', type: 'fact', scope: 'project' }
+  dialogVisible.value = true
+}
+
+// 打开编辑对话框（回填条目内容）
+function openEdit(entry) {
+  editingId.value = entry.memoryId
+  form.value = { title: entry.title, body: entry.body, type: entry.type, scope: entry.scope }
+  dialogVisible.value = true
+}
+
+// 保存（新建/更新同一入口；类型与范围由表单下拉约束）
+async function submitForm() {
+  if (!form.value.title.trim()) {
+    ElMessage.warning('请填写记忆标题')
+    return
   }
-  return iconMap[title] || '📝'
-}
-
-// 生成 MEMORY.md 内容
-function generateMemory() {
-  let content = `# MEMORY.md - 长期记忆
-
-这是我的长期记忆文件。记录重要事件、决策、用户偏好、以及其他值得长期保留的信息。
-
----
-
-`
-  
-  for (const section of sections.value) {
-    content += `## ${section.title}\n\n`
-    content += `${section.content}\n\n`
-    content += `---\n\n`
-  }
-  
-  return content.trim()
-}
-
-// 添加新分类
-function addSection() {
-  sections.value.push({
-    title: '新分类',
-    content: '',
-    icon: '📝'
-  })
-}
-
-// 删除分类
-function removeSection(index) {
-  sections.value.splice(index, 1)
-}
-
-// 保存：经插件 RPC 覆盖写 amui/memory/MEMORY.md
-async function saveMemory() {
-  const content = generateMemory()
-  rawContent.value = content
   saving.value = true
   try {
-    await store.saveMemory(content)
-    ElMessage.success('记忆已保存')
+    const input = {
+      title: form.value.title,
+      body: form.value.body,
+      type: form.value.type,
+      scope: form.value.scope
+    }
+    if (editingId.value) input.memoryId = editingId.value
+    await store.saveMemoryEntry(input)
+    ElMessage.success(editingId.value ? '记忆已更新' : '记忆已保存')
+    dialogVisible.value = false
   } catch (e) {
     ElMessage.error('保存失败: ' + e.message)
   } finally {
@@ -205,47 +185,33 @@ async function saveMemory() {
   }
 }
 
-// 监听 sections 变化，更新 rawContent
-watch(sections, () => {
-  if (activeTab.value === 'visual') {
-    rawContent.value = generateMemory()
-  }
-}, { deep: true })
-
-// 监听 rawContent 变化，解析为 sections
-watch(rawContent, () => {
-  if (activeTab.value === 'source') {
-    parseMemory(rawContent.value)
-  }
-})
-
-// 初始化：从插件拉取长期记忆（目录缺失即空内容，新建态）
-onMounted(async () => {
+// 删除（二次确认；插件侧对已消失的条目幂等成功）
+async function removeEntry(entry) {
   try {
-    await store.loadMemory()
-  } catch (e) {
-    ElMessage.error('记忆加载失败: ' + e.message)
+    await ElMessageBox.confirm(
+      `确定删除记忆「${entry.title}」吗？删除后 AI 助手将不再读取该条内容。`,
+      '删除确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
     return
   }
-  rawContent.value = store.memoryText
-  parseMemory(store.memoryText)
-})
-
-// store 的记忆快照变化时（本组件外保存的场景）同步到编辑器
-watch(
-  () => store.memoryText,
-  (memory) => {
-    if (memory !== rawContent.value) {
-      rawContent.value = memory
-      parseMemory(memory)
-    }
+  try {
+    await store.deleteMemoryEntry(entry.memoryId)
+    ElMessage.success('记忆已删除')
+  } catch (e) {
+    ElMessage.error('删除失败: ' + e.message)
   }
-)
+}
+
+onMounted(() => {
+  loadEntries()
+})
 </script>
 
 <style scoped>
 .memory-editor {
-  max-width: 1000px;
+  padding: 16px;
 }
 
 .card-header {
@@ -254,57 +220,100 @@ watch(
   align-items: center;
 }
 
-/* 记忆库路径提示（数据存放于 OpenCode 自管理目录） */
-.memory-location {
-  font-size: 12px;
-  color: #909399;
-  margin-top: 4px;
-}
-
-.memory-sections {
+.card-header > div:first-child {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 4px;
 }
 
-.memory-section {
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  padding: 16px;
-  background: #fafafa;
+.card-header span {
+  font-size: 16px;
+  font-weight: 600;
 }
 
-.section-header {
+.memory-location {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.memory-stats-bar {
   display: flex;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
-.section-title {
-  flex: 1;
+.stat-tag {
+  font-weight: normal;
 }
 
-.section-emoji {
-  font-size: 20px;
+.entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.raw-editor {
-  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+.entry-card {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  padding: 12px 16px;
+  transition: box-shadow 0.2s;
+}
+
+.entry-card:hover {
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.entry-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.entry-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.entry-badges {
+  display: flex;
+  gap: 6px;
+}
+
+.entry-body {
   font-size: 13px;
-}
-
-.preview-content {
-  padding: 20px;
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  max-height: 600px;
+  color: var(--el-text-color-regular);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+  max-height: 120px;
   overflow-y: auto;
+  margin-bottom: 8px;
 }
 
-.memory-stats {
-  margin-top: 20px;
+.entry-footer {
   display: flex;
-  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.entry-time {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.entry-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.empty-guide {
+  line-height: 2;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.empty-guide p {
+  margin: 0;
 }
 </style>

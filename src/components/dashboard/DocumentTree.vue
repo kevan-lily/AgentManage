@@ -37,7 +37,6 @@
             <div 
               v-if="item.isDir" 
               class="tree-dir"
-              :class="{ 'is-today': item.isToday }"
               :style="{ paddingLeft: item.level * 16 + 8 + 'px' }"
               @click="toggleDir(item)"
             >
@@ -45,13 +44,12 @@
                 <el-icon class="dir-arrow" :class="{ expanded: item.expanded }">
                   <ArrowRight />
                 </el-icon>
-                <el-icon class="dir-icon" :class="{ 'today-icon': item.isToday }">
+                <el-icon class="dir-icon">
                   <FolderOpened v-if="item.expanded" />
                   <Folder v-else />
                 </el-icon>
-                <span class="dir-name" :class="{ 'today-text': item.isToday }">
+                <span class="dir-name" :title="item.rootId ? rootTitleMap[item.rootId] : ''">
                   {{ item.label }}
-                  <span v-if="item.isToday" class="today-badge">今天</span>
                 </span>
                 <span class="dir-count" v-if="item.fileCount">{{ item.fileCount }}</span>
               </div>
@@ -70,7 +68,7 @@
                   <Picture v-else-if="isImage(item.label)" />
                   <Files v-else />
                 </el-icon>
-                <span class="file-name" :title="item.label">{{ item.label }}</span>
+                <span class="file-name" :title="item.mtime ? `${item.label}（${formatTime(item.mtime)}）` : item.label">{{ item.label }}</span>
                 <el-icon class="file-action"><View /></el-icon>
               </div>
             </div>
@@ -82,7 +80,7 @@
             :image-size="60"
           >
             <template #description>
-              <span class="empty-text">暂无文档</span>
+              <span class="empty-text">白名单目录内暂无文档</span>
             </template>
           </el-empty>
         </div>
@@ -113,7 +111,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { 
   Refresh, 
   ArrowRight, 
@@ -128,8 +126,13 @@ import {
   ArrowUp
 } from '@element-plus/icons-vue'
 import { marked } from 'marked'
-// 本组件展示的是内置演示数据（旧版「打开本地工作目录浏览文档」依赖 File System Access API，
-// 在 OpenCode 服务架构下已无数据来源，列表与预览均为静态示意，不读取真实文件）。
+import { ElMessage } from 'element-plus'
+import { useOpenCodeStore } from '../../stores/opencode.js'
+
+// 数据源：插件 docs.tree / docs.read（白名单根：全局配置 ~/.config/opencode、
+// 接口文档 ~/Desktop/HttpFile、项目文档 ~/Desktop/WorkStation/AgentManangeUI）。
+// 旧版内置演示数据已退役；符号链接不跟随，白名单外文件不展示
+const store = useOpenCodeStore()
 
 const loading = ref(false)
 const treeData = ref([])
@@ -138,32 +141,34 @@ const previewVisible = ref(false)
 const previewTitle = ref('')
 const previewPath = ref('')
 const previewContent = ref('')
+// 非 Markdown 文件按纯文本预览（接口 .http 文件需保留换行，不走 Markdown 渲染）
+const previewIsMarkdown = ref(true)
 
 const stats = ref({
   folders: 0,
   files: 0
 })
 
-// 获取今天的日期字符串
-const todayStr = computed(() => {
-  return new Date().toISOString().split('T')[0]
-})
+// 分组根 id 的中文标题（顶层分组节点的悬浮提示）
+const rootTitleMap = {
+  global: '全局配置 ~/.config/opencode',
+  httpfile: '接口文档 ~/Desktop/HttpFile',
+  project: '项目文档 ~/Desktop/WorkStation/AgentManangeUI'
+}
 
-// 扁平化树结构
+// 扁平化树结构（目录在前、展开才下钻，与树形交互逻辑解耦）
 const flatTree = computed(() => {
   const result = []
   
   function flatten(items, level = 0, parentExpanded = true) {
     for (const item of items) {
       const isExpanded = expandedDirs.value.has(item.id)
-      const isToday = item.isDir && item.label === todayStr.value
       
       result.push({
         ...item,
         level,
         expanded: isExpanded,
-        parentExpanded,
-        isToday
+        parentExpanded
       })
       
       if (item.isDir && item.children && isExpanded) {
@@ -207,116 +212,40 @@ function collapseAll() {
   expandedDirs.value.clear()
 }
 
-// 加载文档（内置演示数据）
+// 加载文档树：插件 docs.tree 返回白名单分组树，默认展开全部顶层分组
 async function loadDocuments() {
   loading.value = true
 
   try {
-    const result = generateStaticData()
-    treeData.value = result.tree
-    stats.value = result.stats
+    const res = await store.loadDocs()
+    treeData.value = res.groups
 
-    // 默认只展开当天目录
-    expandedDirs.value.clear()
-    const today = todayStr.value
-    expandedDirs.value.add(today)
-    
-    // 高亮今天的目录
-    nextTick(() => {
-      const todayEl = document.querySelector('.is-today')
-      if (todayEl) {
-        todayEl.classList.add('highlight-pulse')
-        setTimeout(() => todayEl.classList.remove('highlight-pulse'), 2000)
+    // 真实统计：递归计数目录与文件
+    let folders = 0
+    let files = 0
+    function count(items) {
+      for (const item of items) {
+        if (item.isDir) {
+          folders++
+          if (item.children) count(item.children)
+        } else {
+          files++
+        }
       }
-    })
+    }
+    count(treeData.value)
+    stats.value = { folders, files }
+
+    // 默认只展开顶层分组（目录多了逐层展开反而难找）
+    expandedDirs.value = new Set(treeData.value.map((g) => g.id))
   } catch (err) {
-    console.error('加载文档失败:', err)
+    console.error('加载文档树失败:', err)
+    ElMessage.error('加载文档树失败: ' + (err?.message ?? err))
+    treeData.value = []
+    stats.value = { folders: 0, files: 0 }
   } finally {
     loading.value = false
   }
-}
-
-// 生成静态数据（内置演示数据，非真实目录内容）
-function generateStaticData() {
-  const tree = []
-  let totalFiles = 0
-  
-  // 根文件
-  tree.push({
-    id: 'Agent 记忆.md',
-    label: 'Agent 记忆.md',
-    isDir: false,
-    path: 'Agent 记忆.md'
-  })
-  totalFiles++
-  
-  // 日期目录
-  const dateDirs = [
-    { name: '2026-04-08', files: ['工作日报.md', '系统优化方案.md'] },
-    { name: '2026-04-02', files: ['系统增强功能测试报告.md'] },
-    { name: '2026-04-01', files: [
-      'claw-code提示词与运行机制详解.md',
-      'claw-code项目分析报告.md',
-      'AgentManageUI开发完成报告.md',
-      '系统增强功能报告.md',
-      '仪表盘重新设计方案.md',
-      '工作日报.md'
-    ]},
-    { name: '2026-03-31', files: [
-      '2026-03-31工作日报.md',
-      '法币熔断评估-新增最大单笔异常金额统计方案.md',
-      '虚拟币充币流水对账逻辑.md',
-      'VA充币流水二次补偿匹配优化方案.md'
-    ]},
-    { name: '2026-03-30', files: ['工作日报.md'] },
-    { name: '2026-03-27', files: ['工作日报.md'] },
-    { name: '2026-03-26', files: ['工作日报.md'] },
-    { name: '2026-03-25', files: ['工作日报.md'] },
-    { name: '2026-03-24', files: ['工作日报-2026-03-24.md', '流水对账目录整理说明.md', '命令参考手册.md'] },
-    { name: '2026-03-23', files: ['工作日报-2026-03-23.md'] },
-    { name: '2026-03-22', files: ['工作日报-2026-03-22.md', '任务报告_2026-03-22.md'] },
-    { name: '2026-03-20', files: ['工作日报-2026-03-20.md'] },
-    { name: '2026-03-18', files: ['工作日报-2026-03-18.md'] },
-    { name: '2026-03-17', files: ['工作日报.md'] },
-    { name: '2026-03-16', files: ['法币流水对账实现方案.md', '法币流水对账业务文档.md'] },
-    { name: '2026-03-13', files: ['法币熔断历史接口文档.md', '工作日报.md'] },
-    { name: '2026-03-11', files: [
-      'rc-fuse-法币流水对账业务文档.md',
-      '法币熔断处理技术方案.md',
-      '工作日报.md',
-      'rc-fuse-法币与币币熔断业务对比.md',
-      '法币流水对账V2技术方案.md',
-      '法币异常流水表设计.md',
-      'rc-fuse-币币熔断对账业务文档.md'
-    ]},
-    { name: '2026-03-10', files: ['工作日报.md'] },
-    { name: '2026-03-09', files: [
-      'rc-fuse-法币模块改造方案.md',
-      'rc-fuse-流水对账业务文档.md',
-      '模型使用指南.md'
-    ]}
-  ]
-  
-  dateDirs.forEach(dir => {
-    const children = dir.files.map(f => ({
-      id: `${dir.name}/${f}`,
-      label: f,
-      isDir: false,
-      path: `${dir.name}/${f}`
-    }))
-    
-    totalFiles += dir.files.length
-    
-    tree.push({
-      id: dir.name,
-      label: dir.name,
-      isDir: true,
-      fileCount: dir.files.length,
-      children
-    })
-  })
-  
-  return { tree, stats: { folders: dateDirs.length, files: totalFiles } }
 }
 
 // 文件类型判断
@@ -325,7 +254,7 @@ function isMarkdown(filename) {
 }
 
 function isText(filename) {
-  return /\.(txt|json|js|ts|vue|py|java|go|rs|cpp|c|h|sql|yaml|yml|xml|sh|bash|zsh)$/.test(filename)
+  return /\.(txt|json|js|ts|vue|py|java|go|rs|cpp|c|h|sql|yaml|yml|xml|sh|bash|zsh|http)$/.test(filename)
 }
 
 function isImage(filename) {
@@ -339,18 +268,44 @@ function getFileIconClass(filename) {
   return 'file-icon'
 }
 
-// 打开文件（演示数据：没有真实文件可读，预览固定展示说明文案）
+// 修改时间格式化（文件悬浮提示用）
+function formatTime(ms) {
+  if (!ms || ms <= 0) return ''
+  return new Date(ms).toLocaleString('zh-CN', { hour12: false })
+}
+
+// 打开文件：插件 docs.read 读白名单内真实文件（rootId + 根内相对路径定位）
 async function openFile(item) {
   previewVisible.value = true
   previewTitle.value = item.label
   previewPath.value = item.path
-  previewContent.value = `# ${item.label}\n\n> 这是工作文档组件的内置演示数据，不对应真实文件。\n\n接入 OpenCode 服务后，此处可改为展示插件 RPC 返回的实际文档内容。`
+  previewContent.value = ''
+  previewIsMarkdown.value = isMarkdown(item.label)
+  try {
+    const res = await store.readDoc(item.rootId, item.path)
+    if (!res.exists) {
+      previewContent.value = `> 文件不存在（可能已被移动或删除）：${item.path}`
+      return
+    }
+    let text = res.text
+    if (res.truncated) {
+      text += `\n\n> 内容超过 256KB，已截断展示前 256KB。`
+    }
+    previewContent.value = text
+  } catch (err) {
+    console.error('读取文档失败:', err)
+    previewContent.value = `> 读取失败：${err?.message ?? err}`
+  }
 }
 
-// 渲染 Markdown
+// 渲染预览内容：Markdown 走 marked；纯文本（如 .http）先转义再包 pre 保留换行
 const renderedContent = computed(() => {
   if (!previewContent.value) return ''
   
+  if (!previewIsMarkdown.value) {
+    return `<pre class="raw-text">${escapeHtml(previewContent.value)}</pre>`
+  }
+
   marked.setOptions({
     breaks: true,
     gfm: true
@@ -365,6 +320,15 @@ const renderedContent = computed(() => {
   
   return html
 })
+
+// 转义 HTML 特殊字符（纯文本预览防注入）
+function escapeHtml(text) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
 
 onMounted(() => {
   loadDocuments()
@@ -457,15 +421,6 @@ onMounted(() => {
   background: #f1f5f9;
 }
 
-.tree-dir.is-today {
-  background: linear-gradient(90deg, #eff6ff 0%, #f0f9ff 100%);
-  border: 1px solid #bfdbfe;
-}
-
-.tree-dir.is-today:hover {
-  background: linear-gradient(90deg, #dbeafe 0%, #e0f2fe 100%);
-}
-
 .tree-dir.is-match {
   background: #fef3c7;
 }
@@ -495,10 +450,6 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-.dir-icon.today-icon {
-  color: #3b82f6;
-}
-
 .dir-name {
   flex: 1;
   font-size: 13px;
@@ -507,20 +458,6 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.dir-name.today-text {
-  color: #1e40af;
-  font-weight: 600;
-}
-
-.today-badge {
-  font-size: 10px;
-  color: #3b82f6;
-  background: #dbeafe;
-  padding: 2px 6px;
-  border-radius: 10px;
-  font-weight: 600;
 }
 
 .dir-count {
@@ -617,26 +554,20 @@ onMounted(() => {
   font-size: 24px;
 }
 
-/* 高亮动画 */
-@keyframes pulse {
-  0%, 100% { 
-    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4);
-    background: linear-gradient(90deg, #eff6ff 0%, #f0f9ff 100%);
-  }
-  50% { 
-    box-shadow: 0 0 0 6px rgba(59, 130, 246, 0);
-    background: linear-gradient(90deg, #dbeafe 0%, #e0f2fe 100%);
-  }
-}
-
-.highlight-pulse {
-  animation: pulse 1s ease-in-out 2;
-}
-
 /* 预览弹窗 */
 .preview-dialog :deep(.el-dialog) {
   border-radius: 12px;
   overflow: hidden;
+}
+
+/* 纯文本预览（.http 等非 Markdown 文件）：等宽字体保留换行 */
+.preview-content :deep(pre.raw-text) {
+  font-family: var(--el-font-family, monospace);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
 }
 
 .preview-dialog :deep(.el-dialog__header) {
