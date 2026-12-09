@@ -46,6 +46,16 @@ export const Amui = Rpc.define({
       input: objectShape<Record<string, never>>({}),
       output: objectShape<{ pong: boolean }>({ pong: "boolean" }),
     },
+    /** 读用户级 opencode 配置原文：{} → { text, exists }；.jsonc 优先，其次 .json；不存在时 exists=false */
+    "config.read": {
+      input: objectShape<Record<string, never>>({}),
+      output: objectShape<{ text: string; exists: boolean }>({ text: "string", exists: "boolean" }),
+    },
+    /** 写用户级 opencode 配置：{ text } → { ok }；parseJsonc 校验通过才原子写，非法时拒绝 */
+    "config.write": {
+      input: objectShape<{ text: string }>({ text: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
   },
   events: {},
 })

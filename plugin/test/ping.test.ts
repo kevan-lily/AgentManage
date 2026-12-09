@@ -34,7 +34,10 @@ describe("createHandlers().ping", () => {
 
 describe("objectShape 契约校验", () => {
   /** 造一个要求 name 为 string 的校验器，覆盖字段类型分支 */
-  const validate = objectShape<{ name: string }>({ name: "string" })["~standard"].validate
+  const rawValidate = objectShape<{ name: string }>({ name: "string" })["~standard"].validate
+  // objectShape 的 validate 是同步实现；StandardSchemaV1 签名含 Promise 分支，这里断言为同步 Result
+  const validate = (v: unknown): { issues?: { message: string }[]; value?: unknown } =>
+    rawValidate(v) as { issues?: { message: string }[]; value?: unknown }
 
   it("合法对象通过且原样返回", () => {
     const got = validate({ name: "demo" })
