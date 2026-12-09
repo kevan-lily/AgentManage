@@ -1,6 +1,7 @@
 import type { RpcHandlers } from "@opencode/plugin/promise/rpc"
 import type { Amui } from "./rpc.ts"
 import { readConfigFile, writeConfigFile } from "./services/config.ts"
+import { readIdentityFile, writeIdentityFile } from "./services/files.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
 export interface HandlerDeps {
@@ -26,6 +27,14 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "config.write": async (input) => {
       // 写用户级 opencode 配置；非法 JSON 由 writeConfigFile 内部校验拒绝（不落盘）
       return writeConfigFile(deps.configHome, input.text)
+    },
+    "identity.read": async (input) => {
+      // 读身份文件（AGENTS.md / user.md 白名单）；白名单外 file 由 files.ts 抛错
+      return readIdentityFile(deps.configHome, input.file)
+    },
+    "identity.write": async (input) => {
+      // 写身份文件；user.md 由插件侧自动维护全局配置 instructions（幂等）
+      return writeIdentityFile(deps.configHome, input.file, input.text)
     },
   }
 }

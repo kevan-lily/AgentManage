@@ -56,6 +56,16 @@ export const Amui = Rpc.define({
       input: objectShape<{ text: string }>({ text: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
+    /** 读身份文件：{ file: "AGENTS.md"|"user.md" } → { text, exists }；白名单外抛错，缺失时 exists=false */
+    "identity.read": {
+      input: objectShape<{ file: string }>({ file: "string" }),
+      output: objectShape<{ text: string; exists: boolean }>({ text: "string", exists: "boolean" }),
+    },
+    /** 写身份文件：{ file, text } → { ok }；白名单外抛错；user.md 额外幂等维护全局配置 instructions 数组 */
+    "identity.write": {
+      input: objectShape<{ file: string; text: string }>({ file: "string", text: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
   },
   events: {},
 })
