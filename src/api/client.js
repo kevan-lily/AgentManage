@@ -57,6 +57,14 @@ export async function getAmuiRpc() {
     // 写每日笔记：{ date, text } → { ok }；date 须为 YYYY-MM-DD，覆盖写
     notesWrite: (date, text) => amuiCall('notes.write', { date, text }),
     // 搜索每日笔记：{ query, limit? } → [{ date, title, snippet }]；snippet 含命中点前后 80 字符
-    notesSearch: (query, limit) => amuiCall('notes.search', limit === undefined ? { query } : { query, limit })
+    notesSearch: (query, limit) => amuiCall('notes.search', limit === undefined ? { query } : { query, limit }),
+    // 列文件 agent：{} → [{ name, path }]；agent|agents 两目录合并去重，目录缺失返回空数组
+    agentsListFiles: () => amuiCall('agents.list.files', {}),
+    // 读 agent 定义文件：{ name } → { text, exists }；name 仅限字母、数字、下划线、连字符
+    agentsRead: (name) => amuiCall('agents.read', { name }),
+    // 写 agent 定义文件（整文件原文覆盖）：{ name, text } → { ok }；name 校验与防穿越由插件侧完成
+    agentsWrite: (name, text) => amuiCall('agents.write', { name, text }),
+    // 删除 agent 定义文件：{ name } → { ok }；目标不存在时插件侧幂等成功
+    agentsRemove: (name) => amuiCall('agents.remove', { name })
   }
 }

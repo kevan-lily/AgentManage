@@ -201,6 +201,75 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     return rpc.notesSearch(query, limit)
   }
 
+  // ===== Agent 数据链：内置 agent 走内置 API client.agent.list；文件 agent 走插件 agents.* =====
+
+  // 内置 + 文件的全部 agent（client.agent.list 的 data：{ id, name, mode, hidden, permissions, ... }）
+  // permissions 是服务端合成的扁平规则数组 [{ action, resource, effect }]，前端只读展示用
+  const builtinAgents = ref([])
+  // 内置 agent 列表是否已成功加载过一次
+  const agentsLoaded = ref(false)
+
+  // 加载内置 agent 列表（含文件 agent 的运行时视图；数据源 GET /api/agent）
+  async function loadBuiltinAgents() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const client = await getOpencodeClient()
+    const res = await client.agent.list()
+    builtinAgents.value = res.data || []
+    agentsLoaded.value = true
+    return builtinAgents.value
+  }
+
+  // 文件 agent 列表（agents.list.files 的 [{ name, path }]，agent|agents 两目录合并去重）
+  const agentFiles = ref([])
+  // 文件 agent 列表是否已成功加载过一次
+  const agentFilesLoaded = ref(false)
+
+  // 加载文件 agent 列表
+  async function loadAgentFiles() {
+    const ok = await connectionStore.ensureConnected()
+    if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
+    const rpc = await getAmuiRpc()
+    agentFiles.value = await rpc.agentsListFiles()
+    agentFilesLoaded.value = true
+    return agentFiles.value
+  }
+
+  // 读 agent 定义文件原文（目录或文件缺失视为空数据，exists=false 不报错）
+  async function readAgentFile(name) {
+    const rpc = await getAmuiRpc()
+    return rpc.agentsRead(name)
+  }
+
+  // 保存 agent 定义文件（整文件原文覆盖）；成功后重拉文件列表保持快照一致
+  async function saveAgentFile(name, text) {
+    const rpc = await getAmuiRpc()
+    await rpc.agentsWrite(name, text)
+    await loadAgentFiles()
+  }
+
+  // 删除 agent 定义文件；成功后重拉文件列表
+  async function removeAgentFile(name) {
+    const rpc = await getAmuiRpc()
+    await rpc.agentsRemove(name)
+    await loadAgentFiles()
+  }
+
+  // 保存配置的单个权限类字段（permissions / policies）：读原文 → parseJsonc → 改字段 → 序列化 → config.write
+  // 复用既有 configWrite 写路径（不新造写路径）；注释会在重写时丢失（JSON.stringify 不保留注释）
+  async function saveConfigField(field, value) {
+    if (!configExists.value) throw new Error('配置文件不存在，请先在基础配置页创建')
+    if (!configParsed.value) throw new Error('配置解析失败，请先在基础配置页修复 JSON 语法')
+    // 深拷贝 parsed，避免直接改 store 快照；value 传 null 表示删除该字段
+    const next = JSON.parse(JSON.stringify(configParsed.value))
+    if (value === null) {
+      delete next[field]
+    } else {
+      next[field] = value
+    }
+    await saveConfig(JSON.stringify(next, null, 2) + '\n')
+  }
+
   return {
     configText,
     configExists,
@@ -230,6 +299,16 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loadNotes,
     readNote,
     saveNote,
-    searchNotes
+    searchNotes,
+    builtinAgents,
+    agentsLoaded,
+    loadBuiltinAgents,
+    agentFiles,
+    agentFilesLoaded,
+    loadAgentFiles,
+    readAgentFile,
+    saveAgentFile,
+    removeAgentFile,
+    saveConfigField
   }
 })

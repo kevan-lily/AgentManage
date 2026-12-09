@@ -1,236 +1,95 @@
 <template>
   <div class="binding-rules">
     <div class="section-header">
-      <span class="section-title">路由规则</span>
-      <span class="section-desc">将消息路由到指定的 Agent</span>
+      <span class="section-title">策略规则（policies）</span>
+      <span class="section-desc">对 provider / 工具 / 集成访问的有序 allow|deny 策略，先命中的先生效</span>
     </div>
-    
-    <div class="rules-list" v-if="safeBindings.length > 0">
-      <div 
-        v-for="(binding, index) in safeBindings" 
-        :key="index"
-        class="rule-card"
-        :class="{ 'is-active': activeRule === index }"
-      >
-        <div class="rule-header">
-          <div class="rule-info">
-            <span class="rule-channel">{{ binding.match.channel }}</span>
-            <span class="rule-arrow">→</span>
-            <span class="rule-target">{{ getAgentName(binding.agentId) }}</span>
-            <el-tag :type="getRuleType(binding)" size="small">
-              {{ getRuleTypeLabel(binding.type) }}
-            </el-tag>
-          </div>
-          <div class="rule-actions">
-            <el-button size="small" text @click="editRule(index)">编辑</el-button>
-            <el-button size="small" text type="danger" @click="deleteRule(index)">删除</el-button>
-          </div>
-        </div>
-      </div>
-    </div>
-    
-    <el-empty v-else description="暂无路由规则" :image-size="60">
-      <el-button type="primary" @click="addRule">添加规则</el-button>
-    </el-empty>
-    
-    <el-button v-if="safeBindings.length > 0" class="add-button" @click="addRule">
-      <el-icon><Plus /></el-icon>
-      添加规则
-    </el-button>
-    
-    <!-- 添加规则对话框 -->
-    <el-dialog v-model="addDialogVisible" title="添加路由规则" width="500px">
-      <el-form :model="newRule" label-width="100px">
-        <el-form-item label="规则类型">
-          <el-select v-model="newRule.type" style="width: 100%">
-            <el-option label="路由 (默认)" value="route" />
-            <el-option label="直接回复" value="reply" />
-          </el-select>
-        </el-form-item>
-        
-        <el-form-item label="匹配条件">
-          <div class="match-conditions">
-            <el-form-item label="通道">
-              <el-select v-model="newRule.match.channel" style="width: 100%">
-                <el-option
-                  v-for="c in availableChannels"
-                  :key="c.name"
-                  :label="c.label"
-                  :value="c.name"
-                />
-              </el-select>
-            </el-form-item>
-          </div>
-        </el-form-item>
-        
-        <el-form-item label="目标 Agent">
-          <el-select v-model="newRule.agentId" style="width: 100%">
-            <el-option
-              v-for="agent in availableAgents"
-              :key="agent.id"
-              :label="agent.name || agent.id"
-              :value="agent.id"
-            />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="addDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveRule" :disabled="!newRule.type || !newRule.match.channel || !newRule.agentId">
-          保存
+
+    <el-alert
+      v-if="configParseFailed"
+      type="error"
+      :closable="false"
+      style="margin-bottom: 12px"
+      title="用户级配置解析失败，无法编辑策略规则；请先到「基础配置」页修复 JSON 语法"
+    />
+
+    <template v-if="!configParseFailed">
+      <PermissionRulesTable
+        ref="rulesTable"
+        :rules="currentRules"
+        :effect-options="policyEffectOptions"
+        :action-options="policyActionOptions"
+      />
+
+      <div class="save-row">
+        <el-button type="primary" :disabled="!rulesChanged" :loading="saving" @click="saveRules">
+          保存到配置文件
         </el-button>
-      </template>
-    </el-dialog>
+        <span class="hint">写入用户级 opencode.json 顶层 policies 字段，服务端热加载后生效</span>
+      </div>
+    </template>
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
-import { useOpenClawStore } from '../../stores/openclaw'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Edit, Delete, Rank } from '@element-plus/icons-vue'
+// 策略规则页：编辑用户级 opencode.json 顶层 policies 数组（action/resource/effect 表格）。
+// 实测依据（OpenCode 2.3.2 oc-schema.json，见 task-7-report）：顶层 policies 是合法配置字段
+// （「Ordered policies controlling access to providers, tools, and integrations」），
+// action 为 11 个枚举、effect 仅 allow/deny（不含 ask，与 agent permissions 不同）；
+// 保存复用插件 config.write 写路径。
+// 改造说明：本组件旧版编辑 OpenClaw 的 channel→agent 路由规则（OpenCode 无此概念），
+// 现改为自包含组件（数据直接来自 opencode store，不再依赖 ChannelEditor 传入的 props）。
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useOpenCodeStore } from '../../stores/opencode.js'
+import { POLICY_ACTION_OPTIONS, POLICY_EFFECT_OPTIONS } from '../../utils/agentfile.js'
+import PermissionRulesTable from '../tools/PermissionRulesTable.vue'
 
-const props = defineProps({
-  bindings: {
-    type: Array,
-    default: () => []
-  },
-  agents: {
-    type: Array,
-    default: () => []
-  },
-  channels: {
-    type: Array,
-    default: () => []
-  }
+const opencodeStore = useOpenCodeStore()
+
+const policyActionOptions = POLICY_ACTION_OPTIONS
+const policyEffectOptions = POLICY_EFFECT_OPTIONS
+
+const rulesTable = ref(null)
+const saving = ref(false)
+// 加载时的规则快照：与表格当前内容比较判断是否有未保存改动
+const savedSnapshot = ref('')
+
+const configParseFailed = computed(() => opencodeStore.loaded && !opencodeStore.configParsed)
+
+// 顶层 policies 规则（配置里没有该字段时为空数组=新建态）
+const currentRules = computed(() => {
+  const parsed = opencodeStore.configParsed
+  if (!parsed || !Array.isArray(parsed.policies)) return []
+  return parsed.policies
 })
 
-const emit = defineEmits(['update', 'change'])
+watch(currentRules, (val) => {
+  savedSnapshot.value = JSON.stringify(val)
+}, { immediate: true })
 
-const store = useOpenClawStore()
-
-const activeRule = ref(null)
-const addDialogVisible = ref(false)
-const editingIndex = ref(-1)
-const newRule = ref({
-  type: 'route',
-  match: { channel: '' },
-  agentId: ''
+const rulesChanged = computed(() => {
+  if (!rulesTable.value) return false
+  const check = rulesTable.value.confirmRules()
+  if (!check.ok) return false
+  return JSON.stringify(check.rules) !== savedSnapshot.value
 })
 
-// 安全获取 bindings
-const safeBindings = computed(() => props.bindings || [])
-
-// 可用的 agents
-const availableAgents = computed(() => props.agents || [])
-
-// 可用的 channels
-const availableChannels = computed(() => {
-  return props.channels.map(c => ({
-    name: c.name,
-    label: getChannelDisplayName(c.name)
-  }))
-})
-
-// 添加规则
-function addRule() {
-  newRule.value = {
-    type: 'route',
-    match: { channel: '' },
-    agentId: ''
-  }
-  editingIndex.value = -1
-  addDialogVisible.value = true
-}
-
-// 编辑规则
-function editRule(index) {
-  const binding = safeBindings.value[index]
-  newRule.value = {
-    type: binding.type || 'route',
-    match: { ...binding.match },
-    agentId: binding.agentId
-  }
-  editingIndex.value = index
-  addDialogVisible.value = true
-}
-
-// 删除规则
-async function deleteRule(index) {
-  try {
-    await ElMessageBox.confirm('确定删除该规则？', '确认', {
-      type: 'warning'
-    })
-    const newBindings = [...safeBindings.value]
-    newBindings.splice(index, 1)
-    emit('update', newBindings)
-    ElMessage.success('规则已删除')
-  } catch (e) {
-    if (e !== 'cancel') {
-      ElMessage.error('删除失败: ' + e.message)
-    }
-  }
-}
-
-// 获取规则类型
-function getRuleType(binding) {
-  return binding.type === 'reply' ? 'success' : 'primary'
-}
-
-// 获取规则类型标签
-function getRuleTypeLabel(type) {
-  const labels = {
-    'route': '路由',
-    'reply': '直接回复'
-  }
-  return labels[type] || type
-}
-
-// 获取通道显示名称
-function getChannelDisplayName(name) {
-  const names = {
-    'feishu': '飞书',
-    'openclaw-weixin': '微信',
-    'telegram': 'Telegram',
-    'discord': 'Discord',
-    'slack': 'Slack'
-  }
-  return names[name] || name
-}
-
-// 获取 Agent 名称
-function getAgentName(agentId) {
-  const agent = props.agents.find(a => a.id === agentId)
-  return agent?.name || agentId
-}
-
-// 保存规则
-async function saveRule() {
-  if (!newRule.value.type || !newRule.value.match.channel) {
-    ElMessage.warning('请选择匹配通道')
+// 保存：经 store.saveConfigField 写顶层 policies（复用 config.write 路径）
+async function saveRules() {
+  const check = rulesTable.value.confirmRules()
+  if (!check.ok) {
+    ElMessage.warning(check.message)
     return
   }
-  
-  if (!newRule.value.agentId) {
-    ElMessage.warning('请选择目标 Agent')
-    return
-  }
-  
+  saving.value = true
   try {
-    const newBindings = [...safeBindings.value]
-    if (editingIndex.value === -1) {
-      // 新增
-      newBindings.push({ ...newRule.value })
-    } else {
-      // 编辑
-      newBindings[editingIndex.value] = { ...newRule.value }
-    }
-    
-    emit('update', newBindings)
-    addDialogVisible.value = false
-    ElMessage.success(editingIndex.value === -1 ? '规则已添加' : '规则已更新')
+    await opencodeStore.saveConfigField('policies', check.rules)
+    ElMessage.success('策略规则已保存，服务端热加载后生效')
   } catch (e) {
     ElMessage.error('保存失败: ' + e.message)
+  } finally {
+    saving.value = false
   }
 }
 </script>
@@ -242,7 +101,7 @@ async function saveRule() {
 
 .section-header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -256,71 +115,17 @@ async function saveRule() {
 .section-desc {
   font-size: 13px;
   color: #9ca3af;
-  margin-left: 8px;
 }
 
-.rules-list {
+.save-row {
+  margin-top: 12px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 12px;
 }
 
-.rule-card {
-  background: white;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 12px;
-  transition: all 0.2s;
-}
-
-.rule-card.is-active {
-  border-color: #3b82f6;
-  background: #eff6ff;
-}
-
-.rule-card:hover {
-  border-color: #d1d5db;
-}
-
-.rule-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.rule-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.rule-channel {
-  font-size: 14px;
-  font-weight: 500;
-  color: #3b82f6;
-}
-
-.rule-arrow {
-  color: #9ca3af;
-}
-
-.rule-target {
-  font-size: 14px;
-  color: #6b7280;
-}
-
-.rule-actions {
-  display: flex;
-  gap: 4px;
-}
-
-.add-button {
-  width: 100%;
-  border-style: dashed;
-  margin-top: 12px;
-}
-
-.match-conditions {
-  width: 100%;
+.hint {
+  color: #909399;
+  font-size: 12px;
 }
 </style>
