@@ -151,6 +151,16 @@ describe("listNotes：列表与倒序", () => {
     const list = await listNotes(home)
     expect(list.map((n) => n.date)).toEqual(["2026-12-09"])
   })
+
+  it("日期名子目录被跳过：目录条目不 readFile，整个列表不报 EISDIR", async () => {
+    const home = makeTempConfigHome()
+    writeNoteFixture(home, "2026-12-09", "# 正常笔记\n")
+    // 夹具：notes 下放一个日期名子目录（某些工具会产生目录而非文件）
+    mkdirSync(nodePath.join(home, "amui", "notes", "2026-12-31"), { recursive: true })
+    const list = await listNotes(home)
+    // 子目录被跳过，只剩真正的 .md 文件；接口不抛错
+    expect(list.map((n) => n.date)).toEqual(["2026-12-09"])
+  })
 })
 
 describe("searchNotes：子串匹配 + snippet 截取 + limit", () => {
@@ -196,6 +206,15 @@ describe("searchNotes：子串匹配 + snippet 截取 + limit", () => {
     const hits = await searchNotes(home, "关键词", 2)
     expect(hits).toHaveLength(2)
     expect(hits.map((h) => h.date)).toEqual(["2026-12-03", "2026-12-02"]) // 倒序取前 N
+  })
+
+  it("日期名子目录被跳过：目录条目不 readFile，搜索不报 EISDIR", async () => {
+    const home = makeTempConfigHome()
+    writeNoteFixture(home, "2026-12-09", "含关键词的正文\n")
+    mkdirSync(nodePath.join(home, "amui", "notes", "2026-12-31"), { recursive: true })
+    const hits = await searchNotes(home, "关键词")
+    // 子目录被跳过，不抛错；命中仅来自真正的 .md 文件
+    expect(hits.map((h) => h.date)).toEqual(["2026-12-09"])
   })
 
   it("默认 limit 20：25 篇命中只回前 20 条", async () => {

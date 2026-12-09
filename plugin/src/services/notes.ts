@@ -83,12 +83,15 @@ function extractTitle(text: string): string {
 export async function listNotes(configHome: string): Promise<NoteEntry[]> {
   const dir = resolveIn(configHome, NOTES_DIR)
   if (!existsSync(dir)) return []
-  const entries = await readdir(dir)
+  // withFileTypes 拿到 Dirent：只处理 isFile() 的条目。
+  // 目录（如日期名子目录）被跳过——否则 readFile 目录会抛 EISDIR 使整个接口报错
+  const entries = await readdir(dir, { withFileTypes: true })
   const items: NoteEntry[] = []
-  for (const name of entries) {
-    const date = name.replace(/\.md$/, "")
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    const date = entry.name.replace(/\.md$/, "")
     if (!DATE_RE.test(date)) continue
-    const text = await readFile(nodePath.join(dir, name), "utf8")
+    const text = await readFile(nodePath.join(dir, entry.name), "utf8")
     items.push({ date, title: extractTitle(text) })
   }
   items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
@@ -141,10 +144,12 @@ export async function searchNotes(
   const max = typeof limit === "number" && Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_SEARCH_LIMIT
   const dir = resolveIn(configHome, NOTES_DIR)
   if (!existsSync(dir)) return []
-  const entries = await readdir(dir)
+  // withFileTypes + isFile()：跳过目录条目（日期名子目录），避免 readFile 抛 EISDIR/ENOENT
+  const entries = await readdir(dir, { withFileTypes: true })
   // 与 listNotes 同序：日期倒序，保证 limit 截断时保留的是最近的笔记
   const dates = entries
-    .map((name) => name.replace(/\.md$/, ""))
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name.replace(/\.md$/, ""))
     .filter((date) => DATE_RE.test(date))
     .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
   const hits: NoteSearchHit[] = []
