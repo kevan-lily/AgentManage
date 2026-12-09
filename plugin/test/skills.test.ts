@@ -295,7 +295,7 @@ describe("known-skills 元数据：amui/known-skills.json", () => {
     await listSkills(home)
     expect(existsSync(knownFile)).toBe(true)
     const known = JSON.parse(readFileSync(knownFile, "utf8")) as Record<string, { name: string; description: string }>
-    // 内置默认表来自旧 openclaw.js KNOWN_SKILLS 迁移，条目非空且形状一致
+    // 内置默认表来自旧版前端 KNOWN_SKILLS 迁移，条目非空且形状一致
     const keys = Object.keys(known)
     expect(keys.length).toBeGreaterThan(0)
     expect(known[keys[0]].name).toBeTruthy()

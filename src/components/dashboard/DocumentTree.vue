@@ -128,10 +128,8 @@ import {
   ArrowUp
 } from '@element-plus/icons-vue'
 import { marked } from 'marked'
-import { useOpenClawStore } from '../../stores/openclaw'
-import { ElMessage } from 'element-plus'
-
-const store = useOpenClawStore()
+// 本组件展示的是内置演示数据（旧版「打开本地工作目录浏览文档」依赖 File System Access API，
+// 在 OpenCode 服务架构下已无数据来源，列表与预览均为静态示意，不读取真实文件）。
 
 const loading = ref(false)
 const treeData = ref([])
@@ -209,41 +207,15 @@ function collapseAll() {
   expandedDirs.value.clear()
 }
 
-// 滚动到今天
-async function openWorkDir() {
-  try {
-    await store.openWorkDir()
-  } catch (err) {
-    ElMessage.warning('无法打开工作目录')
-  }
-}
-
-// 加载文档
+// 加载文档（内置演示数据）
 async function loadDocuments() {
   loading.value = true
-  
+
   try {
-    // 读取实际目录（如果有配置）
-    let docs = null
-    if (store.loaded) {
-      try {
-        docs = await store.loadWorkDocs()
-      } catch (e) {
-        console.warn('无法加载实际工作文档:', e)
-      }
-    }
-    
-    if (docs && Object.keys(docs).length > 0) {
-      const result = buildTreeFromDocs(docs)
-      treeData.value = result.tree
-      stats.value = result.stats
-    } else {
-      // 使用静态数据
-      const result = generateStaticData()
-      treeData.value = result.tree
-      stats.value = result.stats
-    }
-    
+    const result = generateStaticData()
+    treeData.value = result.tree
+    stats.value = result.stats
+
     // 默认只展开当天目录
     expandedDirs.value.clear()
     const today = todayStr.value
@@ -264,66 +236,7 @@ async function loadDocuments() {
   }
 }
 
-// 从 docs 构建树
-function buildTreeFromDocs(docs) {
-  const tree = []
-  const dirMap = new Map()
-  let totalFiles = 0
-  let totalDirs = 0
-  
-  // 按路径组织
-  Object.keys(docs).sort().reverse().forEach(path => {
-    const parts = path.split('/')
-    totalFiles++
-    
-    // 根文件
-    if (parts.length === 1) {
-      tree.push({
-        id: path,
-        label: parts[0],
-        isDir: false,
-        path
-      })
-      return
-    }
-    
-    // 目录文件
-    const dirName = parts[0]
-    
-    if (!dirMap.has(dirName)) {
-      dirMap.set(dirName, [])
-      totalDirs++
-    }
-    
-    dirMap.get(dirName).push({
-      id: path,
-      label: parts.slice(1).join('/'),
-      isDir: false,
-      path
-    })
-  })
-  
-  // 构建目录树
-  dirMap.forEach((files, dirName) => {
-    tree.push({
-      id: dirName,
-      label: dirName,
-      isDir: true,
-      fileCount: files.length,
-      children: files
-    })
-  })
-  
-  // 排序：目录在前，按名称倒序
-  tree.sort((a, b) => {
-    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-    return b.label.localeCompare(a.label)
-  })
-  
-  return { tree, stats: { folders: totalDirs, files: totalFiles } }
-}
-
-// 生成静态数据（基于实际目录结构）
+// 生成静态数据（内置演示数据，非真实目录内容）
 function generateStaticData() {
   const tree = []
   let totalFiles = 0
@@ -345,7 +258,7 @@ function generateStaticData() {
       'claw-code提示词与运行机制详解.md',
       'claw-code项目分析报告.md',
       'AgentManageUI开发完成报告.md',
-      'OpenClaw系统增强报告.md',
+      '系统增强功能报告.md',
       '仪表盘重新设计方案.md',
       '工作日报.md'
     ]},
@@ -359,7 +272,7 @@ function generateStaticData() {
     { name: '2026-03-27', files: ['工作日报.md'] },
     { name: '2026-03-26', files: ['工作日报.md'] },
     { name: '2026-03-25', files: ['工作日报.md'] },
-    { name: '2026-03-24', files: ['工作日报-2026-03-24.md', '流水对账目录整理说明.md', 'OpenClaw命令参考手册.md'] },
+    { name: '2026-03-24', files: ['工作日报-2026-03-24.md', '流水对账目录整理说明.md', '命令参考手册.md'] },
     { name: '2026-03-23', files: ['工作日报-2026-03-23.md'] },
     { name: '2026-03-22', files: ['工作日报-2026-03-22.md', '任务报告_2026-03-22.md'] },
     { name: '2026-03-20', files: ['工作日报-2026-03-20.md'] },
@@ -380,7 +293,7 @@ function generateStaticData() {
     { name: '2026-03-09', files: [
       'rc-fuse-法币模块改造方案.md',
       'rc-fuse-流水对账业务文档.md',
-      'Openclaw-模型使用指南.md'
+      '模型使用指南.md'
     ]}
   ]
   
@@ -426,23 +339,12 @@ function getFileIconClass(filename) {
   return 'file-icon'
 }
 
-// 打开文件
+// 打开文件（演示数据：没有真实文件可读，预览固定展示说明文案）
 async function openFile(item) {
   previewVisible.value = true
   previewTitle.value = item.label
   previewPath.value = item.path
-  previewContent.value = '加载中...'
-  
-  try {
-    const content = await store.readWorkDocFile(item.path)
-    if (content) {
-      previewContent.value = content
-    } else {
-      previewContent.value = `# ${item.label}\n\n无法读取文件内容。\n\n请确保已正确加载配置目录。`
-    }
-  } catch (err) {
-    previewContent.value = `# ${item.label}\n\n读取失败: ${err.message}`
-  }
+  previewContent.value = `# ${item.label}\n\n> 这是工作文档组件的内置演示数据，不对应真实文件。\n\n接入 OpenCode 服务后，此处可改为展示插件 RPC 返回的实际文档内容。`
 }
 
 // 渲染 Markdown

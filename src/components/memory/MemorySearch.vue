@@ -203,7 +203,7 @@ const detailRendered = computed(() => {
   align-items: center;
 }
 
-/* 记忆库路径提示（去 OpenClaw 化） */
+/* 记忆库路径提示 */
 .location-hint {
   font-size: 12px;
   color: #909399;

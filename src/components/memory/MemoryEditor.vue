@@ -254,7 +254,7 @@ watch(
   align-items: center;
 }
 
-/* 记忆库路径提示（去 OpenClaw 化：数据存放于 OpenCode 自管理目录） */
+/* 记忆库路径提示（数据存放于 OpenCode 自管理目录） */
 .memory-location {
   font-size: 12px;
   color: #909399;

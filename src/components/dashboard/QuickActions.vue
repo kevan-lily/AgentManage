@@ -51,11 +51,9 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useOpenClawStore } from '../../stores/openclaw'
 import { ElMessage } from 'element-plus'
 
 const router = useRouter()
-const store = useOpenClawStore()
 
 // 最近访问记录
 const recentItems = ref([])
@@ -68,11 +66,18 @@ const actions = ref([
   { key: 'config', icon: '⚙️', title: '配置中心', route: '/config-basic', active: false }
 ])
 
+// 最近访问记录的 localStorage 键
+const RECENT_KEY = 'amui_recent_items'
+
 // 加载最近访问
 function loadRecentItems() {
-  const saved = localStorage.getItem('openclaw_recent_items')
+  const saved = localStorage.getItem(RECENT_KEY)
   if (saved) {
-    recentItems.value = JSON.parse(saved)
+    try {
+      recentItems.value = JSON.parse(saved)
+    } catch {
+      recentItems.value = []
+    }
   }
 }
 
@@ -81,13 +86,13 @@ function saveRecentItem(item) {
   const items = recentItems.value.filter(i => i.path !== item.path)
   items.unshift(item)
   recentItems.value = items.slice(0, 5) // 最多保留5条
-  localStorage.setItem('openclaw_recent_items', JSON.stringify(recentItems.value))
+  localStorage.setItem(RECENT_KEY, JSON.stringify(recentItems.value))
 }
 
 // 清空最近访问
 function clearRecent() {
   recentItems.value = []
-  localStorage.removeItem('openclaw_recent_items')
+  localStorage.removeItem(RECENT_KEY)
   ElMessage.success('已清空最近访问')
 }
 

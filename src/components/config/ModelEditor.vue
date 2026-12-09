@@ -35,7 +35,7 @@
 
 <script setup>
 // 模型与 Provider 管理页（OpenCode 语义重写）：
-// - 旧 OpenClaw 语义（config.models.providers / agents.defaults.model / 模型别名表）全部移除；
+// - 旧客户端语义（config.models.providers / agents.defaults.model / 模型别名表）全部移除；
 //   OpenCode 无全局模型别名字段，别名区不再保留
 // - 读：内置 client.provider.list / client.model.list（SDK 运行时视图，只读对照）
 // - 写：configParsed.providers / 顶层 model 修改 → config.write 整体保存（复用既有写路径）

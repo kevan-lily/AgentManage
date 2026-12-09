@@ -1,5 +1,5 @@
 #!/bin/bash
-# OpenClaw Admin UI 管理脚本
+# AgentManageUI 管理脚本
 
 # 注意：目录名是 AgentManangeUI（三个 n）
 PROJECT_DIR="/Users/mac/WorkStation/AgentManangeUI"
@@ -70,7 +70,7 @@ case "$1" in
     ;;
   *)
     echo "================================"
-    echo "  OpenClaw Admin UI 管理工具"
+    echo "  AgentManageUI 管理工具"
     echo "================================"
     echo ""
     echo "用法: $0 {start|stop|restart|status|build|open|clean|logs}"

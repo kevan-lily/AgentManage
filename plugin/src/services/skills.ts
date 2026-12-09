@@ -144,7 +144,7 @@ export async function listSkills(configHome: string): Promise<SkillEntry[]> {
   return items
 }
 
-/** known-skills 元数据条目（沿用旧 openclaw.js KNOWN_SKILLS 的形状） */
+/** known-skills 元数据条目（沿用旧版前端 KNOWN_SKILLS 常量的形状） */
 export interface KnownSkillMeta {
   name: string
   description: string
@@ -155,8 +155,8 @@ export interface KnownSkillMeta {
 const KNOWN_FILE = nodePath.join("amui", "known-skills.json")
 
 /**
- * 内置默认技能元数据表：从旧 OpenClaw 管理客户端 src/stores/openclaw.js 的
- * KNOWN_SKILLS 常量整体迁移而来（前端合并展示「可用技能」用）。
+ * 内置默认技能元数据表：从旧版前端的 KNOWN_SKILLS 常量整体迁移而来
+ * （前端合并展示「可用技能」用）。
  */
 export const DEFAULT_KNOWN_SKILLS: Record<string, KnownSkillMeta> = {
   "agent-browser": {
@@ -296,7 +296,7 @@ export const DEFAULT_KNOWN_SKILLS: Record<string, KnownSkillMeta> = {
   },
   "node-connect": {
     name: "node-connect",
-    description: "OpenClaw 节点连接诊断，解决配对问题",
+    description: "节点连接诊断，解决配对问题",
     category: "系统",
   },
 }

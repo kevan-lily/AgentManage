@@ -256,7 +256,7 @@
         <div class="dock-actions">
           <div
             class="dock-item"
-            @click="loadOpenClaw"
+            @click="loadData"
             :class="{ loading: loading }"
             @mouseenter="showTooltip('load')"
             @mouseleave="hideTooltip"
@@ -275,7 +275,7 @@
           <div
             class="dock-item"
             @click="refreshData"
-            :class="{ disabled: !openclawStore.loaded }"
+            :class="{ disabled: !opencodeStore.loaded }"
             @mouseenter="showTooltip('refresh')"
             @mouseleave="hideTooltip"
           >
@@ -293,7 +293,7 @@
           <div
             class="dock-item save-btn"
             @click="saveAll"
-            :class="{ disabled: !openclawStore.loaded }"
+            :class="{ disabled: !opencodeStore.loaded }"
             @mouseenter="showTooltip('save')"
             @mouseleave="hideTooltip"
           >
@@ -319,7 +319,7 @@
             </div>
           </div>
           <div class="header-right">
-            <el-tag v-if="openclawStore.loaded" type="success" effect="dark" size="small">
+            <el-tag v-if="opencodeStore.loaded" type="success" effect="dark" size="small">
               已加载
             </el-tag>
           </div>
@@ -397,7 +397,6 @@
 <script setup>
 import { ref, reactive, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { useOpenClawStore } from './stores/openclaw'
 import { useOpenCodeStore } from './stores/opencode.js'
 import { useConnectionStore } from './stores/connection'
 import { ElMessage } from 'element-plus'
@@ -411,7 +410,6 @@ import {
 
 const router = useRouter()
 const route = useRoute()
-const openclawStore = useOpenClawStore()
 const opencodeStore = useOpenCodeStore()
 const connectionStore = useConnectionStore()
 
@@ -528,7 +526,7 @@ const navigateTo = (path) => {
   clearTimeout(hideBubbleTimer)
 }
 
-const loadOpenClaw = async () => {
+const loadData = async () => {
   loading.value = true
   try {
     // OpenCode 配置数据链：先探活连接，再取内置合并结果与用户文件原文（useOpenCodeStore）
@@ -544,10 +542,11 @@ const loadOpenClaw = async () => {
 }
 
 const refreshData = async () => {
-  if (!openclawStore.loaded) return
+  if (!opencodeStore.loaded) return
   refreshing.value = true
   try {
-    await openclawStore.loadWorkspaceFiles()
+    // 重新拉取内置合并结果与用户配置文件原文
+    await opencodeStore.loadConfig()
     ElMessage.success('数据已刷新')
   } catch (error) {
     ElMessage.error('刷新失败: ' + error.message)
@@ -557,9 +556,9 @@ const refreshData = async () => {
 }
 
 const saveAll = async () => {
-  if (!openclawStore.loaded) return
+  if (!opencodeStore.loaded) return
   try {
-    await openclawStore.saveConfig(openclawStore.config)
+    await opencodeStore.saveConfig(opencodeStore.configText)
     ElMessage.success('保存成功')
   } catch (error) {
     ElMessage.error('保存失败: ' + error.message)
