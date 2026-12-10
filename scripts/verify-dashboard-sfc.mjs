@@ -13,7 +13,7 @@ const files = readdirSync(dir).filter(f => f.endsWith('.vue'))
 const taskFiles = [
   'TokenStats.vue', 'TokenChart.vue', 'StatsCards.vue', 'SystemStatus.vue',
   'AlertsPanel.vue', 'Dashboard.vue', 'WelcomeSection.vue',
-  'InsightStream.vue', 'ProblemSessions.vue',
+  'InsightStream.vue',
   'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue'
 ]
 

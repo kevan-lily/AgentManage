@@ -5,10 +5,9 @@
       <WelcomeSection />
     </div>
 
-    <!-- 第一行：Agent 思维片段 + 失败/中断会话（后者无数据时整卡隐藏，栅格自动收回） -->
+    <!-- 第一行：Agent 思维片段（独占整行） -->
     <div class="insight-row">
       <InsightStream ref="insightStreamRef" />
-      <ProblemSessions />
     </div>
 
     <!-- 第二行：项目概览 + 工作文档 + 最近会话 -->
@@ -44,7 +43,6 @@ import WelcomeSection from './WelcomeSection.vue'
 import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
 import InsightStream from './InsightStream.vue'
-import ProblemSessions from './ProblemSessions.vue'
 import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import TokenStats from './TokenStats.vue'
@@ -77,7 +75,7 @@ function startAutoRefresh() {
 
 // 刷新所有组件
 async function refreshAllComponents() {
-  // 1. 刷新用量数据（会话列表、服务端聚合、服务信息；失败/中断卡片随 store 自动更新）
+  // 1. 刷新用量数据（会话列表、服务端聚合、服务信息）
   await usageStore.loadUsage()
 
   // 2. 刷新思维片段
@@ -136,7 +134,7 @@ onUnmounted(() => {
   width: 100%;
 }
 
-/* 第一行：思维片段 + 失败/中断会话（auto-fit：单卡隐藏时另一卡自动占满整行） */
+/* 第一行：思维片段独占整行（auto-fit 单卡自然占满，保留以兼容窄容器回落） */
 .insight-row {
   width: 100%;
   display: grid;
