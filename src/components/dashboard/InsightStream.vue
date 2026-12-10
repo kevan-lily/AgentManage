@@ -32,7 +32,7 @@
       {{ hasEntries ? '该标签下暂无片段' : 'AI 工作中发现的重点会自动记录在这里' }}
     </div>
     <!-- 知识图谱视图：时间主轴 + 上下枝干（思维导图式，黑白范式：默认低对比，hover 提亮） -->
-    <div v-else-if="viewMode === 'graph'" class="graph-wrap">
+    <div v-else-if="viewMode === 'graph'" ref="graphWrapRef" class="graph-wrap">
       <div class="graph-canvas">
         <!-- 标签 chips 行：全量片段标签聚合去重；点击硬过滤（只裁剪展示，不影响布局） -->
         <div class="tag-chips">
@@ -46,10 +46,10 @@
         </div>
         <!-- 顶部小字：语义边更新时间（服务未生成时整行不渲染） -->
         <div class="semantic-stamp" v-if="semanticUpdatedAt">语义边更新于 {{ semanticUpdatedAt }}</div>
-        <svg class="brain-graph" viewBox="0 0 520 380" preserveAspectRatio="xMidYMid meet">
-          <!-- 星点装饰：固定坐标 -->
+        <svg class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet">
+          <!-- 星点装饰：固定坐标按画布宽度比例横向铺展 -->
           <g class="star-field">
-            <circle v-for="(s, si) in STARS" :key="si" :cx="s[0]" :cy="s[1]" :r="s[2]" fill="#ffffff" :fill-opacity="s[3]" />
+            <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" fill="#ffffff" :fill-opacity="s[3]" />
           </g>
           <!-- 时间主轴：横向单色细线，左旧右新；刻度 HH:mm 置于轴下方（描边垫底防枝干穿字） -->
           <line class="trunk-line" :x1="trunk.x1" :y1="trunk.y" :x2="trunk.x2" :y2="trunk.y" />
@@ -178,7 +178,7 @@
   </el-card>
 </template>
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Connection, Menu } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
@@ -284,8 +284,32 @@ const STARS = [
 const SEMANTIC_BASE_OPACITY = 0.2
 // 主轴节点统一半径（时间轴形态节点等权，不再随度数缩放）
 const NODE_R = 3.5
-// 画布参数：与 timelineLayout 默认一致（520×380，主轴 y=190，聚簇阈值 30，层距 30，叶距 12）
-const TL_OPTS = { width: 520, leftMargin: 40, rightMargin: 40, trunkY: 190, clusterGap: 30, laneSpacing: 30, leafSpacing: 12 }
+// 画布参数：与 timelineLayout 默认一致（高 380，主轴 y=190，聚簇阈值 30，层距 30，叶距 12）；
+// 宽度来自 ResizeObserver 实测（响应式画布：独占整行后节点横向铺开，不再随卡片宽等比放大）
+// 实测画布宽度（初始 520 与 timelineLayout 默认一致；下限 320 防可用宽为负：40+40 边距 + minTextPx 22 保底）
+const canvasWidth = ref(520)
+const tlOpts = computed(() => ({
+  width: canvasWidth.value,
+  leftMargin: 40, rightMargin: 40, trunkY: 190, clusterGap: 30, laneSpacing: 30, leafSpacing: 12,
+}))
+// 星点 x 铺展系数：STARS 固定坐标适配旧 520 宽，画布变宽后按比例铺满新画布
+const widthScale = computed(() => canvasWidth.value / 520)
+// 模板 ref：图谱视图容器（v-else-if 内，随视图切换挂载/卸载）
+const graphWrapRef = ref(null)
+let resizeObserver = null
+// 容器实测宽度驱动布局：ref 挂载时新建 observer，卸载时断开（切回图谱视图自动重绑）
+watch(graphWrapRef, (el) => {
+  if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null }
+  if (el) {
+    resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        canvasWidth.value = Math.max(320, Math.round(entry.contentRect.width))
+      }
+    })
+    resizeObserver.observe(el)
+  }
+})
+onUnmounted(() => { if (resizeObserver) resizeObserver.disconnect() })
 // 悬浮节点 id（高亮其枝干与直接连边，其余淡出）
 const hoverId = ref(null)
 // 图数据。规格红线：边计算永远基于全量 insightEntries（buildEdges 不吃过滤子集，
@@ -322,7 +346,7 @@ const graphData = computed(() => {
 // 时间主轴布局（确定性纯函数）：全量条目按 createdAt 落轴，近邻聚簇、簇内上下枝干
 // 布局输入的兜底 id 规则与 graphData 一致（e:${i}），两条数据通道节点可互查
 const layoutInput = computed(() => store.insightEntries.map((e, i) => ({ ...e, id: e.id || `e:${i}` })))
-const layout = computed(() => timelineLayout(layoutInput.value, TL_OPTS))
+const layout = computed(() => timelineLayout(layoutInput.value, tlOpts.value))
 const trunk = computed(() => layout.value.trunk)
 const ticks = computed(() => layout.value.ticks)
 // 展示节点：activeTag 硬过滤只影响这里（位置来自全量布局，过滤后不漂移）
