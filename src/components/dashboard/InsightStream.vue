@@ -303,7 +303,9 @@ watch(graphWrapRef, (el) => {
   if (el) {
     resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        canvasWidth.value = Math.max(320, Math.round(entry.contentRect.width))
+        // 同值短路：viewBox 宽度不变时不再赋值，减少回环通知
+        const w = Math.max(320, Math.round(entry.contentRect.width))
+        if (w !== canvasWidth.value) canvasWidth.value = w
       }
     })
     resizeObserver.observe(el)
@@ -559,7 +561,8 @@ defineExpose({ loadData })
 }
 .brain-graph {
   width: 100%;
-  height: auto;
+  /* 高度固定 380px（与 viewBox 高一致，缩放恒 1:1）：断掉「宽度变化→SVG 高度变化→容器高度变化」的 ResizeObserver 回环 */
+  height: 380px;
   display: block;
   user-select: none;
 }
