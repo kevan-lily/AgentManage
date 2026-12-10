@@ -289,19 +289,31 @@ describe("readDocFile：读白名单内文本文件", () => {
 })
 
 describe("DEFAULT_DOC_ROOTS：默认根清单与生产白名单规则", () => {
-  it("默认清单含三个根：全局配置 / 接口文档 HttpFile / 项目文档", () => {
-    expect(DEFAULT_DOC_ROOTS.map((r) => r.id)).toEqual(["global", "httpfile", "project"])
+  it("默认清单含四个根：全局配置 / 接口文档 HttpFile / Apollo 配置 / 项目文档", () => {
+    expect(DEFAULT_DOC_ROOTS.map((r) => r.id)).toEqual(["global", "httpfile", "apollo", "project"])
     expect(nodePath.basename(DEFAULT_DOC_ROOTS[1].root)).toBe("HttpFile")
-    expect(nodePath.basename(DEFAULT_DOC_ROOTS[2].root)).toBe("AgentManangeUI")
+    expect(nodePath.basename(DEFAULT_DOC_ROOTS[2].root)).toBe("apollo_config")
+    expect(nodePath.basename(DEFAULT_DOC_ROOTS[3].root)).toBe("AgentManangeUI")
   })
 
   it("生产规则冒烟：任务书样例路径全部按预期判定", () => {
-    const [globalSpec, httpSpec, projectSpec] = DEFAULT_DOC_ROOTS
+    // 按 id 取根（不按位置解构，插入新根不影响本用例）
+    const byId = Object.fromEntries(DEFAULT_DOC_ROOTS.map((r) => [r.id, r]))
+    const globalSpec = byId.global
+    const httpSpec = byId.httpfile
+    const apolloSpec = byId.apollo
+    const projectSpec = byId.project
     expect(isDocPath(globalSpec, "AGENTS.md")).toBe(true)
     expect(isDocPath(globalSpec, "skills/demo/SKILL.md")).toBe(true)
     expect(isDocPath(httpSpec, "api-verify.http")).toBe(true)
     expect(isDocPath(httpSpec, "otc-settlement-api.md")).toBe(true)
     expect(isDocPath(httpSpec, "elliptic-kya.json")).toBe(false)
+    expect(isDocPath(apolloSpec, "rc-server.yml")).toBe(true)
+    expect(isDocPath(apolloSpec, "uat环境/rc-server.yml")).toBe(true)
+    expect(isDocPath(apolloSpec, "rc-fuse.yaml")).toBe(true)
+    expect(isDocPath(apolloSpec, "uat环境配置.md")).toBe(true)
+    expect(isDocPath(apolloSpec, ".DS_Store")).toBe(false)
+    expect(isDocPath(apolloSpec, "random-binary.exe")).toBe(false)
     expect(isDocPath(projectSpec, "docs/plan.md")).toBe(true)
     expect(isDocPath(projectSpec, ".superpowers/sdd/task-13-report.md")).toBe(true)
     expect(isDocPath(projectSpec, "node_modules/vite/index.js")).toBe(false)

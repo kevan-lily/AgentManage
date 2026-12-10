@@ -6,16 +6,24 @@
           <el-icon class="header-icon"><FolderOpened /></el-icon>
           <span class="header-title">工作文档</span>
           <el-tag size="small" type="info" class="stats-tag">
-            {{ stats.folders }} 目录 / {{ stats.files }} 文件
+            {{ stats.files }} 文件
           </el-tag>
         </div>
         <div class="header-actions">
+          <el-input
+            v-model="filterQuery"
+            placeholder="搜索文件名…"
+            clearable
+            size="small"
+            class="search-input"
+            :prefix-icon="Search"
+          />
           <el-tooltip content="展开全部" placement="top">
             <el-button text size="small" @click="expandAll">
               <el-icon><ArrowDown /></el-icon>
             </el-button>
           </el-tooltip>
-          <el-tooltip content="折叠全部" placement="top">
+          <el-tooltip content="折叠全部分组" placement="top">
             <el-button text size="small" @click="collapseAll">
               <el-icon><ArrowUp /></el-icon>
             </el-button>
@@ -28,65 +36,85 @@
         </div>
       </div>
     </template>
-    
+
     <div class="tree-container" v-loading="loading">
       <el-scrollbar height="100%">
         <div class="tree-content">
-          <template v-for="item in flatTree" :key="item.id">
-            <!-- 目录 -->
-            <div 
-              v-if="item.isDir" 
-              class="tree-dir"
-              :style="{ paddingLeft: item.level * 16 + 8 + 'px' }"
-              @click="toggleDir(item)"
-            >
-              <div class="dir-content">
-                <el-icon class="dir-arrow" :class="{ expanded: item.expanded }">
-                  <ArrowRight />
-                </el-icon>
-                <el-icon class="dir-icon">
-                  <FolderOpened v-if="item.expanded" />
-                  <Folder v-else />
-                </el-icon>
-                <span class="dir-name" :title="item.rootId ? rootTitleMap[item.rootId] : ''">
-                  {{ item.label }}
-                </span>
-                <span class="dir-count" v-if="item.fileCount">{{ item.fileCount }}</span>
+          <!-- 分组卡片：每个白名单根一张卡，组头带色点/计数/路径提示 -->
+          <section
+            v-for="group in displayGroups"
+            :key="group.id"
+            class="doc-group"
+            :data-root="group.rootId"
+          >
+            <div class="group-head" @click="toggleDir(group)">
+              <el-icon class="group-arrow" :class="{ expanded: isGroupExpanded(group) }">
+                <ArrowRight />
+              </el-icon>
+              <span class="group-dot" aria-hidden="true"></span>
+              <span class="group-name">{{ group.label }}</span>
+              <span class="group-badge">{{ group.fileCount ?? 0 }}</span>
+              <span class="group-path">{{ rootTitleMap[group.rootId] || '' }}</span>
+            </div>
+
+            <div v-show="isGroupExpanded(group) || hasQuery" class="group-body">
+              <template v-for="item in (groupRows[group.id] || [])" :key="item.id">
+                <!-- 目录行 -->
+                <div
+                  v-if="item.isDir"
+                  class="tree-dir"
+                  :style="{ paddingLeft: item.level * 14 + 10 + 'px' }"
+                  @click="toggleDir(item)"
+                >
+                  <el-icon class="dir-arrow" :class="{ expanded: item.expanded }">
+                    <ArrowRight />
+                  </el-icon>
+                  <el-icon class="dir-icon">
+                    <FolderOpened v-if="item.expanded" />
+                    <Folder v-else />
+                  </el-icon>
+                  <span class="dir-name">{{ item.label }}</span>
+                  <span class="dir-count" v-if="item.fileCount">{{ item.fileCount }}</span>
+                </div>
+                <!-- 文件行 -->
+                <div
+                  v-else-if="item.parentExpanded !== false"
+                  class="tree-file"
+                  :style="{ paddingLeft: item.level * 14 + 28 + 'px' }"
+                  @click="openFile(item)"
+                >
+                  <el-icon class="file-icon" :class="getFileIconClass(item.label)">
+                    <Document v-if="isMarkdown(item.label)" />
+                    <DocumentCopy v-else-if="isText(item.label)" />
+                    <Picture v-else-if="isImage(item.label)" />
+                    <Files v-else />
+                  </el-icon>
+                  <span class="file-name" :title="item.mtime ? `${item.label}（${formatTime(item.mtime)}）` : item.label">{{ item.label }}</span>
+                  <span class="file-ext" :class="extClass(item.label)" v-if="extOf(item.label)">{{ extOf(item.label) }}</span>
+                  <el-icon class="file-action"><View /></el-icon>
+                </div>
+              </template>
+
+              <!-- 搜索无命中 -->
+              <div v-if="hasQuery && (groupRows[group.id] || []).length === 0" class="group-empty">
+                无匹配文件
               </div>
             </div>
-            <!-- 文件 -->
-            <div 
-              v-if="!item.isDir && item.parentExpanded"
-              class="tree-file"
-              :style="{ paddingLeft: item.level * 16 + 28 + 'px' }"
-              @click="openFile(item)"
-            >
-              <div class="file-content">
-                <el-icon class="file-icon" :class="getFileIconClass(item.label)">
-                  <Document v-if="isMarkdown(item.label)" />
-                  <DocumentCopy v-else-if="isText(item.label)" />
-                  <Picture v-else-if="isImage(item.label)" />
-                  <Files v-else />
-                </el-icon>
-                <span class="file-name" :title="item.mtime ? `${item.label}（${formatTime(item.mtime)}）` : item.label">{{ item.label }}</span>
-                <el-icon class="file-action"><View /></el-icon>
-              </div>
-            </div>
-          </template>
-          
-          <el-empty 
-            v-if="flatTree.length === 0 && !loading" 
-            description="暂无文档" 
+          </section>
+
+          <el-empty
+            v-if="displayGroups.length === 0 && !loading"
+            description="暂无文档"
             :image-size="60"
           >
             <template #description>
-              <span class="empty-text">白名单目录内暂无文档</span>
+              <span class="empty-text">{{ hasQuery ? '没有匹配的文档' : '白名单目录内暂无文档' }}</span>
             </template>
           </el-empty>
         </div>
       </el-scrollbar>
     </div>
-    
+
     <!-- 预览弹窗 -->
     <el-dialog
       v-model="previewVisible"
@@ -112,31 +140,34 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { 
-  Refresh, 
-  ArrowRight, 
-  Folder, 
-  FolderOpened, 
-  Document, 
-  DocumentCopy, 
-  Picture, 
-  Files, 
+import {
+  Refresh,
+  ArrowRight,
+  Folder,
+  FolderOpened,
+  Document,
+  DocumentCopy,
+  Picture,
+  Files,
   View,
   ArrowDown,
-  ArrowUp
+  ArrowUp,
+  Search
 } from '@element-plus/icons-vue'
 import { marked } from 'marked'
 import { ElMessage } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
 // 数据源：插件 docs.tree / docs.read（白名单根：全局配置 ~/.config/opencode、
-// 接口文档 ~/Desktop/HttpFile、项目文档 ~/Desktop/WorkStation/AgentManangeUI）。
+// 接口文档 ~/Desktop/HttpFile、Apollo 配置 ~/Documents/Project/apollo_config、
+// 项目文档 ~/Desktop/WorkStation/AgentManangeUI）。
 // 旧版内置演示数据已退役；符号链接不跟随，白名单外文件不展示
 const store = useOpenCodeStore()
 
 const loading = ref(false)
 const treeData = ref([])
 const expandedDirs = ref(new Set())
+const filterQuery = ref('')
 const previewVisible = ref(false)
 const previewTitle = ref('')
 const previewPath = ref('')
@@ -149,39 +180,70 @@ const stats = ref({
   files: 0
 })
 
-// 分组根 id 的中文标题（顶层分组节点的悬浮提示）
+// 分组根 id 的路径提示（组头右侧小字）
 const rootTitleMap = {
-  global: '全局配置 ~/.config/opencode',
-  httpfile: '接口文档 ~/Desktop/HttpFile',
-  project: '项目文档 ~/Desktop/WorkStation/AgentManangeUI'
+  global: '~/.config/opencode',
+  httpfile: '~/Desktop/HttpFile',
+  apollo: '~/Documents/Project/apollo_config',
+  project: '~/Desktop/WorkStation/AgentManangeUI'
 }
 
-// 扁平化树结构（目录在前、展开才下钻，与树形交互逻辑解耦）
-const flatTree = computed(() => {
-  const result = []
-  
-  function flatten(items, level = 0, parentExpanded = true) {
+// 是否处于搜索态（搜索时分组与子目录强制全展开）
+const hasQuery = computed(() => filterQuery.value.trim().length > 0)
+
+// 搜索过滤：保留命中文件名/目录名的节点及其祖先链（目录名命中时整棵保留）
+function filterTree(items, q) {
+  const out = []
+  for (const item of items) {
+    const hit = item.label.toLowerCase().includes(q)
+    if (item.isDir) {
+      if (hit) {
+        out.push(item)
+      } else if (item.children) {
+        const kids = filterTree(item.children, q)
+        if (kids.length) out.push({ ...item, children: kids })
+      }
+    } else if (hit) {
+      out.push(item)
+    }
+  }
+  return out
+}
+
+// 展示用分组列表（搜索时替换为过滤后的树）
+const displayGroups = computed(() => {
+  const q = filterQuery.value.trim().toLowerCase()
+  if (!q) return treeData.value
+  return filterTree(treeData.value, q)
+})
+
+// 分组 → 组内扁平行（分组头单独渲染，这里只 flatten children；搜索态强制展开）
+const groupRows = computed(() => {
+  const map = {}
+  const forceExpand = hasQuery.value
+  function flatten(items, level, out) {
     for (const item of items) {
-      const isExpanded = expandedDirs.value.has(item.id)
-      
-      result.push({
-        ...item,
-        level,
-        expanded: isExpanded,
-        parentExpanded
-      })
-      
-      if (item.isDir && item.children && isExpanded) {
-        flatten(item.children, level + 1, true)
+      const expanded = forceExpand || expandedDirs.value.has(item.id)
+      out.push({ ...item, level, expanded })
+      if (item.isDir && item.children && expanded) {
+        flatten(item.children, level + 1, out)
       }
     }
   }
-  
-  flatten(treeData.value)
-  return result
+  for (const group of displayGroups.value) {
+    const rows = []
+    if (group.children) flatten(group.children, 0, rows)
+    map[group.id] = rows
+  }
+  return map
 })
 
-// 切换目录展开
+// 分组展开态：搜索态恒展开
+function isGroupExpanded(group) {
+  return hasQuery.value || expandedDirs.value.has(group.id)
+}
+
+// 切换目录/分组展开
 function toggleDir(item) {
   if (expandedDirs.value.has(item.id)) {
     expandedDirs.value.delete(item.id)
@@ -191,28 +253,27 @@ function toggleDir(item) {
   expandedDirs.value = new Set(expandedDirs.value)
 }
 
-// 展开全部
+// 展开全部（作用在展示树上的可见目录）
 function expandAll() {
   function addAllDirs(items) {
     for (const item of items) {
       if (item.isDir) {
         expandedDirs.value.add(item.id)
-        if (item.children) {
-          addAllDirs(item.children)
-        }
+        if (item.children) addAllDirs(item.children)
       }
     }
   }
-  addAllDirs(treeData.value)
+  addAllDirs(displayGroups.value)
   expandedDirs.value = new Set(expandedDirs.value)
 }
 
-// 折叠全部
+// 折叠全部（含搜索态解除）
 function collapseAll() {
   expandedDirs.value.clear()
+  filterQuery.value = ''
 }
 
-// 加载文档树：插件 docs.tree 返回白名单分组树，默认展开全部顶层分组
+// 加载文档树：插件 docs.tree 返回白名单分组树，默认展开全部分组
 async function loadDocuments() {
   loading.value = true
 
@@ -236,7 +297,7 @@ async function loadDocuments() {
     count(treeData.value)
     stats.value = { folders, files }
 
-    // 默认只展开顶层分组（目录多了逐层展开反而难找）
+    // 默认展开全部顶层分组
     expandedDirs.value = new Set(treeData.value.map((g) => g.id))
   } catch (err) {
     console.error('加载文档树失败:', err)
@@ -254,7 +315,7 @@ function isMarkdown(filename) {
 }
 
 function isText(filename) {
-  return /\.(txt|json|js|ts|vue|py|java|go|rs|cpp|c|h|sql|yaml|yml|xml|sh|bash|zsh|http)$/.test(filename)
+  return /\.(txt|json|js|ts|vue|py|java|go|rs|cpp|c|h|sql|yaml|yml|xml|properties|sh|bash|zsh|http)$/.test(filename)
 }
 
 function isImage(filename) {
@@ -266,6 +327,25 @@ function getFileIconClass(filename) {
   if (isText(filename)) return 'text-icon'
   if (isImage(filename)) return 'img-icon'
   return 'file-icon'
+}
+
+// 文件后缀标签：提取展示用后缀（无后缀返回空串不渲染）
+function extOf(filename) {
+  const m = filename.match(/\.([A-Za-z0-9]+)$/)
+  return m ? m[1].toUpperCase() : ''
+}
+
+// 后缀标签配色（按常见类型分组着色）
+function extClass(filename) {
+  const lower = filename.toLowerCase()
+  if (lower.endsWith('.http')) return 'ext-http'
+  if (lower.endsWith('.md')) return 'ext-md'
+  if (/\.(yml|yaml)$/.test(lower)) return 'ext-yml'
+  if (lower.endsWith('.properties')) return 'ext-properties'
+  if (lower.endsWith('.sql')) return 'ext-sql'
+  if (lower.endsWith('.json')) return 'ext-json'
+  if (/\.(py|ts|js|vue|sh)$/.test(lower)) return 'ext-code'
+  return 'ext-other'
 }
 
 // 修改时间格式化（文件悬浮提示用）
@@ -301,7 +381,7 @@ async function openFile(item) {
 // 渲染预览内容：Markdown 走 marked；纯文本（如 .http）先转义再包 pre 保留换行
 const renderedContent = computed(() => {
   if (!previewContent.value) return ''
-  
+
   if (!previewIsMarkdown.value) {
     return `<pre class="raw-text">${escapeHtml(previewContent.value)}</pre>`
   }
@@ -310,14 +390,14 @@ const renderedContent = computed(() => {
     breaks: true,
     gfm: true
   })
-  
+
   let html = marked(previewContent.value)
-  
+
   // 给标题添加样式
   html = html.replace(/<h1>/g, '<h1 class="md-h1">')
   html = html.replace(/<h2>/g, '<h2 class="md-h2">')
   html = html.replace(/<h3>/g, '<h3 class="md-h3">')
-  
+
   return html
 })
 
@@ -328,6 +408,7 @@ function escapeHtml(text) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 onMounted(() => {
@@ -361,6 +442,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 12px 16px;
   background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
 }
@@ -369,6 +451,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .header-icon {
@@ -389,7 +472,14 @@ onMounted(() => {
 
 .header-actions {
   display: flex;
+  align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+
+.search-input {
+  width: 150px;
+  margin-right: 4px;
 }
 
 .header-actions :deep(.el-button) {
@@ -405,35 +495,128 @@ onMounted(() => {
 }
 
 .tree-content {
-  padding: 6px 8px;
+  padding: 10px 10px 12px;
 }
 
-/* 目录样式 */
-.tree-dir {
-  border-radius: 8px;
+/* ====== 分组卡片 ====== */
+.doc-group {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  background: #ffffff;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.doc-group:last-child {
+  margin-bottom: 0;
+}
+
+.doc-group:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+/* 分组 accent 色：data-root 区色点与组头左侧条 */
+.doc-group[data-root='global']   { --group-accent: #3b82f6; }
+.doc-group[data-root='httpfile'] { --group-accent: #f59e0b; }
+.doc-group[data-root='apollo']   { --group-accent: #14b8a6; }
+.doc-group[data-root='project']  { --group-accent: #8b5cf6; }
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
   cursor: pointer;
-  transition: all 0.2s ease;
-  margin-bottom: 2px;
   user-select: none;
+  background: #f8fafc;
+  border-left: 3px solid var(--group-accent, #94a3b8);
+  transition: background 0.2s ease;
+}
+
+.group-head:hover {
+  background: #f1f5f9;
+}
+
+.group-arrow {
+  font-size: 12px;
+  color: #94a3b8;
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.group-arrow.expanded {
+  transform: rotate(90deg);
+  color: var(--group-accent, #3b82f6);
+}
+
+.group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--group-accent, #94a3b8);
+  flex-shrink: 0;
+}
+
+.group-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+  flex-shrink: 0;
+}
+
+.group-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--group-accent, #64748b);
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  padding: 1px 8px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.group-path {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-body {
+  border-top: 1px solid #f1f5f9;
+  padding: 4px 6px 6px;
+}
+
+.group-empty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+/* ====== 组内目录行 ====== */
+.tree-dir {
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  margin-bottom: 1px;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
 }
 
 .tree-dir:hover {
   background: #f1f5f9;
 }
 
-.tree-dir.is-match {
-  background: #fef3c7;
-}
-
-.dir-content {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-}
-
 .dir-arrow {
-  font-size: 12px;
+  font-size: 11px;
   color: #94a3b8;
   transition: transform 0.2s ease;
   flex-shrink: 0;
@@ -445,37 +628,42 @@ onMounted(() => {
 }
 
 .dir-icon {
-  font-size: 16px;
+  font-size: 14px;
   color: #f59e0b;
   flex-shrink: 0;
 }
 
 .dir-name {
   flex: 1;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: #334155;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dir-count {
-  font-size: 11px;
+  font-size: 10px;
   color: #64748b;
   background: #f1f5f9;
-  padding: 2px 8px;
-  border-radius: 10px;
+  padding: 1px 7px;
+  border-radius: 9px;
   font-weight: 500;
+  flex-shrink: 0;
 }
 
-/* 文件样式 */
+/* ====== 组内文件行 ====== */
 .tree-file {
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background 0.15s ease;
   margin-bottom: 1px;
   user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
 }
 
 .tree-file:hover {
@@ -486,19 +674,8 @@ onMounted(() => {
   opacity: 1;
 }
 
-.tree-file.is-match {
-  background: #fef3c7;
-}
-
-.file-content {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-}
-
 .file-icon {
-  font-size: 15px;
+  font-size: 14px;
   flex-shrink: 0;
 }
 
@@ -527,122 +704,154 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+/* 后缀标签：按类型着色的小徽章 */
+.file-ext {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
+}
+
+.file-ext.ext-http {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+.file-ext.ext-md {
+  color: #1d4ed8;
+  background: #dbeafe;
+}
+
+.file-ext.ext-yml {
+  color: #047857;
+  background: #d1fae5;
+}
+
+.file-ext.ext-properties {
+  color: #0f766e;
+  background: #ccfbf1;
+}
+
+.file-ext.ext-sql {
+  color: #6d28d9;
+  background: #ede9fe;
+}
+
+.file-ext.ext-json {
+  color: #a16207;
+  background: #fef9c3;
+}
+
+.file-ext.ext-code {
+  color: #4338ca;
+  background: #e0e7ff;
+}
+
+.file-ext.ext-other {
+  color: #64748b;
+  background: #f1f5f9;
+}
+
 .file-action {
-  font-size: 14px;
+  font-size: 13px;
   color: #3b82f6;
   opacity: 0;
-  transition: opacity 0.2s;
+  transition: opacity 0.15s ease;
+  flex-shrink: 0;
 }
 
-/* 空状态 */
 .empty-text {
+  font-size: 12px;
   color: #94a3b8;
-  font-size: 13px;
 }
 
-.no-search-result {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 40px 20px;
-  color: #94a3b8;
-  font-size: 13px;
-  gap: 8px;
-}
-
-.no-search-result .el-icon {
-  font-size: 24px;
-}
-
-/* 预览弹窗 */
-.preview-dialog :deep(.el-dialog) {
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-/* 纯文本预览（.http 等非 Markdown 文件）：等宽字体保留换行 */
-.preview-content :deep(pre.raw-text) {
-  font-family: var(--el-font-family, monospace);
-  font-size: 13px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-all;
-  margin: 0;
-}
-
+/* ====== 预览弹窗 ====== */
 .preview-dialog :deep(.el-dialog__header) {
   border-bottom: 1px solid #e5e7eb;
+  margin-right: 0;
   padding: 16px 20px;
-  margin: 0;
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
 }
 
 .preview-dialog :deep(.el-dialog__title) {
-  font-weight: 600;
   font-size: 15px;
+  font-weight: 600;
   color: #1e293b;
 }
 
 .preview-dialog :deep(.el-dialog__body) {
-  padding: 0;
-}
-
-.preview-dialog :deep(.el-dialog__footer) {
-  border-top: 1px solid #e5e7eb;
-  padding: 12px 20px;
-  background: #fafbfc;
+  padding: 16px 20px;
 }
 
 .preview-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
 }
 
 .file-path {
   font-size: 12px;
   color: #94a3b8;
+  font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .preview-content {
-  padding: 24px;
   font-size: 14px;
-  line-height: 1.8;
-  color: #1e293b;
+  line-height: 1.7;
+  color: #334155;
+  word-break: break-word;
+}
+
+.preview-content .raw-text {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 14px;
+  border-radius: 8px;
+  font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
 }
 
 .preview-content :deep(.md-h1) {
-  font-size: 26px;
-  margin: 0 0 20px 0;
-  padding-bottom: 12px;
-  border-bottom: 2px solid #e2e8f0;
-  color: #0f172a;
+  font-size: 20px;
   font-weight: 700;
+  color: #0f172a;
+  margin: 20px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid #e2e8f0;
 }
 
 .preview-content :deep(.md-h2) {
-  font-size: 20px;
-  margin: 28px 0 14px 0;
-  color: #3b82f6;
-  padding-left: 12px;
-  border-left: 4px solid #3b82f6;
+  font-size: 17px;
   font-weight: 600;
+  color: #1e293b;
+  margin: 18px 0 10px;
 }
 
 .preview-content :deep(.md-h3) {
-  font-size: 16px;
-  margin: 20px 0 10px 0;
-  color: #475569;
+  font-size: 15px;
   font-weight: 600;
+  color: #334155;
+  margin: 14px 0 8px;
 }
 
 .preview-content :deep(p) {
-  margin: 12px 0;
+  margin: 8px 0;
 }
 
-.preview-content :deep(ul), .preview-content :deep(ol) {
-  padding-left: 24px;
-  margin: 12px 0;
+.preview-content :deep(ul),
+.preview-content :deep(ol) {
+  padding-left: 22px;
+  margin: 8px 0;
 }
 
 .preview-content :deep(li) {
@@ -690,7 +899,8 @@ onMounted(() => {
   overflow: hidden;
 }
 
-.preview-content :deep(th), .preview-content :deep(td) {
+.preview-content :deep(th),
+.preview-content :deep(td) {
   border: 1px solid #e2e8f0;
   padding: 10px 14px;
   text-align: left;

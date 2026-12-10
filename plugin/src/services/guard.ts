@@ -83,7 +83,9 @@ export interface DocRootSpec {
  * 默认根清单（需求原文给定，与当前 AI 业务流程对齐）：
  * 1. 全局配置 ~/.config/opencode：AGENTS.md、skills/**、commands/**、agents/**
  * 2. 接口文档 ~/Desktop/HttpFile：递归 *.http 与 *.md
- * 3. 项目文档 ~/Desktop/WorkStation/AgentManangeUI：AGENTS.md、README.md、docs/**、
+ * 3. Apollo 配置 ~/Documents/Project/apollo_config：递归 *.properties/.yml/.yaml/.sql/.md
+ *    （用户复制到此的测试环境 Apollo 配置，含 uat环境/ 子目录）
+ * 4. 项目文档 ~/Desktop/WorkStation/AgentManangeUI：AGENTS.md、README.md、docs/**、
  *    .superpowers/**（仅 .md），剪枝 node_modules/.git/dist
  * 备案：HttpFile 与项目根按需求原文锚定当前用户主目录展开（homedir()），
  * 多用户机器上需按用户调整。
@@ -101,6 +103,13 @@ export const DEFAULT_DOC_ROOTS: readonly DocRootSpec[] = [
     label: "接口文档",
     root: nodePath.join(nodeOs.homedir(), "Desktop", "HttpFile"),
     includes: [{ entry: ".", extensions: [".http", ".md"] }],
+    excludes: ["node_modules", ".git", "dist"],
+  },
+  {
+    id: "apollo",
+    label: "Apollo 配置",
+    root: nodePath.join(nodeOs.homedir(), "Documents", "Project", "apollo_config"),
+    includes: [{ entry: ".", extensions: [".properties", ".yml", ".yaml", ".sql", ".md"] }],
     excludes: ["node_modules", ".git", "dist"],
   },
   {
