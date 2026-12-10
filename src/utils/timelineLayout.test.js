@@ -40,13 +40,18 @@ test('时间递增 clusterX 单调递增', () => {
   assert.equal(r.nodes[0].id, 'a', '最早时间排最左')
 })
 
-// 用例 4：全同时间 —— n 条均匀铺满可用区间，相邻距离 ≥ clusterGap（各自成簇不重叠）
-test('全同时间均匀分布不重叠', () => {
+// 用例 4：全同时间 —— 簇级等距下聚单簇居中，簇内 dot 逐条错开（不重叠、不出画布）
+test('全同时间聚单簇居中 dot 错开不重叠', () => {
   const entries = Array.from({ length: 11 }, (_, i) => mk(`e${i}`, 5000))
   const r = timelineLayout(entries, OPTS)
+  assert.equal(r.groups.length, 1, '全同时间应聚成单簇')
   assert.equal(r.nodes.length, 11)
-  for (let i = 1; i < r.nodes.length; i++) {
-    assert.ok(r.nodes[i].clusterX - r.nodes[i - 1].clusterX >= 30, `相邻簇距离应 ≥ clusterGap=30，实际 ${r.nodes[i].clusterX - r.nodes[i - 1].clusterX}`)
+  const xs = r.nodes.map(n => n.dotX)
+  for (let i = 1; i < xs.length; i++) {
+    assert.ok(Math.abs(xs[i] - xs[i - 1]) >= 7, `相邻 dot 间距应 ≥ 7，实际 ${Math.abs(xs[i] - xs[i - 1])}`)
+  }
+  for (const x of xs) {
+    assert.ok(x >= OPTS.leftMargin && x <= 520 - OPTS.rightMargin, `dotX ${x} 出画布`)
   }
 })
 
@@ -323,4 +328,70 @@ test('多成员簇内 dotX 与 branchEnd 两两互异', () => {
       assert.ok(d >= 10, `簇内 branchEnd e${i} 与 e${j} 应相距 ≥ 10，实际 ${d.toFixed(2)}`)
     }
   }
+})
+
+// ====== 簇级等距（Task 5：长空档不再撕裂分布）======
+
+const MIN = 60_000
+const HOUR = 3_600_000
+
+// 造「凌晨 2 条 + 8h 空档 + 下午 5 条」场景（用户真实数据形态：簇少、有空档）
+// 时间戳以「今天本地午夜」为基准的绝对毫秒（fmtTick 按本地时区取 HH:mm，相对毫秒会被时区偏移）
+function mkGapEntries() {
+  const base = new Date()
+  base.setHours(0, 0, 0, 0)
+  const BASE = base.getTime()
+  const entries = [mk('n0', BASE), mk('n1', BASE + MIN)]
+  for (let k = 1; k <= 5; k++) entries.push(mk(`d${k}`, BASE + 8 * HOUR + 5 * MIN * k))
+  return entries
+}
+
+// 用例 17：簇心等距 —— 两簇簇心钉在可用宽 25% / 75%，长空档不再把簇挤到两端
+test('簇心等距：长空档不再撕裂分布', () => {
+  const r = timelineLayout(mkGapEntries(), OPTS)
+  assert.equal(r.groups.length, 2, '应聚成 2 簇（凌晨簇 + 下午簇）')
+  const c0 = r.groups[0].x
+  const c1 = r.groups[1].x
+  const usable = 520 - OPTS.leftMargin - OPTS.rightMargin
+  const exp0 = OPTS.leftMargin + usable * 0.25
+  const exp1 = OPTS.leftMargin + usable * 0.75
+  assert.ok(Math.abs(c0 - exp0) < 1, `首簇簇心应在可用宽 25%（${exp0}），实际 ${c0}`)
+  assert.ok(Math.abs(c1 - exp1) < 1, `次簇簇心应在可用宽 75%（${exp1}），实际 ${c1}`)
+  // 全部 dot 在画布内
+  for (const n of r.nodes) {
+    assert.ok(n.dotX >= OPTS.leftMargin && n.dotX <= 520 - OPTS.rightMargin, `dotX ${n.dotX} 出画布`)
+  }
+})
+
+// 用例 18：刻度视觉等距且反解真实时间 —— x 等距 110px、label 两端钳制且单调不减
+test('刻度视觉等距且标真实时间', () => {
+  const r = timelineLayout(mkGapEntries(), OPTS)
+  assert.equal(r.ticks.length, 5, '应仍是 5 个刻度')
+  // 等距：usableW=440 → 每段 110
+  for (let i = 1; i < r.ticks.length; i++) {
+    const d = r.ticks[i].x - r.ticks[i - 1].x
+    assert.ok(Math.abs(d - 110) < 0.01, `刻度应等距 110px，第 ${i} 段实际 ${d}`)
+  }
+  assert.equal(r.ticks[0].x, OPTS.leftMargin, '首刻度钉左边界')
+  assert.equal(r.ticks[4].x, 520 - OPTS.rightMargin, '末刻度钉右边界')
+  // 反解：凌晨簇均时 00:00:30 → "00:00"（两端钳制）；下午簇均时 8h+15m → "08:15"
+  assert.equal(r.ticks[0].label, '00:00', '首刻度应钳到最早簇时间')
+  assert.equal(r.ticks[4].label, '08:15', '末刻度应钳到最晚簇时间')
+  assert.equal(r.ticks[2].label, '04:07', '中点刻度应为两簇均时线性插值（约 04:07）')
+  const toMin = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3))
+  for (let i = 1; i < r.ticks.length; i++) {
+    assert.ok(toMin(r.ticks[i].label) >= toMin(r.ticks[i - 1].label), `刻度时间应单调不减：${r.ticks[i - 1].label} → ${r.ticks[i].label}`)
+  }
+})
+
+// 用例 19：超大簇 dot 不越界（终审 Important 1：clamp 上下界倒置缺陷）
+test('超大簇 dot 不越界（54 条 × 320 宽）', () => {
+  const W = 320
+  const entries = Array.from({ length: 54 }, (_, i) => mk(`b${i}`, i * 1000))
+  const r = timelineLayout(entries, { ...OPTS, width: W })
+  const lo = OPTS.leftMargin
+  const hi = W - OPTS.rightMargin
+  const xs = r.nodes.map(n => n.dotX)
+  for (const x of xs) assert.ok(x >= lo && x <= hi, `dotX ${x} 出画布 [${lo}, ${hi}]`)
+  assert.ok(Math.max(...xs) - Math.min(...xs) <= hi - lo, 'dot 跨度不得超可用宽')
 })

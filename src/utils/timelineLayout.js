@@ -99,15 +99,12 @@ export function timelineLayout(entries, opts = {}) {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
 
-  // 3. 时间 → x 线性映射；t1 == t0 时改均匀分布（避免全堆一点）
+  // 3. 时间 → x 线性映射（仅用于聚簇距离判断）；t1 == t0 时全部落同一点（聚单簇，由簇级等距居中）
   const ts = sorted.map(e => e.createdAt ?? 0)
   const t0 = ts[0]
   const t1 = ts[ts.length - 1]
   const xOf = (i) => {
-    if (t1 === t0) {
-      // 单条居中；多条均匀铺满可用区间
-      return sorted.length === 1 ? leftMargin + usableW / 2 : leftMargin + (i * usableW) / (sorted.length - 1)
-    }
+    if (t1 === t0) return leftMargin + usableW / 2
     return leftMargin + ((ts[i] - t0) / (t1 - t0)) * usableW
   }
   const rawX = sorted.map((_, i) => xOf(i))
@@ -125,31 +122,30 @@ export function timelineLayout(entries, opts = {}) {
   }
   clusters.push(cur)
 
-  // 8. 时间刻度：约 5 个等距（含两端）「HH:mm」，置于主轴下方；时间跨度为零无刻度
-  const ticks = []
-  if (t1 > t0) {
-    for (let i = 0; i <= 4; i++) {
-      const t = t0 + ((t1 - t0) * i) / 4
-      ticks.push({ x: leftMargin + ((t - t0) / (t1 - t0)) * usableW, label: fmtTick(t) })
-    }
-  }
-
   // 5. 成员基础几何：dot 沿主轴错开、枝干向画布中心斜向扇出、深层压缩尾/斜尾
   //    fanDir 朝画布中心（左半簇向右斜、右半簇向左斜）：up/down 同向斜、线束互为
   //    平行展开（平行距 ≈ 14.5px）；dot 错开基准整体钳在 margin 内，防边缘簇折线撞界
+  //    簇级等距：簇心在可用宽上均匀铺开（首尾内缩半格），时间空档不再撕裂分布；
+  //    簇均时间与簇心一一对应，供刻度反解真实时间
   const members = [] // { entry, clusterX, dotX, side, slot, branchEnd }
   const groups = []
   const midX = (leftMargin + width - rightMargin) / 2
-  for (const idxs of clusters) {
-    const clusterX = idxs.reduce((s, i) => s + rawX[i], 0) / idxs.length
+  const N = clusters.length
+  const centers = []
+  const clusterTimes = []
+  for (let ci = 0; ci < N; ci++) {
+    const idxs = clusters[ci]
+    const clusterX = leftMargin + usableW * (ci + 0.5) / N
+    centers.push(clusterX)
+    clusterTimes.push(idxs.reduce((s, i) => s + ts[i], 0) / idxs.length)
     groups.push({ x: clusterX, ids: idxs.map(i => sorted[i].id) })
     const n = idxs.length
     const fanDir = clusterX <= midX ? 1 : -1
-    // dot 错开基准：单成员钉簇心；多成员整体钳在 [margin+spread/2, W-margin-spread/2]
-    const spread = (n - 1) * dotStep
-    const dotBase = n === 1
-      ? clusterX
-      : clamp(clusterX, leftMargin + spread / 2, width - rightMargin - spread / 2)
+    // 超大簇：dotStep 按簇均可用带宽压缩（簇带 ≤ 0.9 × 簇距），相邻簇不撞车；
+    // dotBase 取等距簇心必在画布内，spread ≤ 0.9 × usableW，clamp 上下界永不倒置
+    const effStep = n > 1 ? Math.min(dotStep, (usableW / N) * 0.9 / (n - 1)) : dotStep
+    const spread = (n - 1) * effStep
+    const dotBase = clusterX
     for (let k = 0; k < n; k++) {
       const i = idxs[k]
       const e = sorted[i]
@@ -158,7 +154,7 @@ export function timelineLayout(entries, opts = {}) {
       const side = isSingle ? (i % 2 === 0 ? 'up' : 'down') : (k % 2 === 0 ? 'up' : 'down')
       const slot = isSingle ? 0 : Math.floor(k / 2)
       const dir = side === 'up' ? -1 : 1
-      const dotX = dotBase + (isSingle ? 0 : (k - (n - 1) / 2) * dotStep)
+      const dotX = dotBase + (isSingle ? 0 : (k - (n - 1) / 2) * effStep)
       // 枝干末端 y：slot 0-3 常规层（30px 间距）；4-6 压缩尾（12px）；≥7 钉最后一层
       const ySlot = slot >= SKEW_FROM ? 6 : slot
       const yDeep = ySlot <= 3
@@ -176,6 +172,28 @@ export function timelineLayout(entries, opts = {}) {
         slot,
         branchEnd: { x: clamp(beX, leftMargin, width - rightMargin), y: yDeep },
       })
+    }
+  }
+
+  // 8. 时间刻度：主轴视觉等距 5 点（含两端），时间按「相邻簇心之间线性插值簇均时、两端钳制」
+  //    反解标注（簇级等距下 x 不再与时间成正比，刻度数字仍真实）；时间跨度为零无刻度
+  const ticks = []
+  if (t1 > t0) {
+    const tAt = (x) => {
+      if (N === 1) return clusterTimes[0]
+      if (x <= centers[0]) return clusterTimes[0]
+      if (x >= centers[N - 1]) return clusterTimes[N - 1]
+      for (let i = 1; i < N; i++) {
+        if (x <= centers[i]) {
+          const f = (x - centers[i - 1]) / (centers[i] - centers[i - 1])
+          return clusterTimes[i - 1] + f * (clusterTimes[i] - clusterTimes[i - 1])
+        }
+      }
+      return clusterTimes[N - 1]
+    }
+    for (let i = 0; i <= 4; i++) {
+      const x = leftMargin + usableW * i / 4
+      ticks.push({ x, label: fmtTick(tAt(x)) })
     }
   }
 
