@@ -2,14 +2,27 @@
   <el-card class="insight-stream-card">
     <template #header>
       <div class="card-header">
-        <span class="header-icon">💡</span>
+        <span class="header-icon">🧠</span>
         <span class="header-title">Agent 思维片段</span>
         <el-tag v-if="activeTag" size="small" closable class="filter-tag" @close="clearTagFilter">
           标签过滤：{{ activeTag }}
         </el-tag>
-        <el-button size="small" type="primary" plain class="record-btn" @click="openCreateDialog">
-          手动记录
-        </el-button>
+        <div class="header-actions">
+          <!-- 视图切换：图谱（默认）/ 列表 -->
+          <el-tooltip content="知识图谱视图" placement="top">
+            <el-button size="small" :type="viewMode === 'graph' ? 'primary' : ''" :plain="viewMode !== 'graph'" class="mode-btn" @click="viewMode = 'graph'">
+              <el-icon><Connection /></el-icon>
+            </el-button>
+          </el-tooltip>
+          <el-tooltip content="列表视图" placement="top">
+            <el-button size="small" :type="viewMode === 'list' ? 'primary' : ''" :plain="viewMode !== 'list'" class="mode-btn" @click="viewMode = 'list'">
+              <el-icon><Menu /></el-icon>
+            </el-button>
+          </el-tooltip>
+          <el-button size="small" type="primary" plain class="record-btn" @click="openCreateDialog">
+            手动记录
+          </el-button>
+        </div>
       </div>
     </template>
     <!-- 加载失败提示（未连接服务时不炸页） -->
@@ -18,7 +31,65 @@
     <div v-else-if="filteredEntries.length === 0" class="empty-hint">
       {{ hasEntries ? '该标签下暂无片段' : 'AI 工作中发现的重点会自动记录在这里' }}
     </div>
-    <!-- 片段列表（插件侧已按 updatedAt 倒序）；点条目查看原文全文 -->
+    <!-- 知识图谱视图：中心大脑 → 标签簇 → 条目节点 -->
+    <div v-else-if="viewMode === 'graph'" class="graph-wrap">
+      <svg class="brain-graph" viewBox="0 0 900 480" preserveAspectRatio="xMidYMid meet">
+        <!-- 连线层（节点下层） -->
+        <g>
+          <line
+            v-for="l in graphLayout.links"
+            :key="l.id"
+            :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2"
+            :stroke="hoverId && hoverId === l.highlightId ? l.color : (hoverId ? '#eef2f7' : '#dbe3ec')"
+            :stroke-width="hoverId && hoverId === l.highlightId ? 2 : 1"
+          />
+        </g>
+        <!-- 中心大脑节点 -->
+        <g class="center-node">
+          <circle cx="450" cy="240" r="36" fill="#ede9fe" stroke="#8b5cf6" stroke-width="2" />
+          <text x="450" y="246" text-anchor="middle" font-size="26">🧠</text>
+          <text x="450" y="296" text-anchor="middle" class="center-count">{{ filteredEntries.length }} 条片段</text>
+        </g>
+        <!-- 标签节点（胶囊）：点击过滤该标签 -->
+        <g
+          v-for="t in graphLayout.tagNodes"
+          :key="t.id"
+          class="tag-node"
+          :class="{ dim: hoverId && hoverId !== t.id && !isRelated(t.id) }"
+          @click="toggleTagFilter(t.tag)"
+          @mouseenter="hoverId = t.id"
+          @mouseleave="hoverId = null"
+        >
+          <rect
+            :x="t.x - t.w / 2" :y="t.y - 13" :width="t.w" height="26" rx="13"
+            :fill="t.color" opacity="0.92"
+          />
+          <text :x="t.x" :y="t.y + 4" text-anchor="middle" class="tag-label">
+            {{ t.label }} · {{ t.count }}
+          </text>
+        </g>
+        <!-- 条目节点：圆点 + 缩略标题，点击查看原文 -->
+        <g
+          v-for="n in graphLayout.entryNodes"
+          :key="n.id"
+          class="entry-node"
+          :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id) }"
+          @click="openView(n.entry)"
+          @mouseenter="hoverId = n.id"
+          @mouseleave="hoverId = null"
+        >
+          <circle :cx="n.x" :cy="n.y" r="5" :fill="n.color" />
+          <circle :cx="n.x" :cy="n.y" r="12" fill="transparent" />
+          <text
+            :x="n.tx" :y="n.ty + 4"
+            :text-anchor="n.anchor"
+            class="entry-label"
+          >{{ n.short }}</text>
+        </g>
+      </svg>
+      <div class="graph-hint">点击条目看原文 · 点击标签过滤 · 悬浮高亮关联</div>
+    </div>
+    <!-- 片段列表（列表视图；插件侧已按 updatedAt 倒序）；点条目查看原文全文 -->
     <div v-else class="entry-list">
       <div class="entry-item" v-for="e in filteredEntries" :key="e.id || e.title" @click="openView(e)">
         <div class="entry-head">
@@ -77,11 +148,13 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete } from '@element-plus/icons-vue'
+import { Delete, Connection, Menu } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 const store = useOpenCodeStore()
 const loadError = ref(false)
 const saving = ref(false)
+// 视图模式：graph 知识图谱（默认）/ list 列表
+const viewMode = ref('graph')
 // 当前过滤标签（null = 不过滤）；点击条目标签切换，点右上角关闭按钮清除
 const activeTag = ref(null)
 // 过滤后的条目（插件已倒序，这里只做标签过滤）
@@ -92,6 +165,7 @@ const filteredEntries = computed(() => {
 // 是否存在任何片段（区分「该标签下暂无」与「完全没有数据」两种空态文案）
 const hasEntries = computed(() => store.insightEntries.length > 0)
 function toggleTagFilter(tag) {
+  if (tag === '未分类') return
   activeTag.value = activeTag.value === tag ? null : tag
 }
 function clearTagFilter() {
@@ -160,6 +234,90 @@ function openView(entry) {
 function isClamped(body) {
   return typeof body === 'string' && body.length > 120
 }
+// ====== 知识图谱布局计算 ======
+// 簇色板（标签按索引取色，条目继承所属标签色）
+const PALETTE = ['#3b82f6', '#8b5cf6', '#14b8a6', '#f59e0b', '#ec4899', '#10b981', '#f97316', '#06b6d4']
+// 悬浮节点 id（高亮自身连线与相邻节点，其余淡出）
+const hoverId = ref(null)
+// 布局：中心(450,240) → 标签胶囊(R1=140 圆周均分) → 条目(R2=80 扇形朝外)
+// 条目只挂主标签（第一个标签；多标签的其余标签在详情里可见），无标签归入「未分类」伪簇
+const graphLayout = computed(() => {
+  const entries = filteredEntries.value
+  const clusters = new Map()
+  const untagged = []
+  for (const e of entries) {
+    const tags = e.tags || []
+    if (tags.length > 0) {
+      const t = tags[0]
+      if (!clusters.has(t)) clusters.set(t, [])
+      clusters.get(t).push(e)
+    } else {
+      untagged.push(e)
+    }
+  }
+  const tagNames = [...clusters.keys()]
+  if (untagged.length > 0) tagNames.push('未分类')
+  const CX = 450
+  const CY = 240
+  const R1 = 140
+  const R2 = 80
+  const tagNodes = []
+  const entryNodes = []
+  const links = []
+  const related = new Map()
+  const link = (x1, y1, x2, y2, color, highlightId) => {
+    links.push({ id: `${x1},${y1}-${x2},${y2}`, x1, y1, x2, y2, color, highlightId })
+  }
+  const relate = (a, b) => {
+    if (!related.has(a)) related.set(a, new Set())
+    if (!related.has(b)) related.set(b, new Set())
+    related.get(a).add(b)
+    related.get(b).add(a)
+  }
+  tagNames.forEach((tag, i) => {
+    const isPseudo = tag === '未分类'
+    const color = isPseudo ? '#94a3b8' : PALETTE[i % PALETTE.length]
+    const items = isPseudo ? untagged : clusters.get(tag)
+    const ang = -Math.PI / 2 + (2 * Math.PI * i) / tagNames.length
+    const tx = CX + R1 * Math.cos(ang)
+    const ty = CY + R1 * Math.sin(ang)
+    // 胶囊宽：标签名 + 计数徽章的粗估（中文 13px/字，数字 8px/字 + 内边距）
+    const w = tag.length * 13 + String(items.length).length * 9 + 30
+    tagNodes.push({ id: `tag:${tag}`, tag, label: tag, x: tx, y: ty, w, color, count: items.length })
+    link(CX, CY, tx, ty, color, `tag:${tag}`)
+    relate(`tag:${tag}`, 'center')
+    // 条目在标签外侧扇形分布（朝远离中心方向），间隔自适应数量
+    const step = Math.min(0.55, Math.PI / 2.2 / Math.max(items.length - 1, 1))
+    items.forEach((e, j) => {
+      const a2 = ang + Math.PI + (j - (items.length - 1) / 2) * step
+      const ex = tx + R2 * Math.cos(a2)
+      const ey = ty + R2 * Math.sin(a2)
+      const title = e.title || '（无标题）'
+      const eid = e.id || `e:${i}:${j}`
+      // 文本放圆点朝外一侧，按位置决定对齐方向
+      const anchor = Math.cos(a2) >= 0 ? 'start' : 'end'
+      const txOff = Math.cos(a2) >= 0 ? 10 : -10
+      entryNodes.push({
+        id: eid,
+        x: ex,
+        y: ey,
+        tx: ex + txOff,
+        ty: ey,
+        anchor,
+        color,
+        short: title.length > 14 ? title.slice(0, 13) + '…' : title,
+        entry: e,
+      })
+      link(tx, ty, ex, ey, color, eid)
+      relate(eid, `tag:${tag}`)
+    })
+  })
+  return { tagNodes, entryNodes, links, related }
+})
+// 悬浮关联判定：hover 节点与其相邻节点保持高亮，其余淡出
+function isRelated(nodeId) {
+  return !!graphLayout.value.related.get(hoverId.value)?.has(nodeId)
+}
 // 相对时间：今天显示 时:分，昨天前缀「昨天」，更早显示 月-日 时:分
 function formatTime(ts) {
   if (!ts) return '—'
@@ -188,41 +346,117 @@ defineExpose({ loadData })
   font-size: 18px;
 }
 .header-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  color: #1f2937;
-  flex: 1;
+  color: #1e293b;
 }
 .filter-tag {
-  margin-right: 4px;
+  margin-left: 2px;
 }
+.header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mode-btn {
+  padding: 6px 8px;
+}
+.record-btn {
+  margin-left: 2px;
+}
+.empty-hint {
+  text-align: center;
+  padding: 28px 0;
+  color: #94a3b8;
+  font-size: 13px;
+}
+/* ====== 知识图谱视图 ====== */
+.graph-wrap {
+  padding: 4px 0 0;
+}
+.brain-graph {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+}
+.center-node {
+  cursor: default;
+}
+.center-count {
+  font-size: 12px;
+  fill: #7c3aed;
+  font-weight: 600;
+}
+.tag-node {
+  cursor: pointer;
+}
+.tag-node:hover rect {
+  opacity: 1;
+  filter: brightness(1.08);
+}
+.tag-node.dim {
+  opacity: 0.35;
+}
+.tag-label {
+  font-size: 12px;
+  font-weight: 600;
+  fill: #ffffff;
+  pointer-events: none;
+}
+.entry-node {
+  cursor: pointer;
+}
+.entry-node:hover circle:first-child {
+  transform: scale(1.4);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.entry-node.dim {
+  opacity: 0.3;
+}
+.entry-label {
+  font-size: 11px;
+  fill: #475569;
+  pointer-events: none;
+}
+.graph-hint {
+  text-align: center;
+  font-size: 11px;
+  color: #94a3b8;
+  padding: 2px 0 6px;
+}
+/* ====== 列表视图 ====== */
 .entry-list {
+  max-height: 420px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-height: 320px;
-  overflow-y: auto;
+  gap: 8px;
+  padding: 2px;
 }
 .entry-item {
-  padding: 10px 14px;
-  background: #f9fafb;
-  border: 1px solid #f3f4f6;
+  border: 1px solid #e5e7eb;
   border-radius: 8px;
-  transition: background 0.2s;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .entry-item:hover {
-  background: #f3f4f6;
+  border-color: #c7d2fe;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.08);
 }
 .entry-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
 }
 .entry-title {
-  flex: 1;
   font-size: 13px;
   font-weight: 600;
-  color: #374151;
+  color: #1e293b;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -235,33 +469,27 @@ defineExpose({ loadData })
 }
 .entry-source {
   font-size: 11px;
-  color: #8b5cf6;
-  background: rgba(139, 92, 246, 0.08);
-  padding: 2px 8px;
-  border-radius: 10px;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: #94a3b8;
 }
 .entry-time {
   font-size: 11px;
-  color: #9ca3af;
+  color: #94a3b8;
   font-family: 'SF Mono', monospace;
 }
 .entry-delete {
-  color: #c0c4cc;
+  font-size: 13px;
+  color: #cbd5e1;
   cursor: pointer;
-  font-size: 14px;
+  transition: color 0.15s ease;
 }
 .entry-delete:hover {
   color: #ef4444;
 }
 .entry-tags {
+  margin-top: 6px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
 }
 .entry-tag {
   cursor: pointer;
@@ -269,61 +497,37 @@ defineExpose({ loadData })
 .entry-tag.active {
   font-weight: 700;
 }
+.entry-body {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .entry-expand-hint {
   margin-top: 4px;
   font-size: 11px;
-  color: #8b5cf6;
+  color: #94a3b8;
 }
 .view-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 12px;
-}
-.view-tag {
-  cursor: default;
+  margin-bottom: 10px;
 }
 .view-time {
   font-size: 12px;
-  color: #9ca3af;
-  font-family: 'SF Mono', monospace;
+  color: #94a3b8;
 }
 .view-body {
   font-size: 13px;
-  color: #374151;
+  color: #334155;
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-.entry-body {
-  margin-top: 6px;
-  font-size: 12px;
-  color: #6b7280;
-  line-height: 1.6;
-  /* 最多 3 行，超出省略 */
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.empty-hint {
-  font-size: 13px;
-  color: #9ca3af;
-  text-align: center;
-  padding: 14px 0;
-}
-/* 滚动条样式 */
-.entry-list::-webkit-scrollbar {
-  width: 4px;
-}
-.entry-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-.entry-list::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.1);
-  border-radius: 2px;
 }
 </style>

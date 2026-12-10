@@ -153,7 +153,7 @@ onUnmounted(() => {
 }
 
 .middle-row.three-columns {
-  grid-template-columns: 1.7fr 0.9fr 1.2fr;
+  grid-template-columns: 2.3fr 0.7fr 1fr;
 }
 
 .project-stats-widget {
