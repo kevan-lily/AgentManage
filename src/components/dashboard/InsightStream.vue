@@ -84,8 +84,8 @@
           >
             <circle :cx="n.x" :cy="n.y" :r="n.r" class="entry-dot" />
             <circle :cx="n.x" :cy="n.y" :r="n.r + 6" fill="transparent" />
-            <text :x="n.x" :y="n.y - n.r - 16" text-anchor="middle" class="entry-label">{{ n.title }}</text>
-            <text v-if="n.tagsText" :x="n.x" :y="n.y - n.r - 4" text-anchor="middle" class="node-tags-line">{{ n.tagsText }}</text>
+            <text :x="n.labelX" :y="n.titleY" :text-anchor="n.labelAnchor" class="entry-label">{{ n.title }}</text>
+            <text v-if="n.tagsText" :x="n.labelX" :y="n.tagsY" :text-anchor="n.labelAnchor" class="node-tags-line">{{ n.tagsText }}</text>
           </g>
         </svg>
       </div>
@@ -167,8 +167,8 @@ const filteredEntries = computed(() => {
 })
 // 是否存在任何片段（区分「该标签下暂无」与「完全没有数据」两种空态文案）
 const hasEntries = computed(() => store.insightEntries.length > 0)
+// 过滤即字面标签匹配（chips 行与列表视图共用）；旧星形图的「未分类」伪簇已随重做移除，无需特判
 function toggleTagFilter(tag) {
-  if (tag === '未分类') return
   activeTag.value = activeTag.value === tag ? null : tag
 }
 function clearTagFilter() {
@@ -269,7 +269,7 @@ const graphData = computed(() => {
     if (!idSet.has(e.a) || !idSet.has(e.b)) continue
     linkMap.set(pairKey(e.a, e.b), { a: e.a, b: e.b, kind: 'lexical', weight: e.weight, shared: e.shared, reason: '' })
   }
-  for (const s of store.graphEdgesFile.edges || []) {
+  for (const s of store.graphEdgesFile?.edges || []) {
     if (s.a === s.b) continue
     if (!idSet.has(s.a) || !idSet.has(s.b)) continue // 悬空语义边不入图（服务端已过滤一次，此处双保险）
     const key = pairKey(s.a, s.b)
@@ -307,6 +307,41 @@ const related = computed(() => {
   }
   return map
 })
+// 文本宽度粗估：中文/全角按字号 11.5px，ASCII 按 6.5px（略微高估，用于 hover 标签防裁切）
+function estimateTextWidth(text) {
+  let w = 0
+  for (const ch of text) w += /[\u0000-\u00ff]/.test(ch) ? 6.5 : 11.5
+  return w
+}
+// 节点悬浮文字布局：按节点位置自适应挂载方向，保证画布任意位置都完整可见
+// 横向：右侧放得下 → 左对齐(a start)挂节点右侧；否则左侧放得下 → 右对齐(end)挂左侧；
+//       两侧都放不下（居中且文字过宽）→ 左对齐后整体平移，右缘钳进画布内边距
+// 纵向：节点太靠上（y < 36，上沿放不下标题）时两行改挂节点下方，否则常规挂上方
+function layoutNodeLabel(x, y, r, title, tagsText) {
+  const pad = 8
+  const w = Math.max(estimateTextWidth(title), estimateTextWidth(tagsText))
+  const rightRoom = 520 - pad - (x + r + pad)
+  const leftRoom = (x - r - pad) - pad
+  let anchor
+  let labelX
+  if (rightRoom >= w) {
+    anchor = 'start'
+    labelX = x + r + pad
+  } else if (leftRoom >= w) {
+    anchor = 'end'
+    labelX = x - r - pad
+  } else {
+    anchor = 'start'
+    labelX = 520 - pad - w
+  }
+  const below = y < 36
+  return {
+    anchor,
+    labelX,
+    titleY: below ? y + r + 28 : y - r - 16,
+    tagsY: below ? y + r + 16 : y - r - 4,
+  }
+}
 // 展示节点：activeTag 硬过滤只影响这里（节点位置来自全量布局，过滤后不漂移）
 const renderedNodes = computed(() => {
   const out = []
@@ -316,14 +351,23 @@ const renderedNodes = computed(() => {
     const pos = layout.value.get(n.id)
     if (!pos) continue
     const title = n.entry.title || '（无标题）'
+    const shortTitle = title.length > 14 ? title.slice(0, 13) + '…' : title
+    // 标签行与边签同尺度截断（30 字），防长标签横向溢出
+    const tagsRaw = tags.join('、')
+    const tagsText = tagsRaw.length > 30 ? tagsRaw.slice(0, 30) + '…' : tagsRaw
+    const label = layoutNodeLabel(pos.x, pos.y, n.r, shortTitle, tagsText)
     out.push({
       id: n.id,
       x: pos.x,
       y: pos.y,
       r: n.r,
       entry: n.entry,
-      title: title.length > 14 ? title.slice(0, 13) + '…' : title,
-      tagsText: tags.join('、'),
+      title: shortTitle,
+      tagsText,
+      labelAnchor: label.anchor,
+      labelX: label.labelX,
+      titleY: label.titleY,
+      tagsY: label.tagsY,
     })
   }
   return out
@@ -507,9 +551,6 @@ defineExpose({ loadData })
   color: #71717a;
 }
 /* 边组：常态发丝隐现（透明度走属性绑定），hover 整条边时浮现关联签 */
-.graph-link {
-  transition: opacity 0.18s ease;
-}
 .link-line {
   transition: stroke-opacity 0.18s ease;
 }
