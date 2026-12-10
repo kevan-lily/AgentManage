@@ -747,9 +747,10 @@ defineExpose({ loadData })
 .entry-list {
   max-height: 420px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 8px;
+  align-items: start; /* 条目高度不齐：矮条目不被拉伸到行高 */
   padding: 2px;
 }
 .entry-item {
