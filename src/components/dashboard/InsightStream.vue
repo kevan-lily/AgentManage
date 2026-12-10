@@ -31,54 +31,76 @@
     <div v-else-if="filteredEntries.length === 0" class="empty-hint">
       {{ hasEntries ? '该标签下暂无片段' : 'AI 工作中发现的重点会自动记录在这里' }}
     </div>
-    <!-- 知识图谱视图：中心大脑 → 标签簇 → 条目节点 -->
+    <!-- 知识图谱视图：中心大脑 → 标签簇 → 条目节点（曲线连接 + 光晕 + 轨道装饰） -->
     <div v-else-if="viewMode === 'graph'" class="graph-wrap">
       <svg class="brain-graph" viewBox="0 0 900 480" preserveAspectRatio="xMidYMid meet">
-        <!-- 连线层（节点下层） -->
-        <g>
-          <line
+        <defs>
+          <!-- 中心径向光晕：紫罗兰由内向外淡出 -->
+          <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.30" />
+            <stop offset="55%" stop-color="#8b5cf6" stop-opacity="0.10" />
+            <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <!-- 背景轨道装饰：淡虚线同心圆，营造神经场空间感 -->
+        <g class="orbit-rings">
+          <circle cx="450" cy="240" r="105" />
+          <circle cx="450" cy="240" r="172" />
+          <circle cx="450" cy="240" r="236" />
+        </g>
+        <!-- 连线层：贝塞尔曲线（中心→标签为主干，标签→条目为枝干） -->
+        <g class="link-layer">
+          <path
             v-for="l in graphLayout.links"
             :key="l.id"
-            :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2"
-            :stroke="hoverId && hoverId === l.highlightId ? l.color : (hoverId ? '#eef2f7' : '#dbe3ec')"
-            :stroke-width="hoverId && hoverId === l.highlightId ? 2 : 1"
+            :d="l.d"
+            fill="none"
+            :stroke="l.color"
+            :stroke-width="l.major ? 1.6 : 1.1"
+            :stroke-opacity="linkOpacity(l)"
+            stroke-linecap="round"
           />
         </g>
-        <!-- 中心大脑节点 -->
+        <!-- 中心大脑：呼吸光晕 + 慢转虚线环 + 内核 -->
         <g class="center-node">
-          <circle cx="450" cy="240" r="36" fill="#ede9fe" stroke="#8b5cf6" stroke-width="2" />
-          <text x="450" y="246" text-anchor="middle" font-size="26">🧠</text>
-          <text x="450" y="296" text-anchor="middle" class="center-count">{{ filteredEntries.length }} 条片段</text>
+          <circle class="core-glow" cx="450" cy="240" r="72" fill="url(#coreGlow)" />
+          <circle class="core-ring spin" cx="450" cy="240" r="52" fill="none" stroke="#c4b5fd" stroke-width="1.2" stroke-dasharray="4 8" />
+          <circle class="core-ball" cx="450" cy="240" r="33" />
+          <text x="450" y="249" text-anchor="middle" class="core-emoji">🧠</text>
+          <text x="450" y="312" text-anchor="middle" class="center-count">{{ filteredEntries.length }} 条片段</text>
         </g>
-        <!-- 标签节点（胶囊）：点击过滤该标签 -->
+        <!-- 标签节点：淡填充描边胶囊，点击过滤该标签 -->
         <g
-          v-for="t in graphLayout.tagNodes"
+          v-for="(t, ti) in graphLayout.tagNodes"
           :key="t.id"
           class="tag-node"
           :class="{ dim: hoverId && hoverId !== t.id && !isRelated(t.id) }"
+          :style="{ animationDelay: ti * 60 + 'ms' }"
           @click="toggleTagFilter(t.tag)"
           @mouseenter="hoverId = t.id"
           @mouseleave="hoverId = null"
         >
           <rect
-            :x="t.x - t.w / 2" :y="t.y - 13" :width="t.w" height="26" rx="13"
-            :fill="t.color" opacity="0.92"
+            :x="t.x - t.w / 2" :y="t.y - 14" :width="t.w" height="28" rx="14"
+            :fill="t.color" fill-opacity="0.12"
+            :stroke="t.color" stroke-width="1.3"
           />
-          <text :x="t.x" :y="t.y + 4" text-anchor="middle" class="tag-label">
+          <text :x="t.x" :y="t.y + 4.5" text-anchor="middle" class="tag-label" :fill="t.textColor">
             {{ t.label }} · {{ t.count }}
           </text>
         </g>
-        <!-- 条目节点：圆点 + 缩略标题，点击查看原文 -->
+        <!-- 条目节点：图钉圆点 + 白描边标题，点击查看原文 -->
         <g
-          v-for="n in graphLayout.entryNodes"
+          v-for="(n, ni) in graphLayout.entryNodes"
           :key="n.id"
           class="entry-node"
           :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id) }"
+          :style="{ animationDelay: 200 + ni * 35 + 'ms' }"
           @click="openView(n.entry)"
           @mouseenter="hoverId = n.id"
           @mouseleave="hoverId = null"
         >
-          <circle :cx="n.x" :cy="n.y" r="5" :fill="n.color" />
+          <circle :cx="n.x" :cy="n.y" r="4.5" :fill="n.color" stroke="#ffffff" stroke-width="1.5" />
           <circle :cx="n.x" :cy="n.y" r="12" fill="transparent" />
           <text
             :x="n.tx" :y="n.ty + 4"
@@ -235,8 +257,17 @@ function isClamped(body) {
   return typeof body === 'string' && body.length > 120
 }
 // ====== 知识图谱布局计算 ======
-// 簇色板（标签按索引取色，条目继承所属标签色）
-const PALETTE = ['#3b82f6', '#8b5cf6', '#14b8a6', '#f59e0b', '#ec4899', '#10b981', '#f97316', '#06b6d4']
+// 簇色板：line=连线/描边色（400 色阶柔和），text=胶囊文字色（600 色阶保证浅底可读）
+const PALETTES = [
+  { line: '#60a5fa', text: '#2563eb' },
+  { line: '#a78bfa', text: '#7c3aed' },
+  { line: '#2dd4bf', text: '#0d9488' },
+  { line: '#fbbf24', text: '#d97706' },
+  { line: '#f472b6', text: '#db2777' },
+  { line: '#34d399', text: '#059669' },
+  { line: '#fb923c', text: '#ea580c' },
+  { line: '#22d3ee', text: '#0891b2' },
+]
 // 悬浮节点 id（高亮自身连线与相邻节点，其余淡出）
 const hoverId = ref(null)
 // 布局：中心(450,240) → 标签胶囊(R1=140 圆周均分) → 条目(R2=80 扇形朝外)
@@ -265,8 +296,23 @@ const graphLayout = computed(() => {
   const entryNodes = []
   const links = []
   const related = new Map()
-  const link = (x1, y1, x2, y2, color, highlightId) => {
-    links.push({ id: `${x1},${y1}-${x2},${y2}`, x1, y1, x2, y2, color, highlightId })
+  // 二次贝塞尔连线：中点沿法线偏移（统一顺时针弯），曲线比直线柔和有机
+  const curve = (x1, y1, x2, y2, color, highlightId, major) => {
+    const mx = (x1 + x2) / 2
+    const my = (y1 + y2) / 2
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const len = Math.hypot(dx, dy) || 1
+    const bend = major ? 30 : 16
+    const cx2 = mx + (-dy / len) * bend
+    const cy2 = my + (dx / len) * bend
+    links.push({
+      id: `${x1},${y1}-${x2},${y2}`,
+      d: `M ${x1} ${y1} Q ${cx2} ${cy2} ${x2} ${y2}`,
+      color,
+      highlightId,
+      major,
+    })
   }
   const relate = (a, b) => {
     if (!related.has(a)) related.set(a, new Set())
@@ -276,15 +322,15 @@ const graphLayout = computed(() => {
   }
   tagNames.forEach((tag, i) => {
     const isPseudo = tag === '未分类'
-    const color = isPseudo ? '#94a3b8' : PALETTE[i % PALETTE.length]
+    const pal = isPseudo ? { line: '#94a3b8', text: '#64748b' } : PALETTES[i % PALETTES.length]
     const items = isPseudo ? untagged : clusters.get(tag)
     const ang = -Math.PI / 2 + (2 * Math.PI * i) / tagNames.length
     const tx = CX + R1 * Math.cos(ang)
     const ty = CY + R1 * Math.sin(ang)
     // 胶囊宽：标签名 + 计数徽章的粗估（中文 13px/字，数字 8px/字 + 内边距）
     const w = tag.length * 13 + String(items.length).length * 9 + 30
-    tagNodes.push({ id: `tag:${tag}`, tag, label: tag, x: tx, y: ty, w, color, count: items.length })
-    link(CX, CY, tx, ty, color, `tag:${tag}`)
+    tagNodes.push({ id: `tag:${tag}`, tag, label: tag, x: tx, y: ty, w, color: pal.line, textColor: pal.text, count: items.length })
+    curve(CX, CY, tx, ty, pal.line, `tag:${tag}`, true)
     relate(`tag:${tag}`, 'center')
     // 条目在标签外侧扇形分布（朝远离中心方向），间隔自适应数量
     const step = Math.min(0.55, Math.PI / 2.2 / Math.max(items.length - 1, 1))
@@ -304,16 +350,21 @@ const graphLayout = computed(() => {
         tx: ex + txOff,
         ty: ey,
         anchor,
-        color,
+        color: pal.line,
         short: title.length > 14 ? title.slice(0, 13) + '…' : title,
         entry: e,
       })
-      link(tx, ty, ex, ey, color, eid)
+      curve(tx, ty, ex, ey, pal.line, eid, false)
       relate(eid, `tag:${tag}`)
     })
   })
   return { tagNodes, entryNodes, links, related }
 })
+// 连线透明度：常态主干 0.42/枝干 0.30；悬浮时相关连线点亮、无关连线淡出
+function linkOpacity(l) {
+  if (!hoverId.value) return l.major ? 0.42 : 0.3
+  return l.highlightId === hoverId.value || isRelated(l.highlightId) ? 0.95 : 0.07
+}
 // 悬浮关联判定：hover 节点与其相邻节点保持高亮，其余淡出
 function isRelated(nodeId) {
   return !!graphLayout.value.related.get(hoverId.value)?.has(nodeId)
@@ -381,45 +432,95 @@ defineExpose({ loadData })
   display: block;
   user-select: none;
 }
+/* 背景轨道装饰：淡虚线同心圆 */
+.orbit-rings circle {
+  fill: none;
+  stroke: #eef2f7;
+  stroke-width: 1;
+  stroke-dasharray: 2 7;
+}
 .center-node {
   cursor: default;
+}
+.core-ball {
+  fill: #f5f3ff;
+  stroke: #8b5cf6;
+  stroke-width: 1.5;
+}
+.core-emoji {
+  font-size: 24px;
+}
+/* 中心呼吸光晕 + 慢转虚线环（transform-box 使旋转以圆心为轴） */
+.core-glow {
+  animation: breathe 4.5s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.core-ring {
+  animation: spin 36s linear infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes breathe {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 .center-count {
   font-size: 12px;
   fill: #7c3aed;
   font-weight: 600;
+  letter-spacing: 0.5px;
 }
-.tag-node {
-  cursor: pointer;
-}
-.tag-node:hover rect {
-  opacity: 1;
-  filter: brightness(1.08);
-}
-.tag-node.dim {
-  opacity: 0.35;
-}
-.tag-label {
-  font-size: 12px;
-  font-weight: 600;
-  fill: #ffffff;
-  pointer-events: none;
-}
+/* 节点错峰淡入（to 缺省=回到自然值，结束后 dim 等类仍可生效） */
+.tag-node,
 .entry-node {
   cursor: pointer;
+  animation: node-in 0.45s ease both;
+}
+@keyframes node-in {
+  from { opacity: 0; }
+}
+.tag-node:hover rect {
+  fill-opacity: 0.2;
+}
+.tag-node.dim {
+  opacity: 0.28;
+}
+/* 胶囊文字色由模板按簇绑定（fill 属性），CSS 不再覆盖 */
+.tag-label {
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.entry-node.dim {
+  opacity: 0.25;
 }
 .entry-node:hover circle:first-child {
-  transform: scale(1.4);
+  transform: scale(1.5);
   transform-box: fill-box;
   transform-origin: center;
 }
-.entry-node.dim {
-  opacity: 0.3;
-}
+/* 条目文字白描边垫底：曲线穿过文字时仍保持可读 */
 .entry-label {
   font-size: 11px;
   fill: #475569;
   pointer-events: none;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+/* 尊重系统「减弱动态效果」设置 */
+@media (prefers-reduced-motion: reduce) {
+  .core-glow,
+  .core-ring,
+  .tag-node,
+  .entry-node {
+    animation: none;
+  }
 }
 .graph-hint {
   text-align: center;
