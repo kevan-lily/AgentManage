@@ -1,4 +1,5 @@
 import { existsSync, statSync, type Dirent } from "node:fs"
+import { execFile } from "node:child_process"
 import { readFile, readdir } from "node:fs/promises"
 import nodePath from "node:path"
 import { type DocRootSpec, isDocPath, resolveInAnyRoot } from "./guard.ts"
@@ -182,6 +183,30 @@ async function buildRootTree(spec: DocRootSpec): Promise<DocNode | null> {
       children.push(node)
     }
   }
+  // entry "." 时根直属目录也产出（与 scanDir 目录分支同语义：白名单内、非空才产出）
+  // T13 原实现只扫根直属文件，entry "." 配平铺目录（HttpFile）够用；
+  // 项目根（WorkStation）与 Apollo 根需要一级项目/子目录入树，这里补齐
+  if (spec.includes.some((inc) => inc.entry === ".")) {
+    for (const entry of await readdir(spec.root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      if (!isDocPath(spec, entry.name, false)) continue
+      if (children.some((c) => c.path === entry.name)) continue
+      const childAbs = nodePath.join(spec.root, entry.name)
+      const sub = await summarizeDir(spec, childAbs, entry.name)
+      if (sub.files === 0) continue
+      const node: DocNode = {
+        id: `${spec.id}:${entry.name}`,
+        label: entry.name,
+        path: entry.name,
+        rootId: spec.id,
+        isDir: true,
+        fileCount: sub.files,
+      }
+      if (sub.mtime !== undefined) node.mtime = sub.mtime
+      node.children = await scanDir(childAbs, entry.name)
+      children.push(node)
+    }
+  }
   // 根直属文件（includes 含 "." 或根级文件入口已覆盖；这里统一按白名单扫根层补齐）
   for (const entry of await readdir(spec.root, { withFileTypes: true })) {
     if (!entry.isFile()) continue
@@ -253,4 +278,98 @@ export async function readDocFile(
     if (text.endsWith("\uFFFD")) text = text.slice(0, -1)
   }
   return { exists: true, text, mtime: st.mtimeMs, truncated }
+}
+
+/** docs.open 的返回：ok + 绝对路径 + 失败原因（前端提示用） */
+export interface DocOpenResult {
+  ok: boolean
+  target: string
+  message?: string
+}
+
+/** 本机编辑器（macOS 用 open -a 指定 app 名；其余平台尝试 code CLI） */
+const EDITOR_APP = "Visual Studio Code"
+
+/**
+ * 在本机 VSCode 中打开白名单内的文件或目录（项目文档根支持整体打开项目目录）。
+ * 安全线与 docs.read 同源双门：resolveInAnyRoot 防穿越（第一道）→ 存在性 →
+ * isDocPath 白名单按实际形态校验（文件严格过后缀白名单；目录只要求非隐藏可进）。
+ * 任何失败不抛错，返回 ok=false + message。
+ * runner 参数供测试注入（默认 child_process.execFile，避免用例真的拉起编辑器）。
+ */
+export function openDocInEditor(
+  roots: readonly DocRootSpec[],
+  rootId: string,
+  relative: string,
+  runner: (
+    cmd: string,
+    args: string[],
+    cb: (err: Error | null) => void,
+  ) => void = (cmd, args, cb) => execFile(cmd, args, { timeout: 10_000 }, (err) => cb(err ?? null)),
+): Promise<DocOpenResult> {
+  const spec = roots.find((r) => r.id === rootId)
+  if (!spec) return Promise.resolve({ ok: false, target: "", message: `未知文档根: ${rootId}` })
+  let target: string
+  try {
+    target = resolveInAnyRoot(roots, rootId, relative)
+  } catch (e) {
+    return Promise.resolve({ ok: false, target: "", message: String((e as Error)?.message ?? e) })
+  }
+  if (!existsSync(target)) {
+    return Promise.resolve({ ok: false, target, message: "路径不存在（可能已移动或删除）" })
+  }
+  // 白名单按目标实际形态校验：文件严格过后缀；目录免后缀（隐藏段仍拒）
+  const isDir = statSync(target).isDirectory()
+  if (!isDocPath(spec, relative, !isDir)) {
+    return Promise.resolve({ ok: false, target, message: `文档白名单外: ${relative}` })
+  }
+  return new Promise((resolve) => {
+    const [cmd, args] =
+      process.platform === "darwin"
+        ? ["open", ["-a", EDITOR_APP, target]]
+        : ["code", [target]]
+    runner(cmd, args, (err) => {
+      if (err) {
+        resolve({ ok: false, target, message: `打开失败（本机需安装 ${EDITOR_APP}）: ${err.message}` })
+      } else {
+        resolve({ ok: true, target })
+      }
+    })
+  })
+}
+
+/** workspace.projects 的条目：WorkStation 下的一级项目目录 */
+export interface WorkspaceProject {
+  /** 项目目录名 */
+  name: string
+  /** project 根内相对路径（即目录名；可传给 docs.open 整体打开该项目） */
+  path: string
+  /** 目录修改时间（epoch ms） */
+  mtime?: number
+}
+
+/**
+ * 列出项目根（project 根 = ~/Desktop/WorkStation）下的一级项目目录，按修改时间倒序。
+ * 只收非隐藏的常规目录（.git 工作副本目录名不以 . 开头即通过）；目录 stat 失败跳过。
+ */
+export async function listWorkspaceProjects(
+  roots: readonly DocRootSpec[],
+): Promise<WorkspaceProject[]> {
+  const spec = roots.find((r) => r.id === "project")
+  if (!spec || !existsSync(spec.root)) return []
+  const entries = await readdir(spec.root, { withFileTypes: true })
+  const out: WorkspaceProject[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    if (entry.name.startsWith(".") || entry.name === "node_modules") continue
+    if (entry.isSymbolicLink()) continue
+    try {
+      const mtime = statSync(nodePath.join(spec.root, entry.name)).mtimeMs
+      out.push({ name: entry.name, path: entry.name, mtime })
+    } catch {
+      // 竞态删除不致命：跳过
+    }
+  }
+  out.sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0))
+  return out
 }

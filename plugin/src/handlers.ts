@@ -26,7 +26,7 @@ import {
   writeProjectConfig,
 } from "./services/projects.ts"
 import { exportBackup, importBackup } from "./services/backup.ts"
-import { buildDocTree, readDocFile } from "./services/docs.ts"
+import { buildDocTree, listWorkspaceProjects, openDocInEditor, readDocFile } from "./services/docs.ts"
 import {
   defaultMemoryPath,
   deleteMemory,
@@ -141,6 +141,16 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
       // 读文档树内文件：rootId + 根内相对路径双门校验（白名单 + 防穿越），超 256KB 截断
       const res = await readDocFile(deps.docsRoots ?? DEFAULT_DOC_ROOTS, input.rootId, input.path)
       return { text: res.text, exists: res.exists, truncated: res.truncated ?? false, mtime: res.mtime ?? 0 }
+    },
+    "docs.open": async (input) => {
+      // 在本机 VSCode 打开白名单内文件/目录：与 docs.read 同源双门校验，失败不抛错
+      const res = await openDocInEditor(deps.docsRoots ?? DEFAULT_DOC_ROOTS, input.rootId, input.path)
+      return { ok: res.ok, target: res.target, message: res.message ?? "" }
+    },
+    "workspace.projects": async () => {
+      // 列项目根（~/Desktop/WorkStation）一级项目目录，按修改时间倒序（首页项目概览数据源）
+      const list = await listWorkspaceProjects(deps.docsRoots ?? DEFAULT_DOC_ROOTS)
+      return { projects: list.map((p) => ({ name: p.name, path: p.path, mtime: p.mtime ?? 0 })) }
     },
     "notes.list": async () => {
       // 列每日笔记（amui/notes 下 YYYY-MM-DD.md）；目录缺失返回空数组，按日期倒序

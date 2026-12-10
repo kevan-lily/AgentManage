@@ -43,7 +43,7 @@
               <el-tag size="small" :type="outcomeTagType(s.outcome)" v-if="s.outcome">
                 {{ outcomeText(s.outcome) }}
               </el-tag>
-              <span class="meta-item" v-if="s.model?.id">{{ s.model.id }}</span>
+              <span class="meta-item meta-model" v-if="s.model?.id" :title="s.model.id">{{ s.model.id }}</span>
               <span class="meta-item" v-if="tokensOf(s)">{{ formatTokens(tokensOf(s)) }} tokens</span>
               <span class="meta-item" v-if="durationText(s)">{{ durationText(s) }}</span>
             </div>
@@ -201,8 +201,8 @@ function formatTime(ts) {
 
 .session-card {
   display: flex;
-  gap: 12px;
-  padding: 12px;
+  gap: 10px;
+  padding: 10px;
   background: white;
   border: 1px solid #e5e7eb;
   border-radius: 6px;
@@ -216,13 +216,13 @@ function formatTime(ts) {
 
 .session-marker {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 12px;
   margin-top: 2px;
 }
 
@@ -247,7 +247,7 @@ function formatTime(ts) {
 }
 
 .session-title {
-  font-size: 14px;
+  font-size: 13px;
   color: #1f2937;
   font-weight: 500;
   line-height: 1.5;
@@ -257,20 +257,31 @@ function formatTime(ts) {
 }
 
 .session-meta {
-  margin-top: 6px;
+  margin-top: 5px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .meta-item {
-  font-size: 12px;
+  font-size: 11px;
   color: #6b7280;
 }
 
+/* model id 可能很长（providerID/modelID）：窄列下单行截断，悬浮看全名 */
+.meta-model {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'SF Mono', 'Monaco', monospace;
+  font-size: 10px;
+}
+
 .session-time {
-  font-size: 12px;
+  font-size: 11px;
   color: #9ca3af;
   font-family: 'SF Mono', monospace;
   flex-shrink: 0;

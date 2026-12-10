@@ -6,7 +6,7 @@ import type { RpcCallContext } from "@opencode/plugin/promise/rpc"
 import { Amui } from "../src/rpc.ts"
 import { createHandlers } from "../src/handlers.ts"
 import { DEFAULT_DOC_ROOTS, isDocPath, resolveInAnyRoot, type DocRootSpec } from "../src/services/guard.ts"
-import { buildDocTree, readDocFile } from "../src/services/docs.ts"
+import { buildDocTree, listWorkspaceProjects, openDocInEditor, readDocFile } from "../src/services/docs.ts"
 
 /** 每个用例独立临时根目录集合，结束后清理 */
 const tempDirs: string[] = []
@@ -47,13 +47,8 @@ function makeFixtureRoots(): { roots: DocRootSpec[]; globalRoot: string; httpRoo
       id: "project",
       label: "项目文档",
       root: projectRoot,
-      includes: [
-        { entry: "AGENTS.md" },
-        { entry: "README.md" },
-        { entry: "docs" },
-        { entry: ".superpowers", extensions: [".md"] },
-      ],
-      excludes: ["node_modules", ".git", "dist"],
+      includes: [{ entry: ".", extensions: [".md"] }],
+      excludes: ["node_modules", ".git", "dist", "target"],
     },
   ]
   return { roots, globalRoot, httpRoot, projectRoot }
@@ -121,16 +116,15 @@ describe("isDocPath：白名单模式判定", () => {
     expect(isDocPath(httpSpec, ".hidden/a.http")).toBe(false)
   })
 
-  it("项目文档根：根级 AGENTS.md/README.md、docs/**、.superpowers/** 限 .md，node_modules 剪枝", () => {
+  it("项目文档根：各项目递归收 .md（entry . 形态），源码/隐藏目录/黑名单剪枝", () => {
     expect(isDocPath(projectSpec, "AGENTS.md")).toBe(true)
     expect(isDocPath(projectSpec, "README.md")).toBe(true)
-    expect(isDocPath(projectSpec, "docs/plan.md")).toBe(true)
-    expect(isDocPath(projectSpec, "docs/sub/deep.txt")).toBe(true)
-    expect(isDocPath(projectSpec, ".superpowers/sdd/task-1-report.md")).toBe(true)
-    expect(isDocPath(projectSpec, ".superpowers/sdd/task.diff")).toBe(false)
+    expect(isDocPath(projectSpec, "my-app/docs/plan.md")).toBe(true)
+    expect(isDocPath(projectSpec, "my-app/CHANGELOG.md")).toBe(true)
     expect(isDocPath(projectSpec, "src/App.vue")).toBe(false)
-    expect(isDocPath(projectSpec, "node_modules/vite/index.js")).toBe(false)
+    expect(isDocPath(projectSpec, ".superpowers/sdd/task-1-report.md")).toBe(false)
     expect(isDocPath(projectSpec, ".git/config")).toBe(false)
+    expect(isDocPath(projectSpec, "node_modules/vite/index.js")).toBe(false)
   })
 
   it("穿越形态一律拒绝（isDocPath 是 resolveInAnyRoot 之前的硬白名单）", () => {
@@ -191,12 +185,10 @@ describe("buildDocTree：分组树构建与白名单过滤", () => {
     expect((httpGroup.children ?? []).map((c) => c.label).sort()).toEqual(["api.http", "otc.md"])
     expect(httpGroup.fileCount).toBe(2)
 
-    // 项目文档分组：4 个收录入口，.superpowers 下仅 .md，node_modules/src 不出现
+    // 项目文档分组：entry "." 形态——各项目 .md 收录；.superpowers（隐藏）与 node_modules/src 剪枝
     const projectGroup = groups[2]
     const projectNames = (projectGroup.children ?? []).map((c) => c.label).sort()
-    expect(projectNames).toEqual([".superpowers", "AGENTS.md", "README.md", "docs"])
-    const superNode = projectGroup.children!.find((c) => c.label === ".superpowers")!
-    expect(superNode.fileCount).toBe(1)
+    expect(projectNames).toEqual(["AGENTS.md", "README.md", "docs"])
     const docsNode = projectGroup.children!.find((c) => c.label === "docs")!
     expect(docsNode.fileCount).toBe(2)
     expect((docsNode.children ?? []).map((c) => c.label)).toContain("sub")
@@ -293,7 +285,9 @@ describe("DEFAULT_DOC_ROOTS：默认根清单与生产白名单规则", () => {
     expect(DEFAULT_DOC_ROOTS.map((r) => r.id)).toEqual(["global", "httpfile", "apollo", "project"])
     expect(nodePath.basename(DEFAULT_DOC_ROOTS[1].root)).toBe("HttpFile")
     expect(nodePath.basename(DEFAULT_DOC_ROOTS[2].root)).toBe("apollo_config")
-    expect(nodePath.basename(DEFAULT_DOC_ROOTS[3].root)).toBe("AgentManangeUI")
+    expect(nodePath.basename(DEFAULT_DOC_ROOTS[3].root)).toBe("WorkStation")
+    // 项目根：全项目目录递归收 .md（各项目 AGENTS.md/README.md/docs）
+    expect(DEFAULT_DOC_ROOTS[3].includes).toEqual([{ entry: ".", extensions: [".md"] }])
   })
 
   it("生产规则冒烟：任务书样例路径全部按预期判定", () => {
@@ -314,10 +308,67 @@ describe("DEFAULT_DOC_ROOTS：默认根清单与生产白名单规则", () => {
     expect(isDocPath(apolloSpec, "uat环境配置.md")).toBe(true)
     expect(isDocPath(apolloSpec, ".DS_Store")).toBe(false)
     expect(isDocPath(apolloSpec, "random-binary.exe")).toBe(false)
-    expect(isDocPath(projectSpec, "docs/plan.md")).toBe(true)
-    expect(isDocPath(projectSpec, ".superpowers/sdd/task-13-report.md")).toBe(true)
-    expect(isDocPath(projectSpec, "node_modules/vite/index.js")).toBe(false)
+    // 项目根 = WorkStation：各项目 .md 收录；源码/隐藏目录/黑名单剪枝
+    expect(isDocPath(projectSpec, "rc-server/README.md")).toBe(true)
+    expect(isDocPath(projectSpec, "AgentManangeUI/docs/plan.md")).toBe(true)
+    expect(isDocPath(projectSpec, "AgentManangeUI/.superpowers/sdd/task-13-report.md")).toBe(false)
+    expect(isDocPath(projectSpec, "rc-server/src/Main.java")).toBe(false)
+    expect(isDocPath(projectSpec, "rc-server/node_modules/vite/index.js")).toBe(false)
     expect(isDocPath(projectSpec, "src/App.vue")).toBe(false)
+  })
+
+  it("openDocInEditor：白名单外/不存在路径拒绝并带原因，合法路径注入 runner 成功打开", async () => {
+    const { roots, projectRoot } = makeFixtureRoots()
+    mkdirSync(nodePath.join(projectRoot, "my-app"), { recursive: true })
+    writeFileSync(nodePath.join(projectRoot, "my-app", "README.md"), "# demo\n")
+    writeFileSync(nodePath.join(projectRoot, "my-app", "index.js"), "export {}\n")
+    // 未知根
+    const r1 = await openDocInEditor(roots, "nope", "my-app/README.md")
+    expect(r1.ok).toBe(false)
+    expect(r1.message).toContain("未知文档根")
+    // 白名单外（.java 不在 .md 白名单）
+    const r2 = await openDocInEditor(roots, "project", "my-app/index.js")
+    expect(r2.ok).toBe(false)
+    expect(r2.message).toContain("白名单外")
+    // 路径不存在
+    const r3 = await openDocInEditor(roots, "project", "my-app/gone.md")
+    expect(r3.ok).toBe(false)
+    expect(r3.message).toContain("不存在")
+    // 合法：注入 fake runner，校验目标绝对路径与成功态
+    const calls: Array<{ cmd: string; args: string[] }> = []
+    const r4 = await openDocInEditor(roots, "project", "my-app/README.md", (cmd, args, cb) => {
+      calls.push({ cmd, args })
+      cb(null)
+    })
+    expect(r4.ok).toBe(true)
+    expect(r4.target).toBe(nodePath.join(projectRoot, "my-app", "README.md"))
+    expect(calls).toHaveLength(1)
+    // 目录整体打开同样放行（isFile=false 形态）
+    const r5 = await openDocInEditor(roots, "project", "my-app", (cmd, args, cb) => cb(null))
+    expect(r5.ok).toBe(true)
+    expect(r5.target).toBe(nodePath.join(projectRoot, "my-app"))
+    // runner 报错 → ok=false + message
+    const r6 = await openDocInEditor(roots, "project", "my-app", (cmd, args, cb) =>
+      cb(new Error("App not installed")),
+    )
+    expect(r6.ok).toBe(false)
+    expect(r6.message).toContain("打开失败")
+  })
+
+  it("listWorkspaceProjects：只收非隐藏常规目录、跳过符号链接、按修改时间倒序", async () => {
+    const { roots, projectRoot } = makeFixtureRoots()
+    mkdirSync(nodePath.join(projectRoot, "beta-app"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, "alpha-app"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, ".hidden-dir"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, "node_modules"), { recursive: true })
+    writeFileSync(nodePath.join(projectRoot, "plain-file.txt"), "x")
+    // beta-app 改成最新（utimes 设过去时间戳，alpha 用默认当前时间更早于显式设的新时间）
+    const now = Date.now()
+    utimesSync(nodePath.join(projectRoot, "beta-app"), now, now + 10_000)
+    const res = await listWorkspaceProjects(roots)
+    expect(res.map((p) => p.name)).toEqual(["beta-app", "alpha-app"])
+    expect(res[0].path).toBe("beta-app")
+    expect(res[0].mtime).toBeGreaterThan(0)
   })
 })
 

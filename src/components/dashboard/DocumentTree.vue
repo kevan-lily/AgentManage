@@ -91,6 +91,9 @@
                   </el-icon>
                   <span class="file-name" :title="item.mtime ? `${item.label}（${formatTime(item.mtime)}）` : item.label">{{ item.label }}</span>
                   <span class="file-ext" :class="extClass(item.label)" v-if="extOf(item.label)">{{ extOf(item.label) }}</span>
+                  <el-tooltip content="在 VSCode 打开" placement="top">
+                    <el-icon class="file-action vscode-action" @click.stop="openInVscode(item)"><TopRight /></el-icon>
+                  </el-tooltip>
                   <el-icon class="file-action"><View /></el-icon>
                 </div>
               </template>
@@ -131,7 +134,12 @@
       <template #footer>
         <div class="preview-footer">
           <span class="file-path">{{ previewPath }}</span>
-          <el-button @click="previewVisible = false">关闭</el-button>
+          <div class="preview-footer-actions">
+            <el-button size="small" @click="openPreviewInVscode">
+              <el-icon style="margin-right: 4px"><TopRight /></el-icon>VSCode 打开
+            </el-button>
+            <el-button @click="previewVisible = false">关闭</el-button>
+          </div>
         </div>
       </template>
     </el-dialog>
@@ -152,7 +160,8 @@ import {
   View,
   ArrowDown,
   ArrowUp,
-  Search
+  Search,
+  TopRight
 } from '@element-plus/icons-vue'
 import { marked } from 'marked'
 import { ElMessage } from 'element-plus'
@@ -172,6 +181,8 @@ const previewVisible = ref(false)
 const previewTitle = ref('')
 const previewPath = ref('')
 const previewContent = ref('')
+// 当前预览项所属根（VSCode 打开按钮复用 rootId + path 定位）
+const previewRootId = ref('')
 // 非 Markdown 文件按纯文本预览（接口 .http 文件需保留换行，不走 Markdown 渲染）
 const previewIsMarkdown = ref(true)
 
@@ -359,6 +370,7 @@ async function openFile(item) {
   previewVisible.value = true
   previewTitle.value = item.label
   previewPath.value = item.path
+  previewRootId.value = item.rootId
   previewContent.value = ''
   previewIsMarkdown.value = isMarkdown(item.label)
   try {
@@ -376,6 +388,26 @@ async function openFile(item) {
     console.error('读取文档失败:', err)
     previewContent.value = `> 读取失败：${err?.message ?? err}`
   }
+}
+
+// 在本机 VSCode 打开文件（文件行快捷按钮；走插件 docs.open 双门校验）
+async function openInVscode(item) {
+  try {
+    const res = await store.openDoc(item.rootId, item.path)
+    if (res.ok) {
+      ElMessage.success('已在 VSCode 打开')
+    } else {
+      ElMessage.error(res.message || '打开失败')
+    }
+  } catch (err) {
+    console.error('VSCode 打开失败:', err)
+    ElMessage.error('打开失败: ' + (err?.message ?? err))
+  }
+}
+
+// 预览对话框内跳转 VSCode 打开当前文件
+function openPreviewInVscode() {
+  openInVscode({ rootId: previewRootId.value, path: previewPath.value })
 }
 
 // 渲染预览内容：Markdown 走 marked；纯文本（如 .http）先转义再包 pre 保留换行
@@ -760,6 +792,22 @@ onMounted(() => {
   color: #3b82f6;
   opacity: 0;
   transition: opacity 0.15s ease;
+  flex-shrink: 0;
+}
+
+/* VSCode 打开按钮：与预览按钮区分色（VSCode 品牌蓝） */
+.vscode-action {
+  color: #0891b2;
+}
+
+.vscode-action:hover {
+  color: #0e7490;
+}
+
+.preview-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
 }
 

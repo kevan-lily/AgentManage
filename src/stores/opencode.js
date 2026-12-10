@@ -166,6 +166,23 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     return rpc.docsRead(rootId, path)
   }
 
+  // 本机 VSCode 打开文档树内文件/目录（返回 { ok, target, message }，失败前端提示）
+  async function openDoc(rootId, path) {
+    const rpc = await getAmuiRpc()
+    return rpc.docsOpen(rootId, path)
+  }
+
+  // 项目根一级项目目录（~/Desktop/WorkStation，按修改时间倒序；项目概览数据源）
+  const workspaceProjects = ref([])
+  const workspaceProjectsLoaded = ref(false)
+  async function loadWorkspaceProjects() {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.workspaceProjects()
+    workspaceProjects.value = res.projects
+    workspaceProjectsLoaded.value = true
+    return res.projects
+  }
+
   // OpenChamber 记忆条目（chamberMemory.list 的 entries，updatedAt 倒序）
   const memoryEntries = ref([])
   // 记忆条目是否已成功加载过一次
@@ -741,6 +758,10 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     docsLoaded,
     loadDocs,
     readDoc,
+    openDoc,
+    workspaceProjects,
+    workspaceProjectsLoaded,
+    loadWorkspaceProjects,
     memoryEntries,
     memoryEntriesLoaded,
     loadMemoryEntries,

@@ -70,6 +70,10 @@ export async function getAmuiRpc() {
     docsTree: () => amuiCall('docs.tree', {}),
     // 读文档树内文件：{ rootId, path } → { text, exists, truncated, mtime }；超 256KB 截断
     docsRead: (rootId, path) => amuiCall('docs.read', { rootId, path }),
+    // 本机 VSCode 打开白名单内文件/目录：{ rootId, path } → { ok, target, message }
+    docsOpen: (rootId, path) => amuiCall('docs.open', { rootId, path }),
+    // 列项目根一级项目目录：{} → { projects: [{ name, path, mtime }] }（首页项目概览数据源）
+    workspaceProjects: () => amuiCall('workspace.projects', {}),
     // 列文件 agent：{} → [{ name, path }]；agent|agents 两目录合并去重，目录缺失返回空数组
     agentsListFiles: () => amuiCall('agents.list.files', {}),
     // 读 agent 定义文件：{ name } → { text, exists }；name 仅限字母、数字、下划线、连字符

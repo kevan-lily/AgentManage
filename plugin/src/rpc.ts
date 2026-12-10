@@ -174,6 +174,30 @@ export const Amui = Rpc.define({
       }),
     },
     /**
+     * 本机 VSCode 打开白名单内文件/目录：{ rootId, path } → { ok, target, message? }。
+     * 双门校验与 docs.read 同源（isDocPath 白名单 + 防穿越），目录与文件均可；
+     * 打开动作失败不抛错，返回 ok=false + message 供前端提示。
+     */
+    "docs.open": {
+      input: objectShape<{ rootId: string; path: string }>({ rootId: "string", path: "string" }),
+      output: objectShape<{ ok: boolean; target: string; message: string }>({
+        ok: "boolean",
+        target: "string",
+        message: "string",
+      }),
+    },
+    /**
+     * 列项目根一级项目目录：{} → { projects }。projects 为 ~/Desktop/WorkStation
+     * 下非隐藏常规目录（跳过符号链接），含 name/path/mtime，按修改时间倒序；
+     * path 可回传 docs.open 整体打开该项目。
+     */
+    "workspace.projects": {
+      input: objectShape<Record<string, never>>({}),
+      output: objectShape<{
+        projects: Array<{ name: string; path: string; mtime: number }>
+      }>({ projects: "array" }),
+    },
+    /**
      * 列 OpenChamber 记忆条目：{ query? } → { entries }。读 ~/.config/openchamber/memory.json
      * （缺失/损坏按空态处理，绝不写回）；query 对 title/body 子串过滤（可选），
      * 按 updatedAt 倒序；条目字段残缺时补默认值归一（memoryId 空串标记不可管理条目）。

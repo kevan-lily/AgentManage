@@ -5,251 +5,236 @@
         <div class="header-left">
           <span class="header-icon">🗂️</span>
           <span class="header-title">项目概览</span>
+          <span class="project-count">{{ projects.length }} 个项目</span>
         </div>
-        <div class="header-right">
-          <span class="project-count">{{ projects.length }} 个目录</span>
-          <el-button text size="small" @click="loadProjects" :loading="loading">
-            <el-icon><Refresh /></el-icon>
-          </el-button>
-        </div>
+        <el-button text size="small" @click="loadProjects" :loading="loading">
+          <el-icon><Refresh /></el-icon>
+        </el-button>
       </div>
     </template>
 
-    <!-- 用量数据不可用占位 -->
-    <div v-if="usageStore.unavailable" class="empty-state">
-      <el-empty description="用量数据不可用" :image-size="80" />
-    </div>
-
-    <div v-else-if="projects.length === 0" class="empty-state">
-      <el-empty :description="loading ? '加载中…' : '暂无会话记录'" :image-size="80" />
-    </div>
-
-    <div v-else class="stats-content">
-      <!-- 目录卡片列表（按最近活跃排序） -->
-      <div class="project-list">
+    <div class="stats-content" v-loading="loading">
+      <!-- 项目列表：读 ~/Desktop/WorkStation 一级目录，按修改时间倒序 -->
+      <div class="project-list" v-if="projects.length > 0">
         <div
           v-for="project in projects"
-          :key="project.directory"
-          class="project-card"
+          :key="project.path"
+          class="project-item"
+          :title="`${project.name}（${formatMtime(project.mtime)}）`"
+          @click="openProject(project)"
         >
-          <div class="project-header">
-            <span class="project-icon">{{ getProjectIcon(project) }}</span>
-            <div class="project-info">
-              <div class="project-name" :title="project.directory">{{ dirName(project.directory) }}</div>
-              <div class="project-meta">
-                <el-tag size="small" type="info">{{ project.sessions }} 个会话</el-tag>
-                <span class="tech-text">{{ formatTokens(project.tokens) }} tokens</span>
-              </div>
-            </div>
-            <span class="last-active">{{ formatLastActive(project.lastActive) }}</span>
-          </div>
-          <div class="project-desc">
-            {{ project.directory }}
-          </div>
+          <span class="project-dot" aria-hidden="true"></span>
+          <span class="project-name">{{ project.name }}</span>
+          <span class="project-time">{{ relativeTime(project.mtime) }}</span>
+          <el-tooltip content="在 VSCode 打开" placement="top">
+            <el-icon class="project-open" @click.stop="openProject(project)"><TopRight /></el-icon>
+          </el-tooltip>
         </div>
       </div>
+
+      <el-empty
+        v-else-if="!loading"
+        description="暂无项目目录"
+        :image-size="60"
+      />
     </div>
+
+    <div class="root-hint">~/Desktop/WorkStation</div>
   </el-card>
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
-import { useUsageStore } from '../../stores/usage'
-import { formatTokens } from '../../utils/usageAgg'
-import { Refresh } from '@element-plus/icons-vue'
+import { ref, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh, TopRight } from '@element-plus/icons-vue'
+import { useOpenCodeStore } from '../../stores/opencode.js'
 
-const usageStore = useUsageStore()
-const loading = computed(() => usageStore.loading)
+// 数据源：插件 workspace.projects（~/Desktop/WorkStation 一级项目目录，修改时间倒序）；
+// 点击项目 → docs.open 在本机 VSCode 打开整个项目目录
+const store = useOpenCodeStore()
+const projects = store.workspaceProjects
+const loading = ref(false)
+
+async function loadProjects() {
+  loading.value = true
+  try {
+    await store.loadWorkspaceProjects()
+  } catch (err) {
+    console.error('加载项目列表失败:', err)
+    ElMessage.error('加载项目列表失败: ' + (err?.message ?? err))
+  } finally {
+    loading.value = false
+  }
+}
+
+// 相对时间（列表展示）：分钟/小时/天/月
+function relativeTime(ms) {
+  if (!ms || ms <= 0) return ''
+  const diff = Date.now() - ms
+  const min = Math.floor(diff / 60000)
+  if (min < 1) return '刚刚'
+  if (min < 60) return `${min} 分钟前`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return `${hour} 小时前`
+  const day = Math.floor(hour / 24)
+  if (day < 30) return `${day} 天前`
+  const month = Math.floor(day / 30)
+  if (month < 12) return `${month} 个月前`
+  return `${Math.floor(month / 12)} 年前`
+}
+
+// 悬浮提示用完整时间
+function formatMtime(ms) {
+  if (!ms || ms <= 0) return ''
+  return new Date(ms).toLocaleString('zh-CN', { hour12: false })
+}
+
+// 在本机 VSCode 打开整个项目目录（docs.open 白名单校验 project 根）
+async function openProject(project) {
+  try {
+    const res = await store.openDoc('project', project.path)
+    if (res.ok) {
+      ElMessage.success(`已在 VSCode 打开 ${project.name}`)
+    } else {
+      ElMessage.error(res.message || '打开失败')
+    }
+  } catch (err) {
+    console.error('VSCode 打开失败:', err)
+    ElMessage.error('打开失败: ' + (err?.message ?? err))
+  }
+}
 
 onMounted(() => {
-  usageStore.loadUsage()
+  loadProjects()
 })
-
-// 按目录聚合：取目录名最后一段做显示名
-const projects = computed(() => usageStore.byProject)
-
-// 目录显示名：路径最后一段
-function dirName(directory) {
-  const parts = (directory || '').split('/').filter(Boolean)
-  return parts[parts.length - 1] || directory
-}
-
-// 项目图标：非用户目录显示工作台图标，家目录下的显示文件夹
-function getProjectIcon(project) {
-  const name = project.directory || ''
-  return name.includes('Desktop') || name.includes('WorkStation') ? '🌿' : '📁'
-}
-
-// 最后活跃时间（当天显示时:分，否则显示月/日）
-function formatLastActive(ts) {
-  if (!ts) return ''
-  const d = new Date(ts)
-  const now = new Date()
-  if (d.toDateString() === now.toDateString()) {
-    return `今天 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  }
-  return `${d.getMonth() + 1}/${d.getDate()}`
-}
-
-// 刷新（数据在 store，供父组件自动刷新调用）
-function loadProjects() {
-  return usageStore.loadUsage()
-}
-
-defineExpose({ loadProjects })
 </script>
 
 <style scoped>
 .project-stats-card {
   height: 100%;
-  transition: all 0.3s;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
 }
 
-.project-stats-card:hover {
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+.project-stats-card :deep(.el-card__header) {
+  padding: 0;
+  border-bottom: 1px solid #e5e7eb;
 }
 
 .project-stats-card :deep(.el-card__body) {
-  padding: 16px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 
 .card-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
 }
 
 .header-left {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .header-icon {
-  font-size: 18px;
+  font-size: 16px;
 }
 
 .header-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1f2937;
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  color: #1e293b;
 }
 
 .project-count {
-  font-size: 13px;
-  color: #6b7280;
-  background: #f3f4f6;
-  padding: 4px 12px;
-  border-radius: 12px;
-}
-
-.empty-state {
-  padding: 20px 0;
+  font-size: 11px;
+  color: #64748b;
+  background: #e2e8f0;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 500;
 }
 
 .stats-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-/* 目录卡片列表 */
-.project-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.project-list::-webkit-scrollbar {
-  width: 4px;
-}
-
-.project-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.project-list::-webkit-scrollbar-thumb {
-  background: #d1d5db;
-  border-radius: 2px;
-}
-
-.project-card {
-  padding: 12px 14px;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  transition: all 0.2s;
-}
-
-.project-card:hover {
-  background: #f3f4f6;
-  border-color: #3b82f6;
-}
-
-.project-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.project-icon {
-  font-size: 24px;
-  flex-shrink: 0;
-}
-
-.project-info {
   flex: 1;
-  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-.project-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #1f2937;
-  margin-bottom: 4px;
+.project-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 8px;
 }
 
-.project-meta {
+/* 紧凑行：色点 + 项目名 + 相对时间 + hover 打开按钮 */
+.project-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s ease;
 }
 
-.tech-text {
-  font-size: 12px;
-  color: #6b7280;
+.project-item:hover {
+  background: #f0f9ff;
 }
 
-.last-active {
-  font-size: 11px;
-  color: #9ca3af;
+.project-item:hover .project-open {
+  opacity: 1;
+}
+
+.project-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #14b8a6;
   flex-shrink: 0;
 }
 
-.project-desc {
-  margin-top: 8px;
+.project-name {
+  flex: 1;
   font-size: 12px;
-  color: #6b7280;
-  line-height: 1.5;
-  padding-left: 34px;
+  font-weight: 500;
+  color: #334155;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 响应式 */
-@media (max-width: 768px) {
-  .project-list {
-    max-height: none;
-  }
+.project-time {
+  font-size: 10px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.project-open {
+  font-size: 13px;
+  color: #0891b2;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  flex-shrink: 0;
+}
+
+.root-hint {
+  padding: 8px 14px;
+  font-size: 10px;
+  color: #94a3b8;
+  border-top: 1px solid #f1f5f9;
+  font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
 }
 </style>

@@ -85,8 +85,9 @@ export interface DocRootSpec {
  * 2. 接口文档 ~/Desktop/HttpFile：递归 *.http 与 *.md
  * 3. Apollo 配置 ~/Documents/Project/apollo_config：递归 *.properties/.yml/.yaml/.sql/.md
  *    （用户复制到此的测试环境 Apollo 配置，含 uat环境/ 子目录）
- * 4. 项目文档 ~/Desktop/WorkStation/AgentManangeUI：AGENTS.md、README.md、docs/**、
- *    .superpowers/**（仅 .md），剪枝 node_modules/.git/dist
+ * 4. 项目文档 ~/Desktop/WorkStation：用户全部开发项目所在目录，递归 *.md
+ *    （各项目的 AGENTS.md / README.md / docs 等；剪枝 node_modules/.git/dist/target/.venv/build；
+ *    隐藏目录如 .superpowers/.git 由 entry "." 的隐藏段规则自动跳过）
  * 备案：HttpFile 与项目根按需求原文锚定当前用户主目录展开（homedir()），
  * 多用户机器上需按用户调整。
  */
@@ -115,14 +116,9 @@ export const DEFAULT_DOC_ROOTS: readonly DocRootSpec[] = [
   {
     id: "project",
     label: "项目文档",
-    root: nodePath.join(nodeOs.homedir(), "Desktop", "WorkStation", "AgentManangeUI"),
-    includes: [
-      { entry: "AGENTS.md" },
-      { entry: "README.md" },
-      { entry: "docs" },
-      { entry: ".superpowers", extensions: [".md"] },
-    ],
-    excludes: ["node_modules", ".git", "dist"],
+    root: nodePath.join(nodeOs.homedir(), "Desktop", "WorkStation"),
+    includes: [{ entry: ".", extensions: [".md"] }],
+    excludes: ["node_modules", ".git", "dist", "target", ".venv", "build"],
   },
 ]
 
