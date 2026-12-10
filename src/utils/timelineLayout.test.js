@@ -86,7 +86,7 @@ test('所有坐标有限且在画布内', () => {
   const r = timelineLayout(entries, OPTS)
   assert.ok(r.nodes.length > 0)
   for (const n of r.nodes) {
-    const all = [n.clusterX, n.trunkY, n.branchEnd.x, n.branchEnd.y, n.labelAnchor.x, n.labelAnchor.y]
+    const all = [n.clusterX, n.dotX, n.trunkY, n.branchEnd.x, n.branchEnd.y, n.title.x, n.title.y]
     for (const v of all) {
       assert.ok(Number.isFinite(v), `坐标应有限，实际 ${v}（节点 ${n.id}）`)
     }
@@ -143,5 +143,184 @@ test('语义边端点过滤后都在节点集内', () => {
   assert.equal(shown.length, 1, '悬空边应被过滤')
   for (const e of shown) {
     assert.ok(idSet.has(e.a) && idSet.has(e.b), '过滤后端点必须都在节点集内')
+  }
+})
+
+// ===== 以下为最终审查修复（C1/C2/C3/I4/I5/I6）的回归用例 =====
+// 审查发现：同簇成员共享 (clusterX, trunkY) 锚点导致命中区重合、文字成片互叠、
+// 同簇边退化成重叠竖短线、大簇出画布、长标签无截断。
+// v2 契约：布局产出成员级几何（dotX 错开、斜向枝干、title/tags 锚点与可用宽 maxPx、
+// estimateTextWidth 截断口径），组件只渲染不做几何。
+
+import * as TL from './timelineLayout.js'
+
+// —— 测试几何工具 ——
+
+// 点到线段距离
+function ptSeg(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1
+  const len2 = dx * dx + dy * dy
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2))
+  const ex = x1 + t * dx, ey = y1 + t * dy
+  return Math.hypot(px - ex, py - ey)
+}
+
+// 两线段是否相交（快速排斥 + 叉积跨立）
+function segsCross(a, b) {
+  const rot = (o, p, q) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
+  const pa = { x: a.x1, y: a.y1 }, pb = { x: a.x2, y: a.y2 }
+  const qa = { x: b.x1, y: b.y1 }, qb = { x: b.x2, y: b.y2 }
+  return rot(pa, pb, qa) * rot(pa, pb, qb) < 0 && rot(qa, qb, pa) * rot(qa, qb, pb) < 0
+}
+
+// 两线段最小距离（相交为 0）
+function segDist(a, b) {
+  if (segsCross(a, b)) return 0
+  return Math.min(
+    ptSeg(a.x1, a.y1, b.x1, b.y1, b.x2, b.y2),
+    ptSeg(a.x2, a.y2, b.x1, b.y1, b.x2, b.y2),
+    ptSeg(b.x1, b.y1, a.x1, a.y1, a.x2, a.y2),
+    ptSeg(b.x2, b.y2, a.x1, a.y1, a.x2, a.y2),
+  )
+}
+
+// AABB 相交判定（含容差：正重叠才算，擦边 1px 放过）
+function boxesOverlap(r1, r2, tol = 1) {
+  return r1.x + r1.w - tol > r2.x && r2.x + r2.w - tol > r1.x &&
+    r1.y + r1.h - tol > r2.y && r2.y + r2.h - tol > r1.y
+}
+
+// 复刻组件渲染：锚点 + 截断后的实际文字框（基线 y，上伸 fontSize-2）
+function textBox(el, fullText, fontSize) {
+  const w = Math.min(TL.estimateTextWidth(fullText, fontSize), el.maxPx)
+  const x0 = el.anchor === 'start' ? el.x : el.x - w
+  return { x: x0, y: el.y - fontSize + 2, w, h: fontSize - 1, id: fullText }
+}
+
+// 真实数据形状复刻：三簇 8+3+3、跨约 60 分钟、全带 2-3 个标签、标题 8-10 字
+function realish() {
+  const A = Array.from({ length: 8 }, (_, i) => ({
+    id: `a${i}`, title: `响应结构第${i}号发现`, tags: ['RPC', '环境事实', '踩坑'], createdAt: i * 1000,
+  }))
+  const B = Array.from({ length: 3 }, (_, i) => ({
+    id: `b${i}`, title: `布局纯函数确定性${i}`, tags: ['布局', '测试'], createdAt: 300000 + i * 1000,
+  }))
+  const C = Array.from({ length: 3 }, (_, i) => ({
+    id: `c${i}`, title: `语义边轮询修复记${i}`, tags: ['语义边', 'edge'], createdAt: 3594000 + i * 1000,
+  }))
+  return [...A, ...B, ...C]
+}
+
+// 用例 11（C1）：簇内每条成员的枝干命中走廊互不重合 —— 任意两条枝干线段
+// （透明热区线 stroke-width 7 的中轴）距离 ≥ 7，即热区胶囊不叠
+test('簇内成员命中走廊互不重合（枝干线段距离≥7）', () => {
+  // 覆盖真实增长区间到 12 成员（压缩尾层）；15+ 极端簇只保出界（用例 13），不保完美分层
+  for (const nMembers of [5, 8, 10, 12]) {
+    const entries = Array.from({ length: nMembers }, (_, i) => mk(`e${i}`, i * 1000)).concat([mk('far', 4000000)])
+    const r = timelineLayout(entries, OPTS)
+    const segs = r.nodes.filter(n => n.id !== 'far').map(n => ({ x1: n.dotX, y1: n.trunkY, x2: n.branchEnd.x, y2: n.branchEnd.y }))
+    for (let i = 0; i < segs.length; i++) {
+      for (let j = i + 1; j < segs.length; j++) {
+        const d = segDist(segs[i], segs[j])
+        assert.ok(d >= 7, `${nMembers} 成员簇中枝干 e${i} 与 e${j} 距离应 ≥ 7，实际 ${d.toFixed(2)}`)
+      }
+    }
+  }
+})
+
+// 用例 12（C2+C3）：文字包围盒两两不叠且不出画布 —— 复刻审查员的数值验证口径
+test('真实形状数据下全部文字框两两不叠且不出画布', () => {
+  const entries = realish()
+  const r = timelineLayout(entries, OPTS)
+  assert.equal(r.nodes.length, 14)
+  const boxes = []
+  for (const n of r.nodes) {
+    assert.ok(n.title && typeof n.title.x === 'number', `节点 ${n.id} 缺少 v2 title 几何字段`)
+    assert.ok(n.title.anchor === 'start' || n.title.anchor === 'end', `节点 ${n.id} title.anchor 应为 start/end`)
+    const full = entries.find(e => e.id === n.id).title
+    boxes.push(textBox(n.title, full, 11))
+    for (const t of n.tags) {
+      assert.ok(typeof t.x === 'number' && (t.anchor === 'start' || t.anchor === 'end'), `节点 ${n.id} 叶缺少锚点几何`)
+      boxes.push(textBox(t, t.text, 10))
+    }
+  }
+  let overlaps = 0
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      if (boxesOverlap(boxes[i], boxes[j])) {
+        overlaps++
+        if (overlaps <= 3) console.error(`  交叠: [${boxes[i].id}] 与 [${boxes[j].id}]`)
+      }
+    }
+  }
+  assert.equal(overlaps, 0, `文字框交叠对数应为 0，实际 ${overlaps}（共 ${boxes.length} 框）`)
+  let outside = 0
+  for (const b of boxes) {
+    if (b.x < 39 || b.x + b.w > 481 || b.y < 7 || b.y + b.h > 373) {
+      outside++
+      console.error(`  出界: [${b.id}] 框 x=${b.x.toFixed(1)} w=${b.w.toFixed(1)} y=${b.y.toFixed(1)}`)
+    }
+  }
+  assert.equal(outside, 0, `出画布文字框应为 0，实际 ${outside}`)
+})
+
+// 用例 13（I5）：大簇成员几何钳制在画布内 —— 枝干末端与最远叶不出界
+test('16 成员大簇枝干与叶均不出画布', () => {
+  const entries = Array.from({ length: 16 }, (_, i) => mk(`e${i}`, i * 1000)).concat([mk('far', 4000000)])
+  const r = timelineLayout(entries, OPTS)
+  for (const n of r.nodes) {
+    if (n.id === 'far') continue
+    // 压缩尾层最深到 y 34/346（slot 6+），故界为 [30, 350]
+    assert.ok(n.branchEnd.y >= 30 && n.branchEnd.y <= 350, `节点 ${n.id} branchEnd.y=${n.branchEnd.y} 应在 [30,350]`)
+    assert.ok(n.branchEnd.x >= 40 && n.branchEnd.x <= 480, `节点 ${n.id} branchEnd.x=${n.branchEnd.x} 应在 [40,480]`)
+    for (const t of n.tags) {
+      assert.ok(t.y >= 8 && t.y <= 372, `节点 ${n.id} 叶 y=${t.y} 应在 [8,372]`)
+    }
+  }
+  // 大簇文字框同样要求两两不叠（压缩尾层 y 差 12px，仍应分层不叠）
+  const boxes = []
+  for (const n of r.nodes) {
+    if (n.id === 'far') continue
+    const full = entries.find(e => e.id === n.id).title
+    boxes.push(textBox(n.title, full, 11))
+    for (const t of n.tags) boxes.push(textBox(t, t.text, 10))
+  }
+  let overlaps = 0
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      if (boxesOverlap(boxes[i], boxes[j])) overlaps++
+    }
+  }
+  assert.equal(overlaps, 0, `16 成员大簇文字框交叠对数应为 0，实际 ${overlaps}`)
+})
+
+// 用例 14（I6）：24 字标签叶按可用宽截断 —— maxPx 有上限、渲染宽不超 maxPx
+test('超长标签叶有可用宽上限并按宽截断', () => {
+  const longTag = '这个标签足足有二十四个字符的长度哦'
+  const entries = [mk('a', 1000, [longTag]), mk('mid', 2000000, [longTag]), mk('z', 3599000, [longTag])]
+  const r = timelineLayout(entries, OPTS)
+  for (const n of r.nodes) {
+    for (const t of n.tags) {
+      assert.ok(t.maxPx <= 120, `节点 ${n.id} 叶 maxPx=${t.maxPx} 应 ≤ 120`)
+      const shown = TL.truncateToWidth(t.text, t.maxPx, 10)
+      assert.ok(TL.estimateTextWidth(shown, 10) <= t.maxPx + 1, `节点 ${n.id} 叶截断后宽应 ≤ maxPx`)
+      assert.ok(shown.endsWith('…'), `节点 ${n.id} 24 字标签应截断带省略号，实际「${shown}」`)
+    }
+  }
+})
+
+// 用例 15（I4 前置）：多成员簇内边端点（主轴 dot）互异 —— 同簇语义/词面边不退化
+test('多成员簇内 dotX 与 branchEnd 两两互异', () => {
+  const entries = Array.from({ length: 8 }, (_, i) => mk(`e${i}`, i * 1000)).concat([mk('far', 4000000)])
+  const r = timelineLayout(entries, OPTS)
+  const cluster = r.nodes.filter(n => n.id !== 'far')
+  const dotXs = new Set(cluster.map(n => n.dotX))
+  assert.equal(dotXs.size, 8, `簇内 8 个 dotX 应互异，实际 ${dotXs.size} 个`)
+  for (let i = 0; i < cluster.length; i++) {
+    for (let j = i + 1; j < cluster.length; j++) {
+      const a = cluster[i], b = cluster[j]
+      const d = Math.hypot(a.branchEnd.x - b.branchEnd.x, a.branchEnd.y - b.branchEnd.y)
+      assert.ok(d >= 10, `簇内 branchEnd e${i} 与 e${j} 应相距 ≥ 10，实际 ${d.toFixed(2)}`)
+    }
   }
 })

@@ -51,13 +51,13 @@
           <g class="star-field">
             <circle v-for="(s, si) in STARS" :key="si" :cx="s[0]" :cy="s[1]" :r="s[2]" fill="#ffffff" :fill-opacity="s[3]" />
           </g>
-          <!-- 时间主轴：横向单色细线，左旧右新；刻度 HH:mm 置于轴下方 -->
+          <!-- 时间主轴：横向单色细线，左旧右新；刻度 HH:mm 置于轴下方（描边垫底防枝干穿字） -->
           <line class="trunk-line" :x1="trunk.x1" :y1="trunk.y" :x2="trunk.x2" :y2="trunk.y" />
           <g v-for="(t, ti) in ticks" :key="'tk' + ti" class="tick">
             <line :x1="t.x" :y1="trunk.y - 3" :x2="t.x" :y2="trunk.y + 3" />
-            <text class="tick-label" :x="t.x" :y="trunk.y + 16" text-anchor="middle">{{ t.label }}</text>
+            <text class="tick-label" :x="t.x" :y="trunk.y + 18" text-anchor="middle">{{ t.label }}</text>
           </g>
-          <!-- 语义边层：虚线弧常态可见（透明度克制），悬停端点提亮并显示 reason 边签 -->
+          <!-- 语义边层：虚线弧常态可见（透明度克制），悬停端点提亮并显示 reason 边签（多条错行防叠印） -->
           <g
             v-for="l in renderedSemanticLinks"
             :key="l.key"
@@ -73,7 +73,7 @@
               :stroke-opacity="linkOpacity(l)"
               fill="none"
             />
-            <text :x="l.mx" :y="l.my" text-anchor="middle" class="link-tag">{{ l.sign }}</text>
+            <text :x="l.mx" :y="signY(l)" text-anchor="middle" class="link-tag">{{ l.sign }}</text>
           </g>
           <!-- 词面边层：仅悬停节点时浮现其关联边（细实线），移出即隐；不挂边签防海量签炸版面 -->
           <line
@@ -82,7 +82,7 @@
             class="hover-lexical"
             :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2"
           />
-          <!-- 节点层：主轴圆点 + 枝干 + 标题 + 标签叶；点击弹原文，悬停提亮枝干与关联边 -->
+          <!-- 节点层：主轴圆点 + 枝干 + 枝干末端内容行（标题/标签叶）；点击弹原文，悬停提亮枝干与关联边 -->
           <g
             v-for="(n, ni) in renderedNodes"
             :key="n.id"
@@ -93,22 +93,29 @@
             @mouseenter="hoverId = n.id"
             @mouseleave="hoverId = null"
           >
-            <!-- 主轴圆点 + 透明热区 -->
-            <circle :cx="n.clusterX" :cy="n.trunkY" :r="n.dotR" class="entry-dot" />
-            <circle :cx="n.clusterX" :cy="n.trunkY" :r="n.dotR + 6" fill="transparent" />
+            <!-- 主轴圆点 + 透明热区：dot 在簇内横向错开（每条成员的圆点独立可见） -->
+            <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" class="entry-dot" />
+            <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR + 6" fill="transparent" />
+            <!-- 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，同簇不再只有最顶层可点） -->
+            <line
+              class="branch-hit"
+              :x1="n.dotX" :y1="n.trunkY"
+              :x2="n.branchEnd.x" :y2="n.branchEnd.y"
+            />
+            <circle class="branch-end-hit" :cx="n.branchEnd.x" :cy="n.branchEnd.y" r="7" />
             <!-- 枝干：发丝级细线，亮度随层级递减（tier 档位内联绑定） -->
             <line
               class="branch-line"
-              :x1="n.clusterX" :y1="n.trunkY"
+              :x1="n.dotX" :y1="n.trunkY"
               :x2="n.branchEnd.x" :y2="n.branchEnd.y"
               :stroke-opacity="branchOpacity(n.tier)"
             />
-            <!-- 标题：贴近枝干末端，默认低对比，悬停提亮 -->
-            <text :x="n.labelAnchor.x" :y="n.titleY" text-anchor="middle" class="entry-label">{{ n.title }}</text>
-            <!-- 标签叶：枝干末端外延的小圆点 + 短文本 -->
+            <!-- 标题：布局产出锚点/基线/方向，组件按可用宽截断 -->
+            <text :x="n.title.x" :y="n.title.y" :text-anchor="n.title.anchor" class="entry-label">{{ n.titleText }}</text>
+            <!-- 标签叶：枝干末端内容行内的短文本（放不下的由布局丢弃，点开全文可见全量） -->
             <g v-for="(t, ti) in n.tags" :key="'lf' + ti" class="leaf">
-              <circle class="leaf-dot" :cx="n.clusterX" :cy="t.y" r="1.5" />
-              <text class="leaf-text" :x="t.x" :y="t.y + 3">{{ t.text }}</text>
+              <circle class="leaf-dot" :cx="t.x + (t.anchor === 'start' ? -3.5 : 3.5)" :cy="t.y - 3" r="1.5" />
+              <text class="leaf-text" :x="t.x" :y="t.y" :text-anchor="t.anchor">{{ t.shown }}</text>
             </g>
           </g>
         </svg>
@@ -176,7 +183,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Connection, Menu } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { buildEdges } from '../../utils/graphEdges.js'
-import { timelineLayout } from '../../utils/timelineLayout.js'
+import { timelineLayout, truncateToWidth } from '../../utils/timelineLayout.js'
 const store = useOpenCodeStore()
 const loadError = ref(false)
 const saving = ref(false)
@@ -319,6 +326,7 @@ const layout = computed(() => timelineLayout(layoutInput.value, TL_OPTS))
 const trunk = computed(() => layout.value.trunk)
 const ticks = computed(() => layout.value.ticks)
 // 展示节点：activeTag 硬过滤只影响这里（位置来自全量布局，过滤后不漂移）
+// 几何（dot 错开、斜向枝干、内容行锚点/可用宽）全部来自布局输出；组件只做截断与渲染
 const renderedNodes = computed(() => {
   const posById = new Map(layout.value.nodes.map(n => [n.id, n]))
   const out = []
@@ -327,27 +335,27 @@ const renderedNodes = computed(() => {
     if (activeTag.value && !tags.includes(activeTag.value)) continue
     const pos = posById.get(n.id)
     if (!pos) continue
-    const title = n.entry.title || '（无标题）'
     out.push({
       id: n.id,
       clusterX: pos.clusterX,
+      dotX: pos.dotX,
       trunkY: pos.trunkY,
       side: pos.side,
       tier: pos.tier,
       branchEnd: pos.branchEnd,
-      labelAnchor: pos.labelAnchor,
-      // 标题基线贴枝干末端：上侧在线上方，下侧在线下方，避免文字压线
-      titleY: pos.side === 'up' ? pos.labelAnchor.y - 6 : pos.labelAnchor.y + 14,
-      tags: pos.tags,
+      // 标题与标签按布局可用宽截断（estimateTextWidth 口径与布局一致，渲染宽即预算宽）
+      title: pos.title,
+      titleText: truncateToWidth(n.entry.title || '（无标题）', pos.title.maxPx, 11),
+      tags: pos.tags.map(t => ({ ...t, shown: truncateToWidth(t.text, t.maxPx, 10) })),
       dotR: NODE_R,
       entry: n.entry,
-      title: title.length > 14 ? title.slice(0, 13) + '…' : title,
     })
   }
   return out
 })
 // 展示语义弧：两端节点都在展示集内才画（悬空边与标签裁剪在此完成），再算弧几何与边签
-// 弧统一朝上弯（控制点在主轴上方）；常态克制可见，悬停端点提亮 0.7、无关 0.04
+// 弧统一朝上弯（控制点在主轴上方）；端点取各成员 dot（簇内错开、互不相同，同簇弧不再退化）
+// 常态克制可见，悬停端点提亮 0.7、无关 0.04
 const renderedSemanticLinks = computed(() => {
   const posById = new Map(renderedNodes.value.map(n => [n.id, n]))
   const out = []
@@ -356,12 +364,12 @@ const renderedSemanticLinks = computed(() => {
     const na = posById.get(l.a)
     const nb = posById.get(l.b)
     if (!na || !nb) continue
-    const x1 = na.clusterX
+    const x1 = na.dotX
     const y1 = na.trunkY
-    const x2 = nb.clusterX
+    const x2 = nb.dotX
     const y2 = nb.trunkY
     const dist = Math.abs(x2 - x1)
-    // 弧高：距离的 30%，钳在 [24, 46]（同簇退化弧也抬离主轴）
+    // 弧高：距离的 30%，钳在 [24, 46]（同簇短弧也抬离主轴）
     const cy = y1 - Math.max(24, Math.min(46, dist * 0.3))
     const mx = (x1 + x2) / 2
     // Q 曲线 t=0.5 的 y = (y1 + 2*cy + y2) / 4；同轴 y1 === y2
@@ -381,7 +389,8 @@ const renderedSemanticLinks = computed(() => {
   }
   return out
 })
-// 悬停词面边：hover 节点时才浮现其关联纯词面边（细实线），移出即隐；不挂边签（防海量签炸版面）
+// 悬停词面边：hover 节点时才浮现其关联纯词面边（细实线连各自 dot，簇内端点互异不退化），
+// 移出即隐；不挂边签（防海量签炸版面）
 const hoveredLexicalLinks = computed(() => {
   const h = hoverId.value
   if (!h) return []
@@ -393,7 +402,7 @@ const hoveredLexicalLinks = computed(() => {
     const na = posById.get(l.a)
     const nb = posById.get(l.b)
     if (!na || !nb) continue
-    out.push({ key: `${l.a}|${l.b}`, x1: na.clusterX, y1: na.trunkY, x2: nb.clusterX, y2: nb.trunkY })
+    out.push({ key: `${l.a}|${l.b}`, x1: na.dotX, y1: na.trunkY, x2: nb.dotX, y2: nb.trunkY })
   }
   return out
 })
@@ -429,6 +438,13 @@ function linkOpacity(l) {
 // 边签显隐：悬停边端点节点时显示 reason 边签
 function isEdgeHot(l) {
   return !!hoverId.value && (l.a === hoverId.value || l.b === hoverId.value)
+}
+// 边签 y：常态挂弧顶点上方；悬停时同一节点的多条边签按序逐条错行 12px（防同点叠印）
+function signY(l) {
+  if (!hoverId.value) return l.my
+  const hot = renderedSemanticLinks.value.filter(x => isEdgeHot(x))
+  const idx = hot.indexOf(l)
+  return idx > 0 ? l.my + idx * 12 : l.my
 }
 // 悬浮关联判定：hover 节点与其相邻节点保持可见，其余淡出
 function isRelated(nodeId) {
@@ -578,6 +594,11 @@ defineExpose({ loadData })
   font-size: 10px;
   fill: rgba(255, 255, 255, 0.3);
   pointer-events: none;
+  /* 描边垫底：刻度落在下侧枝干走廊内，防细线穿字（同 entry-label 处理） */
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.9);
+  stroke-width: 3px;
+  stroke-linejoin: round;
 }
 /* 语义弧：虚线二次贝塞尔，透明度走属性绑定（常态克制） */
 .semantic-link .link-line {
@@ -598,11 +619,11 @@ defineExpose({ loadData })
 .semantic-link.hot .link-tag {
   opacity: 1;
 }
-/* 悬停词面边：细实线浮现（仅 hover 节点期间存在） */
+/* 悬停词面边：细实线浮现（仅 hover 节点期间存在；亮度对齐语义弧悬停档 0.7） */
 .hover-lexical {
   stroke: #ffffff;
   stroke-width: 0.6;
-  stroke-opacity: 0.55;
+  stroke-opacity: 0.7;
   pointer-events: none;
 }
 /* 节点错峰淡入（to 缺省=回到自然值，结束后 dim 等类仍可生效） */
@@ -629,6 +650,17 @@ defineExpose({ loadData })
   transform: scale(1.6);
   transform-box: fill-box;
   transform-origin: center;
+}
+/* 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，视觉零存在） */
+.branch-hit {
+  stroke: transparent;
+  stroke-width: 7;
+  fill: none;
+  pointer-events: stroke;
+}
+.branch-end-hit {
+  fill: transparent;
+  pointer-events: all;
 }
 /* 枝干：发丝级细线，亮度随层级递减（stroke-opacity 按 tier 内联绑定） */
 .branch-line {
