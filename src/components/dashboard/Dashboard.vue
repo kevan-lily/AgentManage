@@ -153,7 +153,9 @@ onUnmounted(() => {
 }
 
 .middle-row.three-columns {
-  grid-template-columns: 2.3fr 0.7fr 1fr;
+  /* DOM 顺序 = 项目概览 / 工作文档 / 会话记录：项目小卡(17.5%)、工作文档主导(57.5%)、会话记录收窄(25%) */
+  /* minmax(0,x) 解除 grid 默认 min-content 约束：长文件名/长标题不再撑破列宽 */
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 2.3fr) minmax(0, 1fr);
 }
 
 .project-stats-widget {
@@ -201,22 +203,21 @@ onUnmounted(() => {
   to { transform: rotate(360deg); }
 }
 
-/* 响应式 */
-@media (max-width: 1400px) {
+/* 响应式（原 1400px 断点与容器 max-width 重叠导致三列布局过早降级，下移到 1100px） */
+@media (max-width: 1100px) {
+  /* 两列：项目概览整行置顶（横向列表更合理），工作文档仍与三列时同为主导 */
   .middle-row.three-columns {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
   }
 
   .project-stats-widget {
-    grid-column: span 2;
+    grid-column: 1 / -1;
+    min-height: auto;
   }
 }
 
-@media (max-width: 1200px) {
-  .middle-row {
-    grid-template-columns: 1fr;
-  }
-
+@media (max-width: 700px) {
+  .middle-row,
   .middle-row.three-columns {
     grid-template-columns: 1fr;
   }
