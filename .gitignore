@@ -23,3 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 .gitnexus
+
+# Vite 崩溃/热更新时写出的临时配置副本
+vite.config.js.timestamp-*.mjs
