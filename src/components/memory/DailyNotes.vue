@@ -377,6 +377,9 @@ async function loadAll() {
       if (r.status === 'fulfilled' && r.value.exists) map[date] = r.value.text
     })
     contentMap.value = map
+    // 关键：初始加载后必须重建筛选快照——filteredNotes 是 ref 非 computed，
+    // 不调这里列表永远为空（此前页面打开始终显示「没有匹配的笔记」的根因）
+    filterNotes()
   } catch (e) {
     ElMessage.error('笔记加载失败: ' + e.message)
   } finally {
@@ -616,6 +619,8 @@ async function saveNote() {
   try {
     await store.saveNote(currentNote.value.date, editContent.value)
     contentMap.value[currentNote.value.date] = editContent.value
+    // 重建筛选快照：filteredNotes 里的 note 对象持有旧 content，不重建的话保存后再查看仍是旧文
+    filterNotes()
     editDialogVisible.value = false
     ElMessage.success('笔记已保存')
   } catch (e) {
