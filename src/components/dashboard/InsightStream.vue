@@ -18,15 +18,15 @@
     <div v-else-if="filteredEntries.length === 0" class="empty-hint">
       {{ hasEntries ? '该标签下暂无片段' : 'AI 工作中发现的重点会自动记录在这里' }}
     </div>
-    <!-- 片段列表（插件侧已按 updatedAt 倒序） -->
+    <!-- 片段列表（插件侧已按 updatedAt 倒序）；点条目查看原文全文 -->
     <div v-else class="entry-list">
-      <div class="entry-item" v-for="e in filteredEntries" :key="e.id || e.title">
+      <div class="entry-item" v-for="e in filteredEntries" :key="e.id || e.title" @click="openView(e)">
         <div class="entry-head">
           <span class="entry-title">{{ e.title || '（无标题）' }}</span>
           <span class="entry-meta">
             <span class="entry-source" v-if="e.source">{{ e.source }}</span>
             <span class="entry-time">{{ formatTime(e.updatedAt) }}</span>
-            <el-icon class="entry-delete" v-if="e.id" @click="removeEntry(e)"><Delete /></el-icon>
+            <el-icon class="entry-delete" v-if="e.id" @click.stop="removeEntry(e)"><Delete /></el-icon>
           </span>
         </div>
         <div class="entry-tags" v-if="e.tags && e.tags.length > 0">
@@ -36,14 +36,24 @@
             size="small"
             class="entry-tag"
             :class="{ active: tag === activeTag }"
-            @click="toggleTagFilter(tag)"
+            @click.stop="toggleTagFilter(tag)"
           >
             {{ tag }}
           </el-tag>
         </div>
         <div class="entry-body" v-if="e.body">{{ e.body }}</div>
+        <div class="entry-expand-hint" v-if="e.body && isClamped(e.body)">点击查看原文</div>
       </div>
     </div>
+    <!-- 查看原文对话框：完整正文不截断 -->
+    <el-dialog v-model="viewVisible" :title="viewEntry?.title || '思维片段'" width="560px" append-to-body>
+      <div class="view-meta" v-if="viewEntry">
+        <el-tag v-for="tag in viewEntry.tags || []" :key="tag" size="small" class="view-tag">{{ tag }}</el-tag>
+        <span class="view-time">{{ viewEntry.source ? viewEntry.source + ' · ' : '' }}{{ formatTime(viewEntry.updatedAt) }}</span>
+      </div>
+      <div class="view-body" v-if="viewEntry?.body">{{ viewEntry.body }}</div>
+      <div v-else class="empty-hint">这条片段没有正文内容</div>
+    </el-dialog>
     <!-- 手动记录对话框：标题 / 标签（逗号分隔）/ 内容 -->
     <el-dialog v-model="dialogVisible" title="手动记录思维片段" width="480px" append-to-body>
       <el-form label-position="top">
@@ -138,6 +148,17 @@ async function removeEntry(entry) {
   } catch (err) {
     ElMessage.error(err?.message || '删除失败')
   }
+}
+// 查看原文：点条目弹出完整正文（卡片列表正文 3 行截断，原文在这里看全）
+const viewVisible = ref(false)
+const viewEntry = ref(null)
+function openView(entry) {
+  viewEntry.value = entry
+  viewVisible.value = true
+}
+// 粗略估算正文是否超 3 行（约每行 40 字符 × 3 行 = 120 字符阈值），用于显示「点击查看原文」提示
+function isClamped(body) {
+  return typeof body === 'string' && body.length > 120
 }
 // 相对时间：今天显示 时:分，昨天前缀「昨天」，更早显示 月-日 时:分
 function formatTime(ts) {
@@ -247,6 +268,35 @@ defineExpose({ loadData })
 }
 .entry-tag.active {
   font-weight: 700;
+}
+.entry-expand-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8b5cf6;
+}
+.view-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.view-tag {
+  cursor: default;
+}
+.view-time {
+  font-size: 12px;
+  color: #9ca3af;
+  font-family: 'SF Mono', monospace;
+}
+.view-body {
+  font-size: 13px;
+  color: #374151;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 60vh;
+  overflow-y: auto;
 }
 .entry-body {
   margin-top: 6px;
