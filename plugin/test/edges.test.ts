@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import nodePath from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -130,6 +130,26 @@ describe("saveEdges：全量替换落盘（悬空过滤 + 校验 + 备份）", (
     expect((await listEdges(edgesPath)).edges).toEqual([edge("e1", "e2", "损坏后重写")])
     const baks = readdirSync(dir).filter((name) => name.startsWith("edges.json.bak-"))
     expect(baks).toHaveLength(1)
+  })
+
+  it("insights 损坏时拒绝保存且不清空边", async () => {
+    const { dir, edgesPath, insightsPath } = makeTempPair()
+    // 预置完好的 edges.json（绕过服务函数，控制逐字节内容）
+    const goodEdges =
+      JSON.stringify({ version: 1, generatedAt: 42, model: "旧模型", edges: [edge("e1", "e2", "旧边")] }, null, 2) + "\n"
+    writeFileSync(edgesPath, goodEdges, "utf8")
+    // insights.json 损坏：悬空 id 无法可靠校验，必须拒绝落盘而不是把旧图清空
+    writeFileSync(insightsPath, "{ 不是合法 JSON", "utf8")
+    await expect(saveEdges(edgesPath, insightsPath, { edges: [edge("e1", "e2", "新边")] })).rejects.toThrow("拒绝保存")
+    // 旧图逐字节保留：未写盘（无清空、也无 .bak 副作用）
+    expect(readFileSync(edgesPath, "utf8")).toBe(goodEdges)
+    expect(readdirSync(dir).filter((name) => name.startsWith("edges.json.bak-"))).toHaveLength(0)
+  })
+
+  it("insights 缺失时拒绝保存", async () => {
+    const { edgesPath, insightsPath } = makeTempPair()
+    // 不预置 insights.json：同样无法校验悬空 id，拒绝落盘
+    await expect(saveEdges(edgesPath, insightsPath, { edges: [edge("e1", "e2", "r")] })).rejects.toThrow("拒绝保存")
   })
 })
 

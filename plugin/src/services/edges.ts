@@ -4,7 +4,7 @@ import nodeFs from "node:fs"
 import nodeOs from "node:os"
 import nodePath from "node:path"
 import { atomicWrite } from "./files.ts"
-import { listInsights } from "./insights.ts"
+import { listInsights, parseInsightsFile } from "./insights.ts"
 
 /**
  * 单条语义边：连接两个思维片段（insight）节点的有向边，由 LLM 批量生成。
@@ -121,6 +121,23 @@ async function isCorruptOnDisk(edgesPath: string): Promise<boolean> {
 }
 
 /**
+ * 检测 insights 片段文件异常状态：返回异常描述文案，完好返回 null。
+ * 检测规则与 insights.ts 的私有 isCorruptOnDisk 行为对齐（那边不导出，这里借它
+ * 导出的严格解析器 parseInsightsFile 自建同款，不改 insights.ts 的导出面）：
+ * 缺失（existsSync false）或按 insights.json 严格规则解析失败（非法 JSON / 顶层
+ * 非对象 / version 非 1 / entries 非数组）均视为异常。
+ */
+async function describeInsightsProblem(insightsPath: string): Promise<string | null> {
+  if (!existsSync(insightsPath)) return "文件缺失"
+  try {
+    parseInsightsFile(await nodeFs.promises.readFile(insightsPath, "utf8"))
+    return null
+  } catch {
+    return "文件损坏（无法按 insights.json 严格格式解析）"
+  }
+}
+
+/**
  * 落盘：损坏文件先复制 edges.json.bak-<时间戳> 留底再覆盖（满足「绝不覆盖写回
  * 损坏前无备份的文件」）；完好或缺失文件直接写，不产生备份垃圾。
  * 原子替换走 atomicWrite（同目录 tmp + rename，写失败时原文件保持不动）。
@@ -134,7 +151,9 @@ async function writeEdges(edgesPath: string, file: GraphEdgesFile): Promise<void
 
 /**
  * 保存语义边：全量替换非合并（LLM 每次批量生成后整体重写）。
- * 流程：先读 insights.json 取合法 id 集 → 过滤悬空边（任一端 id 不存在则整条丢弃）
+ * 前置守卫：insights 片段文件缺失或损坏时抛错拒绝落盘——悬空 id 无法可靠校验属于
+ * 异常态，宁可拒绝也不得把完好旧图误判成「全部悬空」而静默清空。
+ * 之后流程：读 insights.json 取合法 id 集 → 过滤悬空边（任一端 id 不存在则整条丢弃）
  * → 校验（数量 ≤500、reason ≤200 字、两端非空且不同），任一不通过抛错拒绝、不落盘
  * → 原子替换写盘。saved=过滤悬空后实际落盘条数。
  * generatedAt 缺省取当前时间（落盘成功即视为完成一次生成，保证 saved 文件非 0，
@@ -145,6 +164,10 @@ export async function saveEdges(
   insightsPath: string,
   input: { generatedAt?: number; model?: string; edges: Array<{ a: string; b: string; reason: string }> },
 ): Promise<{ ok: true; saved: number }> {
+  const problem = await describeInsightsProblem(insightsPath)
+  if (problem !== null) {
+    throw new Error(`无法读取 insights 片段文件（${problem}），已拒绝保存语义边: ${insightsPath}`)
+  }
   const knownIds = new Set((await listInsights(insightsPath)).map((e) => e.id))
   // 悬空过滤：两端均为非空字符串、且任一端不在合法 id 集的边整条丢弃。
   // 空串/非字符串端不算「悬空」而是「非法」——保留进 kept 交给下方校验抛错，不静默吞掉。
