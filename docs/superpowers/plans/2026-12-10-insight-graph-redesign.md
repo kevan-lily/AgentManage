@@ -52,7 +52,7 @@
 用例清单（断言写死，不给实现留自由度）：
 1. `tokenize 含中文双字词`：`tokenize('插件与宿主进程共写 JSON 文件')` 结果含 `'插件'`、`'共写'`、`'宿主'`（2-gram 生效），不含单字 `'插'`。
 2. `tokenize 剔除含停用字的碎片`：`tokenize('文件的保真模式')` 不含 `'件的'`、`'的保'`。
-3. `tokenize 保留英数与代号`：`tokenize('verify-dashboard-sfc.mjs 跑 2 次')` 含 `'verify'`、`'dashboard'`；不含 `'s'`、`'2'`（单字符无数字不入集；`'2次'` 的 `'2'` 单独出现不入集）。
+3. `tokenize 保留英数与代号`：`tokenize('verify-dashboard-sfc.mjs 跑 2 次')` 含 `'verify'`、`'dashboard'`、`'2'`（含数字的单字符保留，年月日数字是有效关联词）；不含 `'s'`（长度 1 且无数字）。
 4. `buildEdges 空串 id 跳过`：entries 含一条 `id: ''`，它不出现在任何边与 keywords。
 5. `buildEdges 强弱边阈值`：构造 3 条 entries——A/B 共享 4 个词（强边）、A/C 共享 1 个词（弱边），断言 A-B 边 weight > A-C 边 weight，且两者都在 [0.4, 1.0]。
 6. `buildEdges DF 剔除`：4 条 entries 中 3 条含「审查」（DF=0.75>0.5），断言「审查」不出现在任何 keywords 数组、仅靠它共享的 A/B 对无边。
@@ -98,14 +98,14 @@ git commit -m "feat: graphEdges 词面边纯函数模块——Segmenter 2-gram �
 **Interfaces:**
 - Consumes: `atomicWrite`（plugin/src/services/files.ts:70，照 insights.ts:7 的导入方式 `from "./files.ts"`）；`insights.json` 的 entries id 列表（悬空过滤用，服务内直接读 `deps.insightsPath ?? defaultInsightsPath()` 的 listInsights）。
 - Produces:
-  - RPC `"edge.list"`：input `{}` → output `{ version: "number", generatedAt: "number|null", model: "string", edges: "array" }`（edges 元素 `{ a, b, reason }` 全 string）；文件缺失返回 `{ version: 1, generatedAt: null, model: "", edges: [] }`。
+  - RPC `"edge.list"`：input `{}` → output `{ version: "number", generatedAt: "number", model: "string", edges: "array" }`（edges 元素 `{ a, b, reason }` 全 string）；文件缺失返回 `{ version: 1, generatedAt: 0, model: "", edges: [] }`（**generatedAt=0 语义=从未生成**，objectShape 无 null 形态，见 ledger 裁决；前端 falsy 判断兼容）。
   - RPC `"edge.save"`：input `{ generatedAt?: number, model?: string, edges: Array<{ a: string, b: string, reason: string }> }` → output `{ ok: "boolean", saved: "number" }`（saved=实际落盘条数，=过滤悬空后剩余）。
   - 服务签名：`defaultEdgesPath(): string`、`listEdges(edgesPath: string): Promise<GraphEdgesFile>`、`saveEdges(edgesPath: string, insightsPath: string, input): Promise<{ ok: true; saved: number }>`。
 
 - [ ] **Step 1: 写失败单测 `plugin/test/edges.test.ts`**
 
 照 `plugin/test/insights.test.ts` 范式（临时目录注入路径，vitest）。用例：
-1. `listEdges 缺文件返回空态`：不存在路径 → `{ version: 1, generatedAt: null, model: '', edges: [] }`。
+1. `listEdges 缺文件返回空态`：不存在路径 → `{ version: 1, generatedAt: 0, model: '', edges: [] }`。
 2. `saveEdges 全量替换`：先存 2 条再存 1 条，读回 edges.length === 1（全量替换非合并）。
 3. `saveEdges 悬空边过滤`：insights.json 只有 id=e1/e2，输入含 a=e3 的边 → saved 不含它。
 4. `saveEdges 校验拒绝`：edges 501 条 → 抛错；reason 超长（>200 字）→ 抛错；a===b → 抛错；a/b 空串 → 抛错。
@@ -120,7 +120,7 @@ Expected: FAIL（模块不存在）
 
 - [ ] **Step 3: 实现 `plugin/src/services/edges.ts` 与 RPC 接线**
 
-结构照抄 insights.ts：`GraphEdgesFile` 类型 `{ version: number; generatedAt: number | null; model: string; edges: GraphEdge[] }`；`readEdgesFile`（缺失→空态）、`isCorruptOnDisk` 同款私有函数、`atomicWrite` 替换；saveEdges 内先 `listInsights(insightsPath)` 取合法 id 集过滤悬空，再校验（数量≤500、reason≤200、a≠b 且非空），抛错文案中文。rpc.ts 两个方法带中文 JSDoc（照「insight.list」注释风格）；handlers.ts 接线用 `deps.edgesPath ?? defaultEdgesPath()`。
+结构照抄 insights.ts：`GraphEdgesFile` 类型 `{ version: number; generatedAt: number; model: string; edges: GraphEdge[] }`（缺失文件时 generatedAt=0）；`readEdgesFile`（缺失→空态）、`isCorruptOnDisk` 同款私有函数、`atomicWrite` 替换；saveEdges 内先 `listInsights(insightsPath)` 取合法 id 集过滤悬空，再校验（数量≤500、reason≤200、a≠b 且非空），抛错文案中文。rpc.ts 两个方法带中文 JSDoc（照「insight.list」注释风格）；handlers.ts 接线用 `deps.edgesPath ?? defaultEdgesPath()`。
 
 - [ ] **Step 4: 跑测试确认通过 + 插件全量回归**
 
@@ -151,7 +151,7 @@ git commit -m "feat: 插件新增 edge.list/edge.save RPC——语义边全量�
 - Consumes: Task 1 的 `buildEdges`；Task 2 的 RPC `edge.list`（client 封装后）。
 - Produces（Task 4 依赖）:
   - client：`edgeList: () => amuiCall('edge.list', {})`
-  - store：`graphEdgesFile = ref({ version: 1, generatedAt: null, model: '', edges: [] })`、`loadGraphEdges()`（catch 时**置默认空对象、不置错误态**，照 spec 静默降级）
+  - store：`graphEdgesFile = ref({ version: 1, generatedAt: 0, model: '', edges: [] })`、`loadGraphEdges()`（catch 时**置默认空对象、不置错误态**，照 spec 静默降级）
   - `export function forceLayout(nodes, edges, opts)` → `Map<id, {x, y}>`；nodes 元素 `{ id, r }`，edges 元素 `{ a, b }`；opts `{ width = 520, height = 380, iterations = 300 }`。
 
 - [ ] **Step 1: 写失败单测 `src/utils/graphLayout.test.js`**
@@ -204,7 +204,7 @@ git commit -m "feat: 前端接入 edge.list（静默降级）+ graphLayout 力�
 - 边：词面=实线 `#ffffff` stroke-width 0.6、常态 opacity=weight 映射 [0.12, 0.3]；语义或 both=虚线 `stroke-dasharray: 3 3`、opacity 在词面基础上 +0.05；hover 相关节点时其边 opacity 0.7、无关 0.04（沿用 related 机制）；边 hover 热区：透明宽线 stroke-width 4 叠在细线上。
 - 边 hover 签：浮现小签文本——词面「共享：词1、词2」、语义 reason、both 两者并列（用 `；` 连接）；文字 11px `#d4d4d8` 深描边垫底，位置=边中点上方 8px。
 - 标签 chips 行：图谱上方新建一行（`flex wrap` 小圆角 chips），数据=全量片段标签聚合去重；点击沿用 `toggleTagFilter` 硬过滤（过滤后节点边只裁剪展示——**边计算仍基于全量 entries**）；激活态=白底黑字反色。
-- 顶部小字：「语义边更新于 X」（generatedAt 格式化 `YYYY-MM-DD HH:mm`；null 时整行不渲染 v-if）。
+- 顶部小字：「语义边更新于 X」（generatedAt 格式化 `YYYY-MM-DD HH:mm`；generatedAt 为 0/falsy 时整行不渲染 v-if）。
 - 默认零文字：chips/节点标题/边签全部默认隐藏 hover 浮现（chips 行本身除外——它是过滤控件不是图内文字）。
 
 - [ ] **Step 1: script 部分重做**
