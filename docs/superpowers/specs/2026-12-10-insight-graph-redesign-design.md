@@ -55,7 +55,7 @@
 
 **边合并展示**：同一对片段同时有词面边与语义边时合并为一条渲染边，对象带 `kind: 'lexical' | 'semantic' | 'both'`；视觉优先语义虚线，hover 签并列「共享：…｜语义：…」。
 
-**语义边（落盘）**：`~/.config/opencode/amui/insights/graph-edges.json`。
+**语义边（落盘）**：`~/.config/opencode/amui/insights/edges.json`。
 
 ```json
 { "version": 1, "generatedAt": 1796..., "model": "auto",
@@ -92,7 +92,7 @@
 1. **graphEdges.js 单测**：Node 原生 `node:test`（**零新依赖、零 flag、文件保持 .js**——用户拍板方案 C；与前端纯 JS 范式和自研验证脚本同风格）。覆盖：2-gram 切分、停用词剔除、DF 剔除、强弱边阈值、空串 id 跳过、悬空边过滤。
 2. 插件：edge.list/edge.save 单测（vitest，路径注入临时目录，含全量替换、原子写、损坏降级、悬空边过滤、上限校验），全量 vitest ≥304 不回退，plugin tsc 0。
 3. 前端：verify-dashboard-sfc.mjs 编译+绑定对照+负向自检零错。
-4. 端到端：edge.sh 真实跑通一次（真实生成语义边，报告只含状态与条数）；运行验证后 insights.json 与 graph-edges.json 逐字节还原或保持业务新增。
+4. 端到端：edge.sh 真实跑通一次（真实生成语义边，报告只含状态与条数）；运行验证后 insights.json 与 edges.json 逐字节还原或保持业务新增。
 5. **接口文档**：新增 edge.list/edge.save 两个 RPC 按全局工作规范同步更新 `/Users/lizhengkai/Desktop/HttpFile/` 对应项目的 .http 调试文档。
 6. UI 冒烟：5173 图谱视图人工确认——发丝网布局、hover 边显理由、标签 chips 过滤、点击弹原文。
 
