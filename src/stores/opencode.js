@@ -241,6 +241,21 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadInsightEntries()
   }
 
+  // 图谱语义边文件快照（edge.list 的返回，edges 元素 { a, b, reason }；buildEdges 的词面边由视图侧叠加）
+  const graphEdgesFile = ref({ version: 1, generatedAt: 0, model: '', edges: [] })
+
+  // 加载图谱语义边（spec 要求静默降级：失败时仅 warn 一句并保持默认空对象，绝不置错误态）
+  async function loadGraphEdges() {
+    try {
+      const rpc = await getAmuiRpc()
+      graphEdgesFile.value = await rpc.edgeList()
+    } catch (err) {
+      console.warn('加载图谱语义边失败，已按空语义边降级', err)
+      graphEdgesFile.value = { version: 1, generatedAt: 0, model: '', edges: [] }
+    }
+    return graphEdgesFile.value
+  }
+
   // 每日笔记列表（notes.list 的 [{ date, title }]，按日期倒序）
   const notesList = ref([])
   // 笔记列表是否已成功加载过一次
@@ -772,6 +787,8 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loadInsightEntries,
     saveInsightEntry,
     deleteInsightEntry,
+    graphEdgesFile,
+    loadGraphEdges,
     notesList,
     notesLoaded,
     loadNotes,

@@ -66,6 +66,8 @@ export async function getAmuiRpc() {
     insightSave: (input) => amuiCall('insight.save', input),
     // 删除思维片段：{ id } → { ok }；目标不存在时插件侧幂等成功
     insightDelete: (id) => amuiCall('insight.delete', { id }),
+    // 读图谱语义边：{} → { version, generatedAt, model, edges }；文件缺失时 generatedAt=0、edges=[]
+    edgeList: () => amuiCall('edge.list', {}),
     // 读文档树：{} → { groups }；白名单根分组（全局配置 / 接口文档 / 项目文档）
     docsTree: () => amuiCall('docs.tree', {}),
     // 读文档树内文件：{ rootId, path } → { text, exists, truncated, mtime }；超 256KB 截断
