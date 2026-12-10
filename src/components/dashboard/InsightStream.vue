@@ -31,96 +31,61 @@
     <div v-else-if="filteredEntries.length === 0" class="empty-hint">
       {{ hasEntries ? '该标签下暂无片段' : 'AI 工作中发现的重点会自动记录在这里' }}
     </div>
-    <!-- 知识图谱视图：黑白单色网络（Obsidian 范式：默认纯节点+发丝线，hover 浮现文字） -->
+    <!-- 知识图谱视图：片段直连力导向发丝网（黑白范式：默认纯节点+发丝线，hover 浮现文字） -->
     <div v-else-if="viewMode === 'graph'" class="graph-wrap">
       <div class="graph-canvas">
-        <svg class="brain-graph" viewBox="0 0 900 480" preserveAspectRatio="xMidYMid meet">
-          <defs>
-            <!-- 中心呼吸光晕（白） -->
-            <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
-              <stop offset="55%" stop-color="#ffffff" stop-opacity="0.07" />
-              <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
-            </radialGradient>
-            <!-- 中心球体：左上光源灰白渐变（立体感） -->
-            <radialGradient id="coreBall" cx="38%" cy="30%" r="80%">
-              <stop offset="0%" stop-color="#f4f4f5" />
-              <stop offset="45%" stop-color="#a1a1aa" />
-              <stop offset="100%" stop-color="#27272a" />
-            </radialGradient>
-          </defs>
-          <!-- 星点装饰：固定坐标，避开中心区 -->
+        <!-- 标签 chips 行：全量片段标签聚合去重；点击硬过滤（只裁剪展示，不影响边计算） -->
+        <div class="tag-chips">
+          <button
+            v-for="c in tagChips"
+            :key="c"
+            class="chip"
+            :class="{ active: c === activeTag }"
+            @click="toggleTagFilter(c)"
+          >{{ c }}</button>
+        </div>
+        <!-- 顶部小字：语义边更新时间（服务未生成时整行不渲染） -->
+        <div class="semantic-stamp" v-if="semanticUpdatedAt">语义边更新于 {{ semanticUpdatedAt }}</div>
+        <svg class="brain-graph" viewBox="0 0 520 380" preserveAspectRatio="xMidYMid meet">
+          <!-- 星点装饰：固定坐标 -->
           <g class="star-field">
             <circle v-for="(s, si) in STARS" :key="si" :cx="s[0]" :cy="s[1]" :r="s[2]" fill="#ffffff" :fill-opacity="s[3]" />
           </g>
           <!-- 轨道装饰：极淡虚线同心圆 -->
           <g class="orbit-rings">
-            <circle cx="450" cy="240" r="105" />
-            <circle cx="450" cy="240" r="172" />
-            <circle cx="450" cy="240" r="236" />
+            <circle cx="260" cy="190" r="61" />
+            <circle cx="260" cy="190" r="99" />
+            <circle cx="260" cy="190" r="136" />
           </g>
-          <!-- 连线层：发丝细线（主干 0.6 / 枝干 0.4），白低透明 -->
-          <g class="link-layer">
-            <path
-              v-for="l in graphLayout.links"
-              :key="l.id"
-              :d="l.d"
-              fill="none"
+          <!-- 边层：词面实线 / 语义虚线；透明宽线做 hover 热区；悬浮浮现关联签 -->
+          <g v-for="l in renderedLinks" :key="l.key" class="graph-link">
+            <line
+              class="link-line"
+              :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2"
               stroke="#ffffff"
-              :stroke-width="l.major ? 0.6 : 0.4"
+              stroke-width="0.6"
+              :stroke-dasharray="l.dash"
               :stroke-opacity="linkOpacity(l)"
               stroke-linecap="round"
             />
+            <line class="link-hit" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" />
+            <text :x="l.mx" :y="l.my - 8" text-anchor="middle" class="link-tag">{{ l.sign }}</text>
           </g>
-          <!-- 中心大脑：呼吸光晕 + 双层反向慢转虚线环 + 灰白渐变球（悬浮显示计数） -->
-          <g class="center-node">
-            <circle class="core-glow" cx="450" cy="240" r="78" fill="url(#coreGlow)" />
-            <circle class="core-ring" cx="450" cy="240" r="52" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="0.8" stroke-dasharray="3 9" />
-            <circle class="core-ring2" cx="450" cy="240" r="62" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="0.6" stroke-dasharray="1 7" />
-            <circle class="core-ball" cx="450" cy="240" r="30" fill="url(#coreBall)" />
-            <ellipse cx="440" cy="229" rx="11" ry="6.5" fill="#ffffff" fill-opacity="0.35" />
-            <text x="450" y="318" text-anchor="middle" class="center-count">{{ filteredEntries.length }} 条片段</text>
-          </g>
-          <!-- 标签节点：默认白色层级圆点，悬浮浮现玻璃胶囊（标签名+计数） -->
+          <!-- 节点层：片段圆点（半径随度数），悬浮浮现标题+标签行，点击弹原文 -->
           <g
-            v-for="(t, ti) in graphLayout.tagNodes"
-            :key="t.id"
-            class="tag-node"
-            :class="{ dim: hoverId && hoverId !== t.id && !isRelated(t.id) }"
-            :style="{ animationDelay: ti * 60 + 'ms' }"
-            @click="toggleTagFilter(t.tag)"
-            @mouseenter="hoverId = t.id"
-            @mouseleave="hoverId = null"
-          >
-            <circle :cx="t.x" :cy="t.y" r="5" class="tag-dot" />
-            <circle :cx="t.x" :cy="t.y" r="14" fill="transparent" />
-            <g class="tag-chip">
-              <rect
-                :x="t.x - t.w / 2" :y="t.y - 34" :width="t.w" height="24" rx="12"
-                fill="rgba(255,255,255,0.08)"
-                stroke="rgba(255,255,255,0.35)" stroke-width="0.8"
-              />
-              <text :x="t.x" :y="t.y - 34 + 16" text-anchor="middle" class="tag-label">{{ t.label }} · {{ t.count }}</text>
-            </g>
-          </g>
-          <!-- 条目节点：灰色圆点，悬浮浮现标题 -->
-          <g
-            v-for="(n, ni) in graphLayout.entryNodes"
+            v-for="(n, ni) in renderedNodes"
             :key="n.id"
             class="entry-node"
             :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id) }"
-            :style="{ animationDelay: 200 + ni * 35 + 'ms' }"
+            :style="{ animationDelay: ni * 35 + 'ms' }"
             @click="openView(n.entry)"
             @mouseenter="hoverId = n.id"
             @mouseleave="hoverId = null"
           >
-            <circle :cx="n.x" :cy="n.y" r="3.5" class="entry-dot" />
-            <circle :cx="n.x" :cy="n.y" r="12" fill="transparent" />
-            <text
-              :x="n.tx" :y="n.ty + 4"
-              :text-anchor="n.anchor"
-              class="entry-label"
-            >{{ n.short }}</text>
+            <circle :cx="n.x" :cy="n.y" :r="n.r" class="entry-dot" />
+            <circle :cx="n.x" :cy="n.y" :r="n.r + 6" fill="transparent" />
+            <text :x="n.x" :y="n.y - n.r - 16" text-anchor="middle" class="entry-label">{{ n.title }}</text>
+            <text v-if="n.tagsText" :x="n.x" :y="n.y - n.r - 4" text-anchor="middle" class="node-tags-line">{{ n.tagsText }}</text>
           </g>
         </svg>
       </div>
@@ -186,6 +151,8 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Connection, Menu } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
+import { buildEdges } from '../../utils/graphEdges.js'
+import { forceLayout } from '../../utils/graphLayout.js'
 const store = useOpenCodeStore()
 const loadError = ref(false)
 const saving = ref(false)
@@ -207,7 +174,7 @@ function toggleTagFilter(tag) {
 function clearTagFilter() {
   activeTag.value = null
 }
-// 加载（供父组件自动刷新调用；失败置错误态不炸页）
+// 加载（供父组件自动刷新调用；失败置错误态不炸页）；语义边加载内置静默降级，不参与错误态
 async function loadData() {
   try {
     await store.loadInsightEntries()
@@ -218,6 +185,8 @@ async function loadData() {
 }
 onMounted(() => {
   loadData()
+  // 语义边与片段列表并行拉取；失败时 store 已静默降级为空语义边
+  store.loadGraphEdges()
 })
 // 手动记录表单
 const dialogVisible = ref(false)
@@ -270,119 +239,156 @@ function openView(entry) {
 function isClamped(body) {
   return typeof body === 'string' && body.length > 120
 }
-// ====== 知识图谱布局计算 ======
-// 黑白范式：全图单色，层级靠亮度与大小区分（中心球 > 标签点 > 条目点）
-const LINE_COLOR = '#ffffff'    // 连线
-const NODE_COLOR = '#d4d4d8'    // 条目圆点（浅灰）
-const TAG_DOT_COLOR = '#fafafa' // 标签圆点（近白，亮度高于条目点）
-const CHIP_TEXT = '#e4e4e7'     // 胶囊浮现文字
-// 星点装饰（固定伪随机坐标 [x, y, r, opacity]，避开中心 250 半径区）
+// ====== 片段直连图谱（力导向发丝网）======
+// 黑白范式：全图单色，默认零文字（chips 行除外），hover 浮现文字
+// 星点装饰（固定伪随机坐标 [x, y, r, opacity]，适配 520×380 画布）
 const STARS = [
-  [80, 60, 1.2, 0.5], [210, 120, 0.8, 0.35], [340, 55, 1, 0.4], [560, 70, 1.3, 0.5],
-  [700, 130, 0.9, 0.3], [820, 70, 1.1, 0.45], [860, 200, 0.8, 0.3], [120, 320, 1, 0.35],
-  [60, 430, 1.2, 0.4], [250, 440, 0.8, 0.3], [450, 455, 1, 0.35], [640, 430, 1.2, 0.45],
-  [790, 400, 0.9, 0.3], [855, 340, 1, 0.4], [520, 30, 0.7, 0.3], [170, 30, 0.9, 0.35],
+  [46, 47, 1.2, 0.5], [121, 95, 0.8, 0.35], [197, 43, 1, 0.4], [324, 55, 1.3, 0.5],
+  [405, 103, 0.9, 0.3], [474, 55, 1.1, 0.45], [497, 158, 0.8, 0.3], [69, 253, 1, 0.35],
+  [35, 340, 1.2, 0.4], [145, 348, 0.8, 0.3], [260, 361, 1, 0.35], [370, 340, 1.2, 0.45],
+  [457, 317, 0.9, 0.3], [495, 270, 1, 0.4], [301, 24, 0.7, 0.3], [98, 24, 0.9, 0.35],
 ]
-// 悬浮节点 id（高亮自身连线与相邻节点，其余淡出）
+// 语义边（无词面权重）的常态透明度基准：取词面映射区间中段
+const SEMANTIC_BASE_OPACITY = 0.2
+// 悬浮节点 id（高亮其直接连边与相邻节点，其余淡出）
 const hoverId = ref(null)
-// 布局：中心(450,240) → 标签胶囊(R1=140 圆周均分) → 条目(R2=80 扇形朝外)
-// 条目只挂主标签（第一个标签；多标签的其余标签在详情里可见），无标签归入「未分类」伪簇
-const graphLayout = computed(() => {
-  const entries = filteredEntries.value
-  const clusters = new Map()
-  const untagged = []
-  for (const e of entries) {
-    const tags = e.tags || []
-    if (tags.length > 0) {
-      const t = tags[0]
-      if (!clusters.has(t)) clusters.set(t, [])
-      clusters.get(t).push(e)
+// 图谱数据。规格红线：边计算永远基于全量 insightEntries（buildEdges 不吃过滤子集，
+// 防 DF 阈值随过滤漂移）；activeTag 只在 renderedNodes/renderedLinks 里裁剪展示。
+// 词面边（buildEdges 本地计算）与语义边（store.graphEdgesFile，服务端 edge.list）
+// 按片段对合并：同对并存 → both；仅词面 → lexical；仅语义 → semantic
+const graphData = computed(() => {
+  const entries = store.insightEntries
+  const { edges } = buildEdges(entries)
+  // 节点 = 片段全量；无 id 条目给索引兜底 id，保证仍可入图与点击
+  const nodes = entries.map((e, i) => ({ id: e.id || `e:${i}`, entry: e, r: 3.5, degree: 0 }))
+  const idSet = new Set(nodes.map(n => n.id))
+  // 同一对片段合并为一条边（键与方向无关，取字典序小者在前）
+  const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
+  const linkMap = new Map()
+  for (const e of edges) {
+    if (!idSet.has(e.a) || !idSet.has(e.b)) continue
+    linkMap.set(pairKey(e.a, e.b), { a: e.a, b: e.b, kind: 'lexical', weight: e.weight, shared: e.shared, reason: '' })
+  }
+  for (const s of store.graphEdgesFile.edges || []) {
+    if (s.a === s.b) continue
+    if (!idSet.has(s.a) || !idSet.has(s.b)) continue // 悬空语义边不入图（服务端已过滤一次，此处双保险）
+    const key = pairKey(s.a, s.b)
+    const exist = linkMap.get(key)
+    if (exist) {
+      exist.kind = 'both'
+      exist.reason = s.reason || ''
     } else {
-      untagged.push(e)
+      linkMap.set(key, { a: s.a, b: s.b, kind: 'semantic', weight: null, shared: [], reason: s.reason || '' })
     }
   }
-  const tagNames = [...clusters.keys()]
-  if (untagged.length > 0) tagNames.push('未分类')
-  const CX = 450
-  const CY = 240
-  const R1 = 140
-  const R2 = 80
-  const tagNodes = []
-  const entryNodes = []
-  const links = []
-  const related = new Map()
-  // 二次贝塞尔连线：中点沿法线偏移（统一顺时针弯），曲线比直线柔和有机
-  const curve = (x1, y1, x2, y2, color, highlightId, major) => {
-    const mx = (x1 + x2) / 2
-    const my = (y1 + y2) / 2
-    const dx = x2 - x1
-    const dy = y2 - y1
-    const len = Math.hypot(dx, dy) || 1
-    const bend = major ? 30 : 16
-    const cx2 = mx + (-dy / len) * bend
-    const cy2 = my + (dx / len) * bend
-    links.push({
-      id: `${x1},${y1}-${x2},${y2}`,
-      d: `M ${x1} ${y1} Q ${cx2} ${cy2} ${x2} ${y2}`,
-      color,
-      highlightId,
-      major,
-    })
+  const links = [...linkMap.values()]
+  // 度数 → 节点半径：3.5 + min(4, 度数) * 0.8
+  const degreeOf = new Map(nodes.map(n => [n.id, 0]))
+  for (const l of links) {
+    degreeOf.set(l.a, (degreeOf.get(l.a) ?? 0) + 1)
+    degreeOf.set(l.b, (degreeOf.get(l.b) ?? 0) + 1)
   }
-  const relate = (a, b) => {
-    if (!related.has(a)) related.set(a, new Set())
-    if (!related.has(b)) related.set(b, new Set())
-    related.get(a).add(b)
-    related.get(b).add(a)
+  for (const n of nodes) {
+    n.degree = degreeOf.get(n.id) ?? 0
+    n.r = 3.5 + Math.min(4, n.degree) * 0.8
   }
-  tagNames.forEach((tag, i) => {
-    void i
-    const items = tag === '未分类' ? untagged : clusters.get(tag)
-    const ang = -Math.PI / 2 + (2 * Math.PI * i) / tagNames.length
-    const tx = CX + R1 * Math.cos(ang)
-    const ty = CY + R1 * Math.sin(ang)
-    // 胶囊宽：标签名 + 计数徽章的粗估（中文 13px/字，数字 8px/字 + 内边距）
-    const w = tag.length * 13 + String(items.length).length * 9 + 30
-    tagNodes.push({ id: `tag:${tag}`, tag, label: tag, x: tx, y: ty, w, color: TAG_DOT_COLOR, textColor: CHIP_TEXT, count: items.length })
-    curve(CX, CY, tx, ty, LINE_COLOR, `tag:${tag}`, true)
-    relate(`tag:${tag}`, 'center')
-    // 条目在标签外侧扇形分布（朝远离中心方向），间隔自适应数量
-    const step = Math.min(0.55, Math.PI / 2.2 / Math.max(items.length - 1, 1))
-    items.forEach((e, j) => {
-      const a2 = ang + Math.PI + (j - (items.length - 1) / 2) * step
-      const ex = tx + R2 * Math.cos(a2)
-      const ey = ty + R2 * Math.sin(a2)
-      const title = e.title || '（无标题）'
-      const eid = e.id || `e:${i}:${j}`
-      // 文本放圆点朝外一侧，按位置决定对齐方向
-      const anchor = Math.cos(a2) >= 0 ? 'start' : 'end'
-      const txOff = Math.cos(a2) >= 0 ? 10 : -10
-      entryNodes.push({
-        id: eid,
-        x: ex,
-        y: ey,
-        tx: ex + txOff,
-        ty: ey,
-        anchor,
-        color: NODE_COLOR,
-        short: title.length > 14 ? title.slice(0, 13) + '…' : title,
-        entry: e,
-      })
-      curve(tx, ty, ex, ey, LINE_COLOR, eid, false)
-      relate(eid, `tag:${tag}`)
-    })
-  })
-  return { tagNodes, entryNodes, links, related }
+  return { nodes, links }
 })
-// 连线透明度：常态发丝级隐现（主干 0.16/枝干 0.11）；悬浮时相关线点亮、无关线几近消失
+// 力导向布局（确定性：固定初始圆环，无随机项；画布与 viewBox 一致 520×380）
+const layout = computed(() => forceLayout(graphData.value.nodes, graphData.value.links))
+// 悬浮邻接表（nodeId → 相邻节点集合），供 dim 高亮判定
+const related = computed(() => {
+  const map = new Map()
+  for (const l of graphData.value.links) {
+    if (!map.has(l.a)) map.set(l.a, new Set())
+    if (!map.has(l.b)) map.set(l.b, new Set())
+    map.get(l.a).add(l.b)
+    map.get(l.b).add(l.a)
+  }
+  return map
+})
+// 展示节点：activeTag 硬过滤只影响这里（节点位置来自全量布局，过滤后不漂移）
+const renderedNodes = computed(() => {
+  const out = []
+  for (const n of graphData.value.nodes) {
+    const tags = n.entry.tags || []
+    if (activeTag.value && !tags.includes(activeTag.value)) continue
+    const pos = layout.value.get(n.id)
+    if (!pos) continue
+    const title = n.entry.title || '（无标题）'
+    out.push({
+      id: n.id,
+      x: pos.x,
+      y: pos.y,
+      r: n.r,
+      entry: n.entry,
+      title: title.length > 14 ? title.slice(0, 13) + '…' : title,
+      tagsText: tags.join('、'),
+    })
+  }
+  return out
+})
+// 展示边：两端节点都在展示集内才画（同时完成悬空语义边双保险过滤与标签裁剪），再算几何与悬浮签
+const renderedLinks = computed(() => {
+  const shownIds = new Set(renderedNodes.value.map(n => n.id))
+  const out = []
+  for (const l of graphData.value.links) {
+    if (!shownIds.has(l.a) || !shownIds.has(l.b)) continue
+    const pa = layout.value.get(l.a)
+    const pb = layout.value.get(l.b)
+    if (!pa || !pb) continue
+    // 常态透明度：词面按 weight 映射 [0.12, 0.3]；语义/both 在其基础上 +0.05
+    const base = l.weight == null ? SEMANTIC_BASE_OPACITY : 0.12 + ((l.weight - 0.4) / 0.6) * 0.18
+    out.push({
+      key: `${l.a}|${l.b}`,
+      a: l.a,
+      b: l.b,
+      x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y,
+      mx: (pa.x + pb.x) / 2,
+      my: (pa.y + pb.y) / 2,
+      dash: l.kind === 'lexical' ? null : '3 3',
+      baseOpacity: base + (l.kind === 'lexical' ? 0 : 0.05),
+      sign: edgeSign(l),
+    })
+  }
+  return out
+})
+// 边悬浮签文案：词面「共享：词1、词2」；语义取 reason；both 两者用「；」并列
+// 超长截断（共享词最多列 4 个、reason 最多 30 字），防签横穿 520 宽画布
+function edgeSign(l) {
+  const parts = []
+  if (l.shared && l.shared.length > 0) {
+    const words = l.shared.slice(0, 4).join('、')
+    parts.push(l.shared.length > 4 ? `共享：${words} 等${l.shared.length}词` : `共享：${words}`)
+  }
+  if (l.reason) {
+    parts.push(l.reason.length > 30 ? l.reason.slice(0, 30) + '…' : l.reason)
+  }
+  return parts.join('；')
+}
+// 边透明度：常态发丝级隐现；悬浮节点时其直接连边点亮 0.7、无关边 0.04
 function linkOpacity(l) {
-  if (!hoverId.value) return l.major ? 0.16 : 0.11
-  return l.highlightId === hoverId.value || isRelated(l.highlightId) ? 0.7 : 0.04
+  if (!hoverId.value) return l.baseOpacity
+  return l.a === hoverId.value || l.b === hoverId.value ? 0.7 : 0.04
 }
-// 悬浮关联判定：hover 节点与其相邻节点保持高亮，其余淡出
+// 悬浮关联判定：hover 节点与其相邻节点保持可见，其余淡出
 function isRelated(nodeId) {
-  return !!graphLayout.value.related.get(hoverId.value)?.has(nodeId)
+  return !!related.value.get(hoverId.value)?.has(nodeId)
 }
+// 标签 chips：全量片段标签聚合去重（数据源与过滤裁剪解耦，过滤不影响图计算）
+const tagChips = computed(() => {
+  const set = new Set()
+  for (const e of store.insightEntries) for (const t of e.tags || []) set.add(t)
+  return [...set].sort((a, b) => a.localeCompare(b, 'zh'))
+})
+// 语义边文件生成时间（YYYY-MM-DD HH:mm）；generatedAt 为 0/falsy 返回 null，模板整行不渲染
+const semanticUpdatedAt = computed(() => {
+  const ts = store.graphEdgesFile?.generatedAt
+  if (!ts) return null
+  const d = new Date(ts)
+  const p = (x) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+})
 // 相对时间：今天显示 时:分，昨天前缀「昨天」，更早显示 月-日 时:分
 function formatTime(ts) {
   if (!ts) return '—'
@@ -465,53 +471,71 @@ defineExpose({ loadData })
 .star-field {
   opacity: 0.6;
 }
-.center-node {
-  cursor: default;
+/* 标签 chips 行：黑白过滤控件，激活反色（白底黑字） */
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 0;
 }
-/* 球体白色泛光（立体感来源） */
-.core-ball {
-  filter: drop-shadow(0 0 16px rgba(255, 255, 255, 0.3));
+.chip {
+  font-size: 11px;
+  line-height: 1;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: #d4d4d8;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-/* 中心呼吸光晕 + 双层反向慢转虚线环 */
-.core-glow {
-  animation: breathe 4.5s ease-in-out infinite;
-  transform-box: fill-box;
-  transform-origin: center;
+.chip:hover {
+  border-color: rgba(255, 255, 255, 0.55);
 }
-.core-ring {
-  animation: spin 36s linear infinite;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.core-ring2 {
-  animation: spin-rev 24s linear infinite;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-@keyframes breathe {
-  0%, 100% { transform: scale(1); opacity: 0.8; }
-  50% { transform: scale(1.1); opacity: 1; }
-}
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-@keyframes spin-rev {
-  to { transform: rotate(-360deg); }
-}
-/* 中心计数：悬浮球体才浮现 */
-.center-count {
-  font-size: 12px;
-  fill: #d4d4d8;
+.chip.active {
+  background: #ffffff;
+  color: #09090b;
+  border-color: #ffffff;
   font-weight: 600;
-  letter-spacing: 1px;
-  opacity: 0;
-  transition: opacity 0.2s ease;
 }
-.center-node:hover .center-count {
+/* 顶部小字：语义边更新时间 */
+.semantic-stamp {
+  padding: 6px 12px 2px;
+  text-align: right;
+  font-size: 11px;
+  color: #71717a;
+}
+/* 边组：常态发丝隐现（透明度走属性绑定），hover 整条边时浮现关联签 */
+.graph-link {
+  transition: opacity 0.18s ease;
+}
+.link-line {
+  transition: stroke-opacity 0.18s ease;
+}
+/* 透明宽线做 hover 热区（不占视觉） */
+.link-hit {
+  stroke: transparent;
+  stroke-width: 4;
+  fill: none;
+  pointer-events: stroke;
+}
+/* 边悬浮签：深描边垫底保证穿过发丝线可读 */
+.link-tag {
+  font-size: 11px;
+  fill: #d4d4d8;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.9);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.graph-link:hover .link-tag {
   opacity: 1;
 }
 /* 节点错峰淡入（to 缺省=回到自然值，结束后 dim 等类仍可生效） */
-.tag-node,
 .entry-node {
   cursor: pointer;
   animation: node-in 0.45s ease both;
@@ -519,30 +543,7 @@ defineExpose({ loadData })
 @keyframes node-in {
   from { opacity: 0; }
 }
-/* 标签层级点：近白+柔光（比条目点亮且大，无文字时的唯一层级信号） */
-.tag-dot {
-  fill: #fafafa;
-  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.55));
-}
-/* 玻璃胶囊+标签文字：悬浮标签点才浮现 */
-.tag-chip {
-  opacity: 0;
-  transition: opacity 0.18s ease;
-}
-.tag-node:hover .tag-chip {
-  opacity: 1;
-}
-.tag-node.dim {
-  opacity: 0.2;
-}
-.tag-label {
-  font-size: 12px;
-  font-weight: 600;
-  fill: #e4e4e7;
-  pointer-events: none;
-  letter-spacing: 0.3px;
-}
-/* 条目点：浅灰微光 */
+/* 条目点：浅灰微光（半径随度数由绑定决定） */
 .entry-dot {
   fill: #d4d4d8;
   filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.3));
@@ -574,14 +575,31 @@ defineExpose({ loadData })
 .entry-node:hover .entry-label {
   opacity: 1;
 }
+/* 节点悬浮标签行：比标题淡一级 */
+.node-tags-line {
+  font-size: 10px;
+  fill: #a1a1aa;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.9);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.entry-node:hover .node-tags-line {
+  opacity: 1;
+}
 /* 尊重系统「减弱动态效果」设置 */
 @media (prefers-reduced-motion: reduce) {
-  .core-glow,
-  .core-ring,
-  .core-ring2,
-  .tag-node,
   .entry-node {
     animation: none;
+  }
+  .link-line,
+  .link-tag,
+  .entry-label,
+  .node-tags-line {
+    transition: none;
   }
 }
 /* ====== 列表视图 ====== */
