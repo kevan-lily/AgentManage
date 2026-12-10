@@ -274,6 +274,33 @@ export const Amui = Rpc.define({
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
     /**
+     * 列语义边：{} → { version, generatedAt, model, edges }。
+     * 读 amui/insights/edges.json（LLM 批量生成的洞察图边，两端为 insight id）；
+     * 文件缺失/损坏返回空态，generatedAt=0 表示从未生成过语义边（objectShape 无 null 形态）。
+     * edges 元素 { a, b, reason } 全 string。
+     */
+    "edge.list": {
+      input: objectShape<Record<string, never>>({}),
+      output: objectShape<{
+        version: number
+        generatedAt: number
+        model: string
+        edges: Array<{ a: string; b: string; reason: string }>
+      }>({ version: "number", generatedAt: "number", model: "string", edges: "array" }),
+    },
+    /**
+     * 保存语义边（全量替换非合并）：{ generatedAt?, model?, edges } → { ok, saved }。
+     * 两端 id 必须存在于 insights.json，悬空边被过滤不落盘（saved=实际落盘条数）；
+     * 边 ≤500 条、reason ≤200 字、两端非空且不同由服务层校验；
+     * 原子写（tmp+rename），损坏文件写前先留 .bak 备份。
+     */
+    "edge.save": {
+      input: objectShape<{ generatedAt?: number; model?: string; edges: Array<{ a: string; b: string; reason: string }> }>({
+        edges: "array",
+      }),
+      output: objectShape<{ ok: boolean; saved: number }>({ ok: "boolean", saved: "number" }),
+    },
+    /**
      * 列每日笔记：{} → [{ date, title }]，按日期倒序。
      * 扫 amui/notes 下 YYYY-MM-DD.md 文件；title 取正文首个 h1 行；目录缺失返回空数组。
      */

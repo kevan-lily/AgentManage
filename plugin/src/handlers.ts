@@ -39,6 +39,7 @@ import {
   listInsights,
   saveInsight,
 } from "./services/insights.ts"
+import { defaultEdgesPath, listEdges, saveEdges } from "./services/edges.ts"
 import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
@@ -51,6 +52,8 @@ export interface HandlerDeps {
   readonly chamberMemoryPath?: string
   /** 思维片段存储文件路径（默认 ~/.config/opencode/amui/insights/insights.json） */
   readonly insightsPath?: string
+  /** 语义边存储文件路径（默认 ~/.config/opencode/amui/insights/edges.json） */
+  readonly edgesPath?: string
 }
 
 /**
@@ -132,6 +135,18 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "insight.delete": async (input) => {
       // 删除思维片段；目标不存在幂等成功，损坏文件写前由服务层先留 .bak 备份
       return deleteInsight(deps.insightsPath ?? defaultInsightsPath(), input.id)
+    },
+    "edge.list": async () => {
+      // 列语义边（LLM 批量生成的洞察图边）；文件缺失/损坏返回空态，generatedAt=0=从未生成
+      return listEdges(deps.edgesPath ?? defaultEdgesPath())
+    },
+    "edge.save": async (input) => {
+      // 保存语义边（全量替换）；悬空过滤与数量/长度校验由服务层把关，原子写
+      return saveEdges(
+        deps.edgesPath ?? defaultEdgesPath(),
+        deps.insightsPath ?? defaultInsightsPath(),
+        input,
+      )
     },
     "docs.tree": async () => {
       // 文档树：白名单根分组（全局配置 / 接口文档 / 项目文档），符号链接不跟随
