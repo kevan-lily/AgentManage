@@ -70,8 +70,15 @@ async function refresh() {
   loading.value = true
   loadError.value = ''
   try {
+    // 存在性守卫：浏览器若缓存了旧版 usage store（无此方法），TypeError 会被捕获并显示，而非渲染中断
+    if (typeof usageStore.loadActiveSessions !== 'function') {
+      loadError.value = 'store 版本过旧（请硬刷新页面）'
+      return
+    }
     const err = await usageStore.loadActiveSessions()
     if (err) loadError.value = err
+  } catch (err) {
+    loadError.value = err?.message ?? String(err)
   } finally {
     loading.value = false
   }
