@@ -523,7 +523,7 @@ onMounted(() => {
 .tree-container {
   flex: 1;
   overflow: hidden;
-  max-height: 450px;
+  /* 原 max-height:450px 是三列窄卡时代的硬顶，导致卡片加高后滚动区不跟随、下方大片空白——已删 */
 }
 
 .tree-content {
