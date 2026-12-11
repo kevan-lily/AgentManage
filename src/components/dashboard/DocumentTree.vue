@@ -181,7 +181,8 @@ const store = useOpenCodeStore()
 import { getOpencodeClient } from '../../api/client.js'
 const PROJECT_DOC_ROOT = '/Users/lizhengkai/Documents/Project/project_doc'
 
-// 递归列目录构建树（深度限 4 防失控）；file.list 返回 {path 相对 Users 根, type}，label 取末段
+// 递归列目录构建树（深度限 4 防失控）；file.list 返回 {path 相对 Users 根, type}，label 取末段。
+// 字段形状对齐 docs.tree 原生节点（id = rootId:根内相对路径，节点冗余带 rootId——openFile 预览分支依赖它）
 async function listDirTree(dirPath, depth) {
   const client = await getOpencodeClient()
   const res = await client.file.list({ path: dirPath })
@@ -190,10 +191,12 @@ async function listDirTree(dirPath, depth) {
   for (const entry of entries) {
     const label = entry.path.replace(/\/$/, '').split('/').pop()
     const isDir = entry.type === 'directory'
+    const relPath = dirPath.slice(PROJECT_DOC_ROOT.length + 1) + '/' + label
     const node = {
-      id: 'pd:' + entry.path,
+      id: 'projectdoc:' + relPath.replace(/^\//, ''),
       label,
       path: dirPath + '/' + label,
+      rootId: 'projectdoc',
       isDir,
       children: []
     }
@@ -205,10 +208,28 @@ async function listDirTree(dirPath, depth) {
   return nodes
 }
 
+function countDocFiles(items) {
+  let n = 0
+  for (const it of items || []) {
+    if (it.isDir) n += countDocFiles(it.children)
+    else n++
+  }
+  return n
+}
+
+// 组形状对齐 docs.tree（id/label/path/rootId/isDir/fileCount/children——缺 id 组头展开态失效、缺 label 组头无名）
 async function loadProjectDocGroup() {
   try {
     const children = await listDirTree(PROJECT_DOC_ROOT, 0)
-    return { rootId: 'projectdoc', children }
+    return {
+      id: 'projectdoc',
+      label: '方案文档',
+      path: '',
+      rootId: 'projectdoc',
+      isDir: true,
+      fileCount: countDocFiles(children),
+      children
+    }
   } catch (err) {
     console.error('加载方案文档目录失败:', err)
     return null
