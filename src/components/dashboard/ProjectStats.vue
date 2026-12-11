@@ -47,35 +47,23 @@
         <span class="doc-section-title">项目文档</span>
         <span class="doc-section-count">{{ docFileCount }} 个文件</span>
       </div>
-      <div class="doc-list" v-if="projectDocItems.length > 0">
-        <template v-for="item in projectDocItems" :key="item.id">
-          <div
-            class="doc-row"
-            :class="{ 'is-dir': item.isDir }"
-            :title="item.isDir ? (docExpand.has(item.id) ? '点击收起 ' + item.label : '点击展开 ' + item.label) : '点击在 VSCode 打开 ' + item.label"
-            @click="item.isDir ? toggleDocDir(item) : openDocItem(item)"
-          >
-            <span class="doc-arrow" v-if="item.isDir">{{ docExpand.has(item.id) ? '▾' : '▸' }}</span>
-            <span class="doc-dot" v-else aria-hidden="true"></span>
-            <span class="doc-name">{{ item.label }}</span>
-            <el-tooltip v-if="!item.isDir" content="在 VSCode 打开" placement="top">
-              <el-icon class="doc-open" @click.stop="openDocItem(item)"><TopRight /></el-icon>
-            </el-tooltip>
-          </div>
-          <!-- 目录展开一层：子条目缩进，点击仍走 VSCode 打开（子目录不继续展开，完整树在左栏） -->
-          <template v-if="item.isDir && docExpand.has(item.id)">
-            <div
-              v-for="child in item.children || []"
-              :key="child.id"
-              class="doc-row doc-row-child"
-              :title="'点击在 VSCode 打开 ' + child.label"
-              @click="!child.isDir && openDocItem(child)"
-            >
-              <span class="doc-dot" aria-hidden="true"></span>
-              <span class="doc-name">{{ child.label }}</span>
-            </div>
-          </template>
-        </template>
+      <div class="doc-list" v-if="docRows.length > 0">
+        <div
+          v-for="row in docRows"
+          :key="row.id"
+          class="doc-row"
+          :class="{ 'is-dir': row.isDir }"
+          :style="{ paddingLeft: 8 + row.level * 18 + 'px' }"
+          :title="row.isDir ? (row.expanded ? '点击收起 ' + row.label : '点击展开 ' + row.label) : '点击在 VSCode 打开 ' + row.label"
+          @click="row.isDir ? toggleDocDir(row) : openDocItem(row)"
+        >
+          <span class="doc-arrow" v-if="row.isDir">{{ row.expanded ? '▾' : '▸' }}</span>
+          <span class="doc-dot" v-else aria-hidden="true"></span>
+          <span class="doc-name">{{ row.label }}</span>
+          <el-tooltip v-if="!row.isDir" content="在 VSCode 打开" placement="top">
+            <el-icon class="doc-open" @click.stop="openDocItem(row)"><TopRight /></el-icon>
+          </el-tooltip>
+        </div>
       </div>
       <el-empty v-else-if="!docLoading" description="项目文档暂无内容" :image-size="50" />
     </div>
@@ -152,10 +140,24 @@ const docsGroups = computed(() => store.docsGroups)
 const docLoading = ref(false)
 const docExpand = ref(new Set()) // 目录 id → 展开态（一层）
 
-// 「项目文档」分组（rootId==='project'，即 ~/Desktop/WorkStation/AgentManangeUI）
+// 「项目文档」分组（rootId==='project'，即 WorkStation 下各项目目录）
 const projectDocItems = computed(() => {
   const group = (docsGroups.value || []).find((g) => g.rootId === 'project')
   return group?.children || []
+})
+
+// 递归扁平化为可见行：目录按 docExpand 展开态决定是否下钻（层级不限，二级及以上目录均可展开）
+const docRows = computed(() => {
+  const rows = []
+  function walk(items, level) {
+    for (const it of items || []) {
+      const expanded = docExpand.value.has(it.id)
+      rows.push({ ...it, level, expanded })
+      if (it.isDir && it.children && expanded) walk(it.children, level + 1)
+    }
+  }
+  walk(projectDocItems.value, 0)
+  return rows
 })
 
 // 递归数项目文档组的文件数（组头小字）
@@ -407,11 +409,6 @@ onMounted(() => {
   background: #cbd5e1;
   flex-shrink: 0;
   margin: 0 4px;
-}
-
-/* 目录子条目缩进一层 */
-.doc-row-child {
-  padding-left: 32px;
 }
 
 .doc-name {
