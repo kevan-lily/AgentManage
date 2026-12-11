@@ -91,7 +91,8 @@
                   </el-icon>
                   <span class="file-name" :title="item.mtime ? `${item.label}（${formatTime(item.mtime)}）` : item.label">{{ item.label }}</span>
                   <span class="file-ext" :class="extClass(item.label)" v-if="extOf(item.label)">{{ extOf(item.label) }}</span>
-                  <el-tooltip content="在 VSCode 打开" placement="top">
+                  <!-- 方案文档组不在 amui docs.open 白名单内，不提供 VSCode 打开（点击行即预览） -->
+                  <el-tooltip v-if="group.rootId !== 'projectdoc'" content="在 VSCode 打开" placement="top">
                     <el-icon class="file-action vscode-action" @click.stop="openInVscode(item)"><TopRight /></el-icon>
                   </el-tooltip>
                   <el-icon class="file-action"><View /></el-icon>
@@ -135,7 +136,7 @@
         <div class="preview-footer">
           <span class="file-path">{{ previewPath }}</span>
           <div class="preview-footer-actions">
-            <el-button size="small" @click="openPreviewInVscode">
+            <el-button v-if="previewRootId !== 'projectdoc'" size="small" @click="openPreviewInVscode">
               <el-icon style="margin-right: 4px"><TopRight /></el-icon>VSCode 打开
             </el-button>
             <el-button @click="previewVisible = false">关闭</el-button>
@@ -173,6 +174,47 @@ import { useOpenCodeStore } from '../../stores/opencode.js'
 // 旧版内置演示数据已退役；符号链接不跟随，白名单外文件不展示
 const store = useOpenCodeStore()
 
+// ====== 方案文档组（前端独立数据源） ======
+// amui docs.tree 白名单写死在 OpenChamber 混淆代码里不可改——方案文档目录走 OpenCode server 文件 API：
+// client.file.list（列任意绝对路径）+ client.file.read（字节序数对象，TextDecoder 转文本）。
+// 该组条目预览可用；VSCode 打开依赖 amui docs.open 白名单（projectdoc 不在其中）故不提供。
+import { getOpencodeClient } from '../../api/client.js'
+const PROJECT_DOC_ROOT = '/Users/lizhengkai/Documents/Project/project_doc'
+
+// 递归列目录构建树（深度限 4 防失控）；file.list 返回 {path 相对 Users 根, type}，label 取末段
+async function listDirTree(dirPath, depth) {
+  const client = await getOpencodeClient()
+  const res = await client.file.list({ path: dirPath })
+  const entries = res?.data || []
+  const nodes = []
+  for (const entry of entries) {
+    const label = entry.path.replace(/\/$/, '').split('/').pop()
+    const isDir = entry.type === 'directory'
+    const node = {
+      id: 'pd:' + entry.path,
+      label,
+      path: dirPath + '/' + label,
+      isDir,
+      children: []
+    }
+    if (isDir && depth < 4) node.children = await listDirTree(node.path, depth + 1)
+    nodes.push(node)
+  }
+  // 目录在前、同类型按名称排序，与 docs.tree 组观感一致
+  nodes.sort((a, b) => (a.isDir === b.isDir ? a.label.localeCompare(b.label) : a.isDir ? -1 : 1))
+  return nodes
+}
+
+async function loadProjectDocGroup() {
+  try {
+    const children = await listDirTree(PROJECT_DOC_ROOT, 0)
+    return { rootId: 'projectdoc', children }
+  } catch (err) {
+    console.error('加载方案文档目录失败:', err)
+    return null
+  }
+}
+
 const loading = ref(false)
 const treeData = ref([])
 const expandedDirs = ref(new Set())
@@ -195,7 +237,8 @@ const stats = ref({
 const rootTitleMap = {
   global: '~/.config/opencode',
   httpfile: '~/Desktop/HttpFile',
-  apollo: '~/Documents/Project/apollo_config'
+  apollo: '~/Documents/Project/apollo_config',
+  projectdoc: '~/Documents/Project/project_doc'
 }
 
 // 是否处于搜索态（搜索时分组与子目录强制全展开）
@@ -293,6 +336,10 @@ async function loadDocuments() {
     // 工作文档树不再重复显示该分组；store.docsGroups 保持完整，概览卡从 store 读取
     treeData.value = res.groups.filter((g) => g.rootId !== 'project')
 
+    // 追加「方案文档」组（~/Documents/Project/project_doc，fileAPI 独立数据源；失败降级为无该组）
+    const pdGroup = await loadProjectDocGroup()
+    if (pdGroup) treeData.value = [...treeData.value, pdGroup]
+
     // 真实统计：递归计数目录与文件
     let folders = 0
     let files = 0
@@ -367,6 +414,7 @@ function formatTime(ms) {
 }
 
 // 打开文件：插件 docs.read 读白名单内真实文件（rootId + 根内相对路径定位）
+// 方案文档组（projectdoc）不在 docs 白名单内，走 OpenCode server fileAPI 读内容
 async function openFile(item) {
   previewVisible.value = true
   previewTitle.value = item.label
@@ -375,6 +423,13 @@ async function openFile(item) {
   previewContent.value = ''
   previewIsMarkdown.value = isMarkdown(item.label)
   try {
+    if (item.rootId === 'projectdoc') {
+      // file.read 返回字节序数对象（{0:105,1:110,...}），转回 UTF-8 文本
+      const res = await (await getOpencodeClient()).file.read({ path: item.path })
+      const bytes = res?.data ?? res
+      previewContent.value = new TextDecoder().decode(Uint8Array.from(Object.values(bytes)))
+      return
+    }
     const res = await store.readDoc(item.rootId, item.path)
     if (!res.exists) {
       previewContent.value = `> 文件不存在（可能已被移动或删除）：${item.path}`
