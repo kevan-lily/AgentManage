@@ -44,15 +44,17 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, TopRight } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
 // 数据源：插件 workspace.projects（~/Desktop/WorkStation 一级项目目录，修改时间倒序）；
-// 点击项目 → docs.open 在本机 VSCode 打开整个项目目录
+// 点击项目 → docs.open 在本机 VSCode 打开整个项目目录。
+// 响应式红线：必须 computed 包装——setup 顶层直接解包 store ref 只会拿到当时的数组引用，
+// loadWorkspaceProjects 整体替换 .value 后旧引用断链（曾导致首屏偶发永远空列表）
 const store = useOpenCodeStore()
-const projects = store.workspaceProjects
+const projects = computed(() => store.workspaceProjects)
 const loading = ref(false)
 
 async function loadProjects() {
