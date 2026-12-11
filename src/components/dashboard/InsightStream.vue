@@ -46,7 +46,7 @@
         </div>
         <!-- 顶部小字：语义边更新时间（服务未生成时整行不渲染） -->
         <div class="semantic-stamp" v-if="semanticUpdatedAt">语义边更新于 {{ semanticUpdatedAt }}</div>
-        <svg class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet">
+        <svg class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet" @click="onCanvasClick">
           <!-- 星点装饰：固定坐标按画布宽度比例横向铺展 -->
           <g class="star-field">
             <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" fill="#ffffff" :fill-opacity="s[3]" />
@@ -89,7 +89,7 @@
             class="entry-node"
             :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id) }"
             :style="{ animationDelay: ni * 35 + 'ms' }"
-            @click="openView(n.entry)"
+            @click.stop="openView(n.entry)"
             @mouseenter="hoverId = n.id"
             @mouseleave="hoverId = null"
           >
@@ -112,13 +112,19 @@
             />
             <!-- 标题：布局产出锚点/基线/方向，组件按可用宽截断 -->
             <text :x="n.title.x" :y="n.title.y" :text-anchor="n.title.anchor" class="entry-label">{{ n.titleText }}</text>
-            <!-- 标签叶：枝干末端内容行内的短文本（放不下的由布局丢弃，点开全文可见全量） -->
-            <g v-for="(t, ti) in n.tags" :key="'lf' + ti" class="leaf">
+            <!-- 标签叶：枝干末端内容行内的短文本；点击 = 同 chips 的标签过滤（与列表行为对齐） -->
+            <g v-for="(t, ti) in n.tags" :key="'lf' + ti" class="leaf leaf-click" @click.stop="toggleTagFilter(t.text)">
               <circle class="leaf-dot" :cx="t.x + (t.anchor === 'start' ? -3.5 : 3.5)" :cy="t.y - 3" r="1.5" />
               <text class="leaf-text" :x="t.x" :y="t.y" :text-anchor="t.anchor">{{ t.shown }}</text>
             </g>
           </g>
         </svg>
+        <!-- hover 预览卡：绝对定位浮层（pointer-events:none 防遮挡闪烁），扫视零点击 -->
+        <div v-if="hoverEntry" class="preview-card" :style="previewPos">
+          <div class="preview-title">{{ hoverEntry.title || '（无标题）' }}</div>
+          <div class="preview-meta">{{ (hoverEntry.tags || []).join(' · ') }} · {{ formatTime(hoverEntry.updatedAt) }}</div>
+          <div class="preview-body" v-if="hoverEntry.body">{{ hoverEntry.body }}</div>
+        </div>
       </div>
     </div>
     <!-- 片段列表（列表视图；插件侧已按 updatedAt 倒序）；点条目查看原文全文 -->
@@ -314,6 +320,30 @@ watch(graphWrapRef, (el) => {
 onUnmounted(() => { if (resizeObserver) resizeObserver.disconnect() })
 // 悬浮节点 id（高亮其枝干与直接连边，其余淡出）
 const hoverId = ref(null)
+// hover 预览卡：hoverId 对应条目（graph 视图内绝对定位浮层，扫视零点击）
+const hoverEntry = computed(() => renderedNodes.value.find(n => n.id === hoverId.value)?.entry ?? null)
+// 预览卡定位：水平锚枝干末端 x（右缘 72% 之外翻转到锚点左侧），垂直侧别翻转（up 枝干卡片放轴下、down 放轴上）
+const previewPos = computed(() => {
+  const n = renderedNodes.value.find(m => m.id === hoverId.value)
+  if (!n) return {}
+  const flipX = n.branchEnd.x > canvasWidth.value * 0.72
+  const style = { left: n.branchEnd.x + 'px' }
+  if (n.side === 'up') {
+    // up 枝干占据轴上方：卡片放主轴下方（top 从 trunkY 往下）
+    style.top = n.trunkY + 14 + 'px'
+    style.transform = flipX ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)'
+  } else {
+    // down 枝干占据轴下方：卡片放主轴上方（bottom 定位，距轴 14px）
+    style.bottom = `calc(${380 - n.trunkY}px + 14px)`
+    style.transform = flipX ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)'
+  }
+  return style
+})
+// 点击画布空白：清除标签过滤（节点/叶的点击已 stop，不会走到这里）
+function onCanvasClick(e) {
+  if (e.target.closest?.('.entry-node, .leaf, .preview-card')) return
+  activeTag.value = null
+}
 // 图数据。规格红线：边计算永远基于全量 insightEntries（buildEdges 不吃过滤子集，
 // 防 DF 阈值随过滤漂移）；activeTag 只在 renderedNodes/renderedSemanticLinks 里裁剪展示。
 // 词面边（buildEdges 本地计算）与语义边（store.graphEdgesFile，服务端 edge.list）
@@ -549,6 +579,7 @@ defineExpose({ loadData })
 }
 /* ====== 时间主轴图谱视图 ====== */
 .graph-wrap {
+  position: relative; /* 预览卡的绝对定位上下文 */
   padding: 4px 0 0;
 }
 /* 黑白画布：嵌在浅色卡片里的深色面板 */
@@ -730,9 +761,63 @@ defineExpose({ loadData })
 .entry-node:hover .leaf-text {
   opacity: 1;
 }
+/* 可点击标签叶：命中区开启在 text 字形上（click.stop 与 chips/列表过滤同口径），hover 提亮提示可点 */
+.leaf-click text {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.leaf-click:hover .leaf-text {
+  opacity: 1;
+  fill: #ffffff;
+}
+/* hover 预览卡：绝对定位浮层，pointer-events:none 防遮挡节点造成 hover 闪烁 */
+.preview-card {
+  position: absolute;
+  max-width: 240px;
+  padding: 9px 11px;
+  background: #1b1b1f;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 5;
+  animation: card-in 0.15s ease both;
+}
+@keyframes card-in {
+  from { opacity: 0; }
+}
+.preview-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f4f4f5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-meta {
+  margin-top: 3px;
+  font-size: 10px;
+  color: #a1a1aa;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-body {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #71717a;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 /* 尊重系统「减弱动态效果」设置 */
 @media (prefers-reduced-motion: reduce) {
   .entry-node {
+    animation: none;
+  }
+  .preview-card {
     animation: none;
   }
   .link-line,
