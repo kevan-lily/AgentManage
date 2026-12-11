@@ -1,5 +1,8 @@
 <template>
   <div class="dashboard" ref="dashboardRef">
+    <!-- 顶部细状态条：服务状态/版本/主机/延迟/活跃会话数 -->
+    <StatusBar />
+
     <!-- 第一行：Agent 思维片段（独占整行；原顶部欢迎栏已删，今日三数并入 TokenStats 卡头） -->
     <div class="insight-row">
       <InsightStream ref="insightStreamRef" />
@@ -9,8 +12,10 @@
     <div class="workbench-row">
       <DocumentTree class="doc-widget" ref="documentTreeRef" />
       <div class="side-col">
+        <ActiveSessions ref="activeSessionsRef" />
         <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
         <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
+        <NotesFeed ref="notesFeedRef" />
         <TokenStats ref="tokenStatsRef" />
         <QuickActions ref="quickActionsRef" />
       </div>
@@ -28,12 +33,15 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { useUsageStore } from '../../stores/usage'
+import StatusBar from './StatusBar.vue'
 import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
 import InsightStream from './InsightStream.vue'
 import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import TokenStats from './TokenStats.vue'
+import ActiveSessions from './ActiveSessions.vue'
+import NotesFeed from './NotesFeed.vue'
 
 const usageStore = useUsageStore()
 
@@ -44,6 +52,8 @@ const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
 const tokenStatsRef = ref(null)
+const activeSessionsRef = ref(null)
+const notesFeedRef = ref(null)
 const countdown = ref(30)
 let refreshTimer = null
 
@@ -63,8 +73,9 @@ function startAutoRefresh() {
 
 // 刷新所有组件
 async function refreshAllComponents() {
-  // 1. 刷新用量数据（会话列表、服务端聚合、服务信息）
+  // 1. 刷新用量数据（会话列表、服务端聚合、服务信息）+ 运行中会话
   await usageStore.loadUsage()
+  usageStore.loadActiveSessions()
 
   // 2. 刷新思维片段
   if (insightStreamRef.value?.loadData) {
@@ -86,6 +97,11 @@ async function refreshAllComponents() {
   if (quickActionsRef.value?.loadRecentItems) {
     quickActionsRef.value.loadRecentItems()
   }
+  // 7. 刷新活跃会话（loadActiveSessions 已调用；组件内 refresh 会重复拉一次，接受）
+  // 8. 刷新工作日记流
+  if (notesFeedRef.value?.refresh) {
+    notesFeedRef.value.refresh()
+  }
 }
 
 // 停止自动刷新
@@ -98,6 +114,7 @@ function stopAutoRefresh() {
 
 onMounted(() => {
   usageStore.loadUsage()
+  usageStore.loadActiveSessions()
   startAutoRefresh()
 })
 

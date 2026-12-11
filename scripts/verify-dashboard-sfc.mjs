@@ -17,7 +17,8 @@ const taskFiles = [
   'AlertsPanel.vue', 'Dashboard.vue',
   'InsightStream.vue',
   'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue',
-  'SessionTimeline.vue', 'SessionMessagesDialog.vue'
+  'SessionTimeline.vue', 'SessionMessagesDialog.vue',
+  'StatusBar.vue', 'ActiveSessions.vue', 'NotesFeed.vue'
 ]
 
 let failed = 0

@@ -45,6 +45,21 @@ export const useUsageStore = defineStore('usage', () => {
   const interrupted = computed(() => sessionsByOutcome(sessions.value, 'interrupted'))
   // 近 24 小时有更新的会话数
   const activeCount = computed(() => activeSessions(sessions.value).length)
+
+  // 当前运行中会话（session.active 实时：{sesId: {type:'running'}}）——StatusBar 读数量、ActiveSessions 读列表
+  const activeSessionMap = ref({})
+  const activeSessionCount = computed(() => Object.keys(activeSessionMap.value).length)
+
+  // 拉取运行中会话（失败保持旧值，不打断刷新链）
+  async function loadActiveSessions() {
+    try {
+      const client = await getOpencodeClient()
+      const r = await client.session.active()
+      activeSessionMap.value = r?.data || {}
+    } catch (err) {
+      console.error('加载活跃会话失败:', err)
+    }
+  }
   // 按工作目录聚合的项目统计
   const byProject = computed(() => aggregateByProject(sessions.value))
   // 最近一条会话（无则 null）
@@ -114,6 +129,9 @@ export const useUsageStore = defineStore('usage', () => {
     failed,
     interrupted,
     activeCount,
+    activeSessionMap,
+    activeSessionCount,
+    loadActiveSessions,
     byProject,
     latestSession,
     // 动作
