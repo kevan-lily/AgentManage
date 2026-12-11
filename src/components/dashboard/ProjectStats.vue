@@ -40,6 +40,45 @@
     </div>
 
     <div class="root-hint">~/Desktop/WorkStation</div>
+
+    <!-- 下半区：项目文档（docs.tree project 根，两级列表；点击在 VSCode 打开，完整预览在左栏工作文档树） -->
+    <div class="doc-section" v-loading="docLoading">
+      <div class="doc-section-head">
+        <span class="doc-section-title">项目文档</span>
+        <span class="doc-section-count">{{ docFileCount }} 个文件</span>
+      </div>
+      <div class="doc-list" v-if="projectDocItems.length > 0">
+        <template v-for="item in projectDocItems" :key="item.id">
+          <div
+            class="doc-row"
+            :class="{ 'is-dir': item.isDir }"
+            :title="item.isDir ? (docExpand.has(item.id) ? '点击收起 ' + item.label : '点击展开 ' + item.label) : '点击在 VSCode 打开 ' + item.label"
+            @click="item.isDir ? toggleDocDir(item) : openDocItem(item)"
+          >
+            <span class="doc-arrow" v-if="item.isDir">{{ docExpand.has(item.id) ? '▾' : '▸' }}</span>
+            <span class="doc-dot" v-else aria-hidden="true"></span>
+            <span class="doc-name">{{ item.label }}</span>
+            <el-tooltip v-if="!item.isDir" content="在 VSCode 打开" placement="top">
+              <el-icon class="doc-open" @click.stop="openDocItem(item)"><TopRight /></el-icon>
+            </el-tooltip>
+          </div>
+          <!-- 目录展开一层：子条目缩进，点击仍走 VSCode 打开（子目录不继续展开，完整树在左栏） -->
+          <template v-if="item.isDir && docExpand.has(item.id)">
+            <div
+              v-for="child in item.children || []"
+              :key="child.id"
+              class="doc-row doc-row-child"
+              :title="'点击在 VSCode 打开 ' + child.label"
+              @click="!child.isDir && openDocItem(child)"
+            >
+              <span class="doc-dot" aria-hidden="true"></span>
+              <span class="doc-name">{{ child.label }}</span>
+            </div>
+          </template>
+        </template>
+      </div>
+      <el-empty v-else-if="!docLoading" description="项目文档暂无内容" :image-size="50" />
+    </div>
   </el-card>
 </template>
 
@@ -107,8 +146,69 @@ async function openProject(project) {
   }
 }
 
+// ====== 项目文档（卡内下半区）：docs.tree 的 project 根，两级列表（目录可展开一层） ======
+// 响应式红线：docsGroups 同样必须 computed 读 store（顶层解包断链坑不重犯）
+const docsGroups = computed(() => store.docsGroups)
+const docLoading = ref(false)
+const docExpand = ref(new Set()) // 目录 id → 展开态（一层）
+
+// 「项目文档」分组（rootId==='project'，即 ~/Desktop/WorkStation/AgentManangeUI）
+const projectDocItems = computed(() => {
+  const group = (docsGroups.value || []).find((g) => g.rootId === 'project')
+  return group?.children || []
+})
+
+// 递归数项目文档组的文件数（组头小字）
+const docFileCount = computed(() => {
+  let n = 0
+  function count(items) {
+    for (const it of items || []) {
+      if (it.isDir) count(it.children)
+      else n++
+    }
+  }
+  count(projectDocItems.value)
+  return n
+})
+
+// 首次挂载补拉文档数据（store.docsLoaded 已有数据时跳过，避免与 DocumentTree 双拉）
+async function ensureDocs() {
+  if (store.docsLoaded) return
+  docLoading.value = true
+  try {
+    await store.loadDocs()
+  } catch (err) {
+    console.error('加载项目文档失败:', err)
+  } finally {
+    docLoading.value = false
+  }
+}
+
+function toggleDocDir(item) {
+  const next = new Set(docExpand.value)
+  if (next.has(item.id)) next.delete(item.id)
+  else next.add(item.id)
+  docExpand.value = next
+}
+
+// 点击文档条目 → VSCode 打开（完整预览走左栏工作文档树）
+async function openDocItem(item) {
+  try {
+    const res = await store.openDoc('project', item.path)
+    if (res.ok) {
+      ElMessage.success(`已在 VSCode 打开 ${item.label}`)
+    } else {
+      ElMessage.error(res.message || '打开失败')
+    }
+  } catch (err) {
+    console.error('文档打开失败:', err)
+    ElMessage.error('打开失败: ' + (err?.message ?? err))
+  }
+}
+
 onMounted(() => {
   loadProjects()
+  ensureDocs()
 })
 </script>
 
@@ -239,5 +339,101 @@ onMounted(() => {
   color: #94a3b8;
   border-top: 1px solid #f1f5f9;
   font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
+}
+
+/* ====== 下半区：项目文档列表 ====== */
+.doc-section {
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.doc-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px 4px;
+}
+
+.doc-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.doc-section-count {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+/* 列表限高内滚：防止概览卡过长把右栏（及左栏文档持平高度）顶得过长 */
+.doc-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 2px 8px 10px;
+}
+
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.doc-row:hover {
+  background: #f8fafc;
+}
+
+.doc-row.is-dir {
+  font-weight: 600;
+}
+
+.doc-arrow {
+  width: 14px;
+  font-size: 10px;
+  color: #94a3b8;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.doc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  flex-shrink: 0;
+  margin: 0 4px;
+}
+
+/* 目录子条目缩进一层 */
+.doc-row-child {
+  padding-left: 32px;
+}
+
+.doc-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: #475569;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-open {
+  margin-left: auto;
+  color: #94a3b8;
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.doc-row:hover .doc-open {
+  opacity: 1;
+  color: #3b82f6;
 }
 </style>
