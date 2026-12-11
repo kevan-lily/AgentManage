@@ -126,20 +126,17 @@ onUnmounted(() => {
   align-items: start;
 }
 
-/* 第二行：文档工作台——左工作文档全高（视口减去顶栏 56px、app-main 上下 padding 40px、
-   思维片段卡约 430px 与 gap 16px），右栏堆叠其余模块自然高度 */
+/* 第二行：文档工作台——左工作文档、右栏堆叠其余模块；
+   默认 stretch：左栏高度自动与右栏堆叠总高持平（用户要求），内部滚动 */
 .workbench-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
   gap: 16px;
-  align-items: start;
 }
 
 .doc-widget {
-  /* 550px = 56(顶栏) + 40(主区内边距) + 约436(思维片段卡) + 16(gap) + 余量；
-     矮视口由 min-height 兜底 640px（原 480，确定性加大），高视口随公式自动更高 */
-  height: calc(100vh - 550px);
-  min-height: 640px;
+  /* 高度交给 grid stretch 与右栏总高对齐，不设固定高；DocumentTree 卡片 height:100% 跟随 */
+  min-width: 0;
 }
 
 .side-col {
@@ -184,14 +181,13 @@ onUnmounted(() => {
   to { transform: rotate(360deg); }
 }
 
-/* 响应式：1100px 以下回落单列——工作文档先全宽（高度改视口比例），右栏模块依次铺开 */
+/* 响应式：1100px 以下回落单列——工作文档先全宽（给视口比例的最低高度），右栏模块依次铺开 */
 @media (max-width: 1100px) {
   .workbench-row {
     grid-template-columns: 1fr;
   }
 
   .doc-widget {
-    height: auto;
     min-height: 60vh;
   }
 }

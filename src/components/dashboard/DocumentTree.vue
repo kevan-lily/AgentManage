@@ -728,7 +728,9 @@ onMounted(() => {
 }
 
 .file-name {
-  flex: 1;
+  /* 不放大只收缩：短名紧贴后缀徽章（原 flex:1 撑满整行导致名后大片空白），长名仍省略号截断 */
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12px;
   color: #475569;
   overflow: hidden;
