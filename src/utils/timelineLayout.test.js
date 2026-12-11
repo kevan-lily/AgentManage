@@ -426,3 +426,35 @@ test('同日多簇与单簇无分隔', () => {
   assert.deepEqual(timelineLayout([mk('only', base.getTime())], OPTS).daySplits, [], '单簇应无分隔')
   assert.deepEqual(timelineLayout([], OPTS).daySplits, [], '空输入应无分隔')
 })
+
+// ====== 簇内 dot 自适应铺开（Task 10：数据少时稀疏、多时紧凑）======
+
+// 用例 22：数据少时簇内 dot 铺开 —— 2 簇（3 条近邻 + 1 条远端），近邻簇相邻 dot 间距 ≥ 25（旧逻辑恒 9px）
+test('数据少时簇内 dot 铺开', () => {
+  const base = new Date()
+  base.setHours(9, 0, 0, 0)
+  const B = base.getTime()
+  const entries = [mk('c0', B), mk('c1', B + 2000), mk('c2', B + 4000), mk('far', B + 5 * HOUR)]
+  const r = timelineLayout(entries, OPTS)
+  assert.equal(r.groups.length, 2, '应聚成 2 簇')
+  const nearXs = r.nodes.filter(n => r.groups[0].ids.includes(n.id)).map(n => n.dotX).sort((a, b) => a - b)
+  assert.equal(nearXs.length, 3)
+  for (let i = 1; i < nearXs.length; i++) {
+    assert.ok(nearXs[i] - nearXs[i - 1] >= 25, `数据少时相邻 dot 应铺开 ≥ 25，实际 ${nearXs[i] - nearXs[i - 1]}`)
+  }
+  // 铺开后仍在画布内
+  for (const x of nearXs) assert.ok(x >= OPTS.leftMargin && x <= 520 - OPTS.rightMargin, `dotX ${x} 出画布`)
+})
+
+// 用例 23：数据多时保持紧凑且不越领地 —— 54 条×320 单簇，spread ≤ territory×0.85
+test('数据多时紧凑且不越领地', () => {
+  const W = 320
+  const entries = Array.from({ length: 54 }, (_, i) => mk(`b${i}`, i * 1000))
+  const r = timelineLayout(entries, { ...OPTS, width: W })
+  const xs = r.nodes.map(n => n.dotX)
+  const territory = (W - OPTS.leftMargin - OPTS.rightMargin) / 1
+  const spread = Math.max(...xs) - Math.min(...xs)
+  assert.ok(spread <= territory * 0.85 + 0.01, `大簇 spread ${spread.toFixed(1)} 应 ≤ 领地 85%（${(territory * 0.85).toFixed(1)}）`)
+  // 且不越画布（越界防线不变）
+  for (const x of xs) assert.ok(x >= OPTS.leftMargin && x <= W - OPTS.rightMargin, `dotX ${x} 出画布`)
+})

@@ -148,9 +148,13 @@ export function timelineLayout(entries, opts = {}) {
     groups.push({ x: clusterX, ids: idxs.map(i => sorted[i].id) })
     const n = idxs.length
     const fanDir = clusterX <= midX ? 1 : -1
-    // 超大簇：dotStep 按簇均可用带宽压缩（簇带 ≤ 0.9 × 簇距），相邻簇不撞车；
-    // dotBase 取等距簇心必在画布内，spread ≤ 0.9 × usableW，clamp 上下界永不倒置
-    const effStep = n > 1 ? Math.min(dotStep, (usableW / N) * 0.9 / (n - 1)) : dotStep
+    // 簇内 dot 步距随簇「领地」（等距下 usableW/N）自适应：数据少（领地宽裕）时铺开到
+    // 领地 55% 免得挤成一团，多成员时保底 dotStep=9（相邻枝干胶囊距 ≥7）、封顶领地 85%
+    // 防撞邻簇；单成员钉簇心不变，dotBase=等距簇心的越界防线结构不变
+    const territory = usableW / N
+    const effStep = n > 1
+      ? Math.min(Math.max(dotStep, (territory * 0.55) / (n - 1)), (territory * 0.85) / (n - 1))
+      : dotStep
     const spread = (n - 1) * effStep
     const dotBase = clusterX
     for (let k = 0; k < n; k++) {
