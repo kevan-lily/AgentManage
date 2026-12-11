@@ -102,6 +102,10 @@
           >
             <!-- 主轴圆点 + 透明热区：dot 在簇内横向错开（每条成员的圆点独立可见） -->
             <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" class="entry-dot" />
+            <!-- hover 双环光环：与 dot 同心（复用同绑定零几何计算），默认不可见、hover 淡入；涟漪环 hover 时播一次扩散动画 -->
+            <circle class="halo halo-in" :cx="n.dotX" :cy="n.trunkY" r="10" />
+            <circle class="halo halo-out" :cx="n.dotX" :cy="n.trunkY" r="15" />
+            <circle class="halo halo-ripple" :cx="n.dotX" :cy="n.trunkY" r="10" />
             <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR + 6" fill="transparent" />
             <!-- 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，同簇不再只有最顶层可点） -->
             <line
@@ -742,6 +746,44 @@ defineExpose({ loadData })
   transform-box: fill-box;
   transform-origin: center;
 }
+/* hover 光环：双层白色描边同心圆（雷达锁定感）+ 一次涟漪扩散，默认不可见不参与命中 */
+.halo {
+  fill: none;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.halo-in {
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 1.2;
+}
+.halo-out {
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 1;
+}
+.entry-node:hover .halo {
+  opacity: 1;
+}
+/* 涟漪环：hover 瞬间从 dot 扩散淡出，播一次停在终态（透明）；scale 动画同 dot 放大的 fill-box 做法 */
+.halo-ripple {
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.entry-node:hover .halo-ripple {
+  animation: ripple-out 0.5s ease-out both;
+}
+@keyframes ripple-out {
+  from {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
 /* 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，视觉零存在） */
 .branch-hit {
   stroke: transparent;
@@ -852,6 +894,11 @@ defineExpose({ loadData })
   }
   .preview-card {
     animation: none;
+  }
+  /* 涟漪环停播并压掉（.halo 基础 opacity 0 被通用 hover 规则覆盖），降级为静态双环 */
+  .entry-node:hover .halo-ripple {
+    animation: none;
+    opacity: 0;
   }
   .link-line,
   .link-tag,
