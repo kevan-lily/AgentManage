@@ -91,8 +91,8 @@
                   </el-icon>
                   <span class="file-name" :title="item.mtime ? `${item.label}（${formatTime(item.mtime)}）` : item.label">{{ item.label }}</span>
                   <span class="file-ext" :class="extClass(item.label)" v-if="extOf(item.label)">{{ extOf(item.label) }}</span>
-                  <!-- 方案文档组不在 amui docs.open 白名单内，不提供 VSCode 打开（点击行即预览） -->
-                  <el-tooltip v-if="group.rootId !== 'projectdoc'" content="在 VSCode 打开" placement="top">
+                  <!-- 方案文档组走 vscode://file 协议（openInVscode 内分支），其余组走 docs.open -->
+                  <el-tooltip content="在 VSCode 打开" placement="top">
                     <el-icon class="file-action vscode-action" @click.stop="openInVscode(item)"><TopRight /></el-icon>
                   </el-tooltip>
                   <el-icon class="file-action"><View /></el-icon>
@@ -136,7 +136,7 @@
         <div class="preview-footer">
           <span class="file-path">{{ previewPath }}</span>
           <div class="preview-footer-actions">
-            <el-button v-if="previewRootId !== 'projectdoc'" size="small" @click="openPreviewInVscode">
+            <el-button size="small" @click="openPreviewInVscode">
               <el-icon style="margin-right: 4px"><TopRight /></el-icon>VSCode 打开
             </el-button>
             <el-button @click="previewVisible = false">关闭</el-button>
@@ -467,8 +467,19 @@ async function openFile(item) {
   }
 }
 
-// 在本机 VSCode 打开文件（文件行快捷按钮；走插件 docs.open 双门校验）
-async function openInVscode(item) {
+// 在本机 VSCode 打开文件（文件行快捷按钮；白名单组走插件 docs.open 双门校验）
+// 方案文档组（projectdoc）不在 docs.open 白名单内 → 走 VSCode 官方 vscode://file 协议
+// （shell 侧实测协议 handler 在；浏览器首次点击会弹「允许打开 Visual Studio Code」授权框）
+function openInVscode(item) {
+  if (item.rootId === 'projectdoc') {
+    window.location.href = 'vscode://file/' + encodeURI(item.path)
+    ElMessage.success('已请求 VSCode 打开（若浏览器弹授权框请点允许）')
+    return
+  }
+  openInVscodeWhitelisted(item)
+}
+
+async function openInVscodeWhitelisted(item) {
   try {
     const res = await store.openDoc(item.rootId, item.path)
     if (res.ok) {
