@@ -26,7 +26,7 @@
           <span class="project-dot" aria-hidden="true"></span>
           <span class="project-name">{{ project.name }}</span>
           <span class="project-time">{{ relativeTime(project.mtime) }}</span>
-          <el-tooltip content="在 IntelliJ IDEA 打开" placement="top">
+          <el-tooltip content="在 VSCode 打开" placement="top">
             <el-icon class="project-open" @click.stop="openProject(project)"><TopRight /></el-icon>
           </el-tooltip>
         </div>
@@ -50,7 +50,7 @@ import { Refresh, TopRight } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
 // 数据源：插件 workspace.projects（~/Desktop/WorkStation 一级项目目录，修改时间倒序）；
-// 点击项目 → jetbrains:// 协议在本机 IntelliJ IDEA 打开整个项目目录。
+// 点击项目 → docs.open 在本机 VSCode 打开整个项目目录。
 // 响应式红线：必须 computed 包装——setup 顶层直接解包 store ref 只会拿到当时的数组引用，
 // loadWorkspaceProjects 整体替换 .value 后旧引用断链（曾导致首屏偶发永远空列表）
 const store = useOpenCodeStore()
@@ -91,14 +91,18 @@ function formatMtime(ms) {
   return new Date(ms).toLocaleString('zh-CN', { hour12: false })
 }
 
-// 点击项目 → jetbrains:// 协议在本机 IntelliJ IDEA 打开整个项目目录
-// （实测 open 'jetbrains://idea/open?project=<绝对路径>' 可唤起 IDEA；浏览器首次会弹「允许打开」授权框）
+// 在本机 VSCode 打开整个项目目录（docs.open 白名单校验 project 根）
+// （曾试改 jetbrains:// 协议唤起 IDEA：命令行实测可用，但浏览器内点击未生效，已按用户要求改回 VSCode）
 async function openProject(project) {
   try {
-    window.location.href = 'jetbrains://idea/open?project=' + encodeURIComponent(project.path)
-    ElMessage.success(`正在用 IntelliJ IDEA 打开 ${project.name}`)
+    const res = await store.openDoc('project', project.path)
+    if (res.ok) {
+      ElMessage.success(`已在 VSCode 打开 ${project.name}`)
+    } else {
+      ElMessage.error(res.message || '打开失败')
+    }
   } catch (err) {
-    console.error('IDEA 打开失败:', err)
+    console.error('VSCode 打开失败:', err)
     ElMessage.error('打开失败: ' + (err?.message ?? err))
   }
 }
