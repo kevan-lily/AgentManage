@@ -191,12 +191,11 @@ const stats = ref({
   files: 0
 })
 
-// 分组根 id 的路径提示（组头右侧小字）
+// 分组根 id 的路径提示（组头右侧小字）；project 根已移入项目概览卡，不在本树展示
 const rootTitleMap = {
   global: '~/.config/opencode',
   httpfile: '~/Desktop/HttpFile',
-  apollo: '~/Documents/Project/apollo_config',
-  project: '~/Desktop/WorkStation/AgentManangeUI'
+  apollo: '~/Documents/Project/apollo_config'
 }
 
 // 是否处于搜索态（搜索时分组与子目录强制全展开）
@@ -290,7 +289,9 @@ async function loadDocuments() {
 
   try {
     const res = await store.loadDocs()
-    treeData.value = res.groups
+    // 项目文档分组（rootId==='project'）已移入首页项目概览卡下半区展示（用户要求），
+    // 工作文档树不再重复显示该分组；store.docsGroups 保持完整，概览卡从 store 读取
+    treeData.value = res.groups.filter((g) => g.rootId !== 'project')
 
     // 真实统计：递归计数目录与文件
     let folders = 0
