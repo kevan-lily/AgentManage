@@ -46,7 +46,9 @@
         </div>
         <!-- 顶部小字：语义边更新时间（服务未生成时整行不渲染） -->
         <div class="semantic-stamp" v-if="semanticUpdatedAt">语义边更新于 {{ semanticUpdatedAt }}</div>
-        <svg class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet" @click="onCanvasClick">
+        <!-- 近一月窗口空态：全量有数据但窗口内无片段（时间线只看近一月，列表视图可回看全部） -->
+        <div v-if="windowedEntries.length === 0" class="empty-hint">近 30 天内暂无片段（时间线只展示近一月，列表视图可查看全部）</div>
+        <svg v-else class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet" @click="onCanvasClick">
           <!-- 星点装饰：固定坐标按画布宽度比例横向铺展 -->
           <g class="star-field">
             <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" fill="#ffffff" :fill-opacity="s[3]" />
@@ -202,6 +204,14 @@ const filteredEntries = computed(() => {
   if (!activeTag.value) return store.insightEntries
   return store.insightEntries.filter(e => (e.tags || []).includes(activeTag.value))
 })
+// 近一个月窗口（30 天滚动窗口）：时间线只展示窗口内片段。
+// 红线边界：窗口只裁图谱展示层（布局输入与图谱节点）——buildEdges 仍吃全量
+// （DF 阈值随输入漂移会误杀词面边），列表视图保持全量可回看旧片段。
+const WINDOW_MS = 30 * 24 * 3600 * 1000
+const windowedEntries = computed(() => {
+  const min = Date.now() - WINDOW_MS
+  return store.insightEntries.filter(e => (e.createdAt ?? 0) >= min)
+})
 // 是否存在任何片段（区分「该标签下暂无」与「完全没有数据」两种空态文案）
 const hasEntries = computed(() => store.insightEntries.length > 0)
 // 过滤即字面标签匹配（chips 行与列表视图共用）
@@ -351,8 +361,9 @@ function onCanvasClick(e) {
 const graphData = computed(() => {
   const entries = store.insightEntries
   const { edges } = buildEdges(entries)
-  // 节点 = 片段全量；无 id 条目给索引兜底 id（与布局输入同规则），保证仍可入图、可点击、可对齐布局
-  const nodes = entries.map((e, i) => ({ id: e.id || `e:${i}`, entry: e }))
+  // 节点 = 近一月窗口内片段（buildEdges 上行仍吃全量）；无 id 条目给索引兜底 id
+  // （与布局输入同规则、同源同序，保证仍可入图、可点击、可对齐布局；兜底 id 不参与边匹配）
+  const nodes = windowedEntries.value.map((e, i) => ({ id: e.id || `e:${i}`, entry: e }))
   const idSet = new Set(nodes.map(n => n.id))
   // 同一对片段合并为一条边（键与方向无关，取字典序小者在前）
   const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
@@ -375,9 +386,9 @@ const graphData = computed(() => {
   }
   return { nodes, links: [...linkMap.values()] }
 })
-// 时间主轴布局（确定性纯函数）：全量条目按 createdAt 落轴，近邻聚簇、簇内上下枝干
-// 布局输入的兜底 id 规则与 graphData 一致（e:${i}），两条数据通道节点可互查
-const layoutInput = computed(() => store.insightEntries.map((e, i) => ({ ...e, id: e.id || `e:${i}` })))
+// 时间主轴布局（确定性纯函数）：近一月窗口内条目按 createdAt 落轴，近邻聚簇、簇内上下枝干
+// 布局输入的兜底 id 规则与 graphData 一致（e:${i}，窗口内下标、同源同序），两条数据通道节点可互查
+const layoutInput = computed(() => windowedEntries.value.map((e, i) => ({ ...e, id: e.id || `e:${i}` })))
 const layout = computed(() => timelineLayout(layoutInput.value, tlOpts.value))
 const trunk = computed(() => layout.value.trunk)
 const ticks = computed(() => layout.value.ticks)
