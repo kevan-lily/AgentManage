@@ -14,7 +14,7 @@ const files = dirs.flatMap((dir) => readdirSync(dir).filter(f => f.endsWith('.vu
 // 本任务清单（dashboard 组件 + project 会话组件）
 const taskFiles = [
   'TokenStats.vue', 'TokenChart.vue', 'StatsCards.vue', 'SystemStatus.vue',
-  'AlertsPanel.vue', 'Dashboard.vue', 'WelcomeSection.vue',
+  'AlertsPanel.vue', 'Dashboard.vue',
   'InsightStream.vue',
   'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue',
   'SessionTimeline.vue', 'SessionMessagesDialog.vue'

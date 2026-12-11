@@ -7,6 +7,12 @@
           <span class="header-title">Token 使用统计</span>
         </div>
         <div class="header-right">
+          <!-- 今日三数（原欢迎栏数据迁入） -->
+          <div class="today-stats">
+            <span class="today-item"><span class="today-value">{{ sessionStats.sessions }}</span>今日会话</span>
+            <span class="today-item"><span class="today-value">{{ sessionStats.tokens }}</span>今日 Token</span>
+            <span class="today-item"><span class="today-value">{{ sessionStats.duration }}</span>今日时长</span>
+          </div>
           <el-button text size="small" @click="refresh" :loading="loading">
             <el-icon><Refresh /></el-icon>
           </el-button>
@@ -120,13 +126,36 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useUsageStore } from '../../stores/usage'
-import { formatTokens, sessionTotalTokens } from '../../utils/usageAgg'
+import { formatTokens, sessionTotalTokens, sessionsOfDay, sessionDurationMinutes, localDate } from '../../utils/usageAgg'
 import { Refresh } from '@element-plus/icons-vue'
 import TokenChart from './TokenChart.vue'
 import SessionMessagesDialog from '../project/SessionMessagesDialog.vue'
 
 // 最近会话上下文对话框显隐
 const msgDialog = ref(false)
+
+// 今日三数（自 WelcomeSection 迁入——欢迎栏删除后数据保留在此）：会话数 / Token / 累计时长
+const sessionStats = computed(() => {
+  const todaySessions = sessionsOfDay(usageStore.sessions, localDate(Date.now()))
+  if (todaySessions.length === 0) {
+    return { sessions: 0, tokens: '0', duration: '0h' }
+  }
+
+  const tokens = todaySessions.reduce((sum, s) => sum + sessionTotalTokens(s), 0)
+  const totalMinutes = todaySessions.reduce((sum, s) => sum + (sessionDurationMinutes(s) || 0), 0)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  let duration = '0h'
+  if (hours > 0 && minutes > 0) duration = `${hours}h${minutes}m`
+  else if (hours > 0) duration = `${hours}h`
+  else if (minutes > 0) duration = `${minutes}m`
+
+  return {
+    sessions: todaySessions.length,
+    tokens: formatTokens(tokens),
+    duration
+  }
+})
 
 const usageStore = useUsageStore()
 // 模板引用的加载态（修复 T4 遗留的未定义绑定警告：模板 :loading / v-else-if 用了它但未定义）
@@ -196,6 +225,29 @@ defineExpose({ refresh })
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 今日三数（原欢迎栏迁入）：紧凑内联排布在卡头右侧 */
+.today-stats {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-right: 8px;
+}
+
+.today-item {
+  font-size: 12px;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.today-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+  font-variant-numeric: tabular-nums;
 }
 
 .header-icon {

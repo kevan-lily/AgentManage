@@ -1,30 +1,19 @@
 <template>
   <div class="dashboard" ref="dashboardRef">
-    <!-- 顶部欢迎区（连接状态由各卡片内部处理） -->
-    <div class="welcome-row">
-      <WelcomeSection />
-    </div>
-
-    <!-- 第一行：Agent 思维片段（独占整行） -->
+    <!-- 第一行：Agent 思维片段（独占整行；原顶部欢迎栏已删，今日三数并入 TokenStats 卡头） -->
     <div class="insight-row">
       <InsightStream ref="insightStreamRef" />
     </div>
 
-    <!-- 第二行：项目概览 + 工作文档 + 最近会话 -->
-    <div class="middle-row three-columns">
-      <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
+    <!-- 第二行：文档工作台——左工作文档全高主导，右栏堆叠其余模块 -->
+    <div class="workbench-row">
       <DocumentTree class="doc-widget" ref="documentTreeRef" />
-      <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
-    </div>
-
-    <!-- 第三行：Token 统计 -->
-    <div class="token-row">
-      <TokenStats ref="tokenStatsRef" />
-    </div>
-
-    <!-- 第四行：快捷操作 -->
-    <div class="bottom-row">
-      <QuickActions ref="quickActionsRef" />
+      <div class="side-col">
+        <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
+        <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
+        <TokenStats ref="tokenStatsRef" />
+        <QuickActions ref="quickActionsRef" />
+      </div>
     </div>
 
     <!-- 自动刷新提示 -->
@@ -39,7 +28,6 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { useUsageStore } from '../../stores/usage'
-import WelcomeSection from './WelcomeSection.vue'
 import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
 import InsightStream from './InsightStream.vue'
@@ -129,11 +117,6 @@ onUnmounted(() => {
   position: relative;
 }
 
-/* 顶部欢迎区 */
-.welcome-row {
-  width: 100%;
-}
-
 /* 第一行：思维片段独占整行（auto-fit 单卡自然占满，保留以兼容窄容器回落） */
 .insight-row {
   width: 100%;
@@ -143,35 +126,34 @@ onUnmounted(() => {
   align-items: start;
 }
 
-/* 第二行：项目 + 文档 + 会话 */
-.middle-row {
+/* 第二行：文档工作台——左工作文档全高（视口减去顶栏 56px、app-main 上下 padding 40px、
+   思维片段卡约 430px 与 gap 16px），右栏堆叠其余模块自然高度 */
+.workbench-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   gap: 16px;
+  align-items: start;
 }
 
-.middle-row.three-columns {
-  /* DOM 顺序 = 项目概览 / 工作文档 / 会话记录：项目小卡(17.5%)、工作文档主导(57.5%)、会话记录收窄(25%) */
-  /* minmax(0,x) 解除 grid 默认 min-content 约束：长文件名/长标题不再撑破列宽 */
-  grid-template-columns: minmax(0, 0.7fr) minmax(0, 2.3fr) minmax(0, 1fr);
+.doc-widget {
+  /* 550px = 56(顶栏) + 40(主区内边距) + 约436(思维片段卡) + 16(gap) + 余量 */
+  height: calc(100vh - 550px);
+  min-height: 480px;
+}
+
+.side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
 .project-stats-widget {
-  min-height: 480px;
+  min-height: 300px;
 }
 
-.doc-widget, .timeline-widget {
-  min-height: 480px;
-}
-
-/* 第三行：Token 统计 */
-.token-row {
-  width: 100%;
-}
-
-/* 第四行：快捷操作 */
-.bottom-row {
-  width: 100%;
+.timeline-widget {
+  min-height: 320px;
 }
 
 /* 自动刷新提示 */
@@ -201,27 +183,15 @@ onUnmounted(() => {
   to { transform: rotate(360deg); }
 }
 
-/* 响应式（原 1400px 断点与容器 max-width 重叠导致三列布局过早降级，下移到 1100px） */
+/* 响应式：1100px 以下回落单列——工作文档先全宽（高度改视口比例），右栏模块依次铺开 */
 @media (max-width: 1100px) {
-  /* 两列：项目概览整行置顶（横向列表更合理），工作文档仍与三列时同为主导 */
-  .middle-row.three-columns {
-    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-  }
-
-  .project-stats-widget {
-    grid-column: 1 / -1;
-    min-height: auto;
-  }
-}
-
-@media (max-width: 700px) {
-  .middle-row,
-  .middle-row.three-columns {
+  .workbench-row {
     grid-template-columns: 1fr;
   }
 
-  .project-stats-widget {
-    grid-column: span 1;
+  .doc-widget {
+    height: auto;
+    min-height: 60vh;
   }
 }
 </style>
