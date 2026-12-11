@@ -66,6 +66,13 @@ function fmtTick(ts) {
   return `${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+// 本地日期「MM-DD」（跨天分隔线标签；与 fmtTick 同用本地时区口径）
+function fmtDate(ts) {
+  const d = new Date(ts)
+  const p = (x) => String(x).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 
 /**
@@ -88,7 +95,7 @@ export function timelineLayout(entries, opts = {}) {
 
   // 1. 空数组：空节点空刻度空簇，主轴仍返回（模板层可画空轴）
   if (!Array.isArray(entries) || entries.length === 0) {
-    return { trunk, ticks: [], nodes: [], groups: [] }
+    return { trunk, ticks: [], nodes: [], groups: [], daySplits: [] }
   }
 
   // 2. 排序：createdAt 升序（缺失按 0 兜底），同值按 id 字典序稳定
@@ -279,5 +286,14 @@ export function timelineLayout(entries, opts = {}) {
     })
   }
 
-  return { trunk, ticks, nodes, groups }
+  // 9. 跨天分隔：相邻簇均时间「本地日期」不同时，在两簇心中点画分隔（标后簇进入的日期 MM-DD）。
+  //    只报几何位置与标签，画线由组件负责（规格红线：几何只出自本函数）
+  const daySplits = []
+  for (let i = 1; i < N; i++) {
+    if (new Date(clusterTimes[i - 1]).toDateString() !== new Date(clusterTimes[i]).toDateString()) {
+      daySplits.push({ x: (centers[i - 1] + centers[i]) / 2, label: fmtDate(clusterTimes[i]) })
+    }
+  }
+
+  return { trunk, ticks, nodes, groups, daySplits }
 }

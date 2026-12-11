@@ -55,6 +55,11 @@
           </g>
           <!-- 时间主轴：横向单色细线，左旧右新；刻度 HH:mm 置于轴下方（描边垫底防枝干穿字） -->
           <line class="trunk-line" :x1="trunk.x1" :y1="trunk.y" :x2="trunk.x2" :y2="trunk.y" />
+          <!-- 跨天分隔：相邻簇跨本地日期时画淡虚线，线右上方标注后簇进入的日期（几何全部来自布局输出） -->
+          <g v-for="(s, si) in daySplits" :key="'ds' + si" class="day-split">
+            <line :x1="s.x" y1="45" :x2="s.x" y2="215" />
+            <text class="day-split-label" :x="s.x + 6" y="38">{{ s.label }}</text>
+          </g>
           <g v-for="(t, ti) in ticks" :key="'tk' + ti" class="tick">
             <line :x1="t.x" :y1="trunk.y - 3" :x2="t.x" :y2="trunk.y + 3" />
             <text class="tick-label" :x="t.x" :y="trunk.y + 18" text-anchor="middle">{{ t.label }}</text>
@@ -392,6 +397,8 @@ const layoutInput = computed(() => windowedEntries.value.map((e, i) => ({ ...e, 
 const layout = computed(() => timelineLayout(layoutInput.value, tlOpts.value))
 const trunk = computed(() => layout.value.trunk)
 const ticks = computed(() => layout.value.ticks)
+// 跨天分隔（几何来自布局输出）：相邻簇跨本地日期时画淡虚线 + MM-DD 小字
+const daySplits = computed(() => layout.value.daySplits)
 // 展示节点：activeTag 硬过滤只影响这里（位置来自全量布局，过滤后不漂移）
 // 几何（dot 错开、斜向枝干、内容行锚点/可用宽）全部来自布局输出；组件只做截断与渲染
 const renderedNodes = computed(() => {
@@ -648,6 +655,21 @@ defineExpose({ loadData })
   color: #71717a;
 }
 /* 时间主轴：单色细线横向贯穿 */
+/* 跨天分隔：淡虚线只做「跨天了」的边界提示（mockup 同款视觉），标签描边垫底防枝干穿字 */
+.day-split line {
+  stroke: rgba(255, 255, 255, 0.15);
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+.day-split-label {
+  font-size: 10px;
+  fill: rgba(255, 255, 255, 0.5);
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.9);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 .trunk-line {
   stroke: rgba(255, 255, 255, 0.35);
   stroke-width: 1;

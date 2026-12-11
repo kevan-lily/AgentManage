@@ -395,3 +395,34 @@ test('超大簇 dot 不越界（54 条 × 320 宽）', () => {
   for (const x of xs) assert.ok(x >= lo && x <= hi, `dotX ${x} 出画布 [${lo}, ${hi}]`)
   assert.ok(Math.max(...xs) - Math.min(...xs) <= hi - lo, 'dot 跨度不得超可用宽')
 })
+
+// ====== 跨天分隔线（Task 8：相邻簇跨本地日期时标注日期边界）======
+
+// 用例 20：跨天分隔线画在两簇中点、标次日日期（本地时区构造，避免 fmtTick 时区偏移坑）
+test('跨天分隔线画在两簇中点标次日日期', () => {
+  // 今天 23:50 一簇 + 次日 00:10 一簇（跨本地午夜）
+  const eve = new Date()
+  eve.setHours(23, 50, 0, 0)
+  const tEve = eve.getTime()
+  const tNext = tEve + 20 * 60_000
+  const r = timelineLayout([mk('a', tEve), mk('b', tNext)], OPTS)
+  assert.equal(r.groups.length, 2, '两条应聚成 2 簇')
+  assert.equal(r.daySplits.length, 1, '跨天应有 1 条分隔')
+  const s = r.daySplits[0]
+  // x = 两簇心中点（等距下即 usableW/2 + leftMargin）
+  assert.ok(Math.abs(s.x - (r.groups[0].x + r.groups[1].x) / 2) < 0.01, `分隔 x 应为两簇心中点，实际 ${s.x}`)
+  // label = 次日 MM-DD（动态计算期望值，不硬编码日期）
+  const next = new Date(tNext)
+  const exp = `${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`
+  assert.equal(s.label, exp, `分隔应标次日日期 ${exp}，实际 ${s.label}`)
+})
+
+// 用例 21：同日多簇与单簇无分隔（分隔只在跨天簇间出现）
+test('同日多簇与单簇无分隔', () => {
+  const base = new Date()
+  base.setHours(9, 0, 0, 0)
+  const sameDay = [mk('a', base.getTime()), mk('b', base.getTime() + 3 * HOUR), mk('c', base.getTime() + 6 * HOUR)]
+  assert.deepEqual(timelineLayout(sameDay, OPTS).daySplits, [], '同日 3 簇应无分隔')
+  assert.deepEqual(timelineLayout([mk('only', base.getTime())], OPTS).daySplits, [], '单簇应无分隔')
+  assert.deepEqual(timelineLayout([], OPTS).daySplits, [], '空输入应无分隔')
+})
