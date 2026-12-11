@@ -25,6 +25,8 @@
         <el-icon class="note-open"><View /></el-icon>
       </div>
     </div>
+    <!-- 空态区分「加载失败」与「确实没有」，错误信息亮出来便于诊断 -->
+    <div class="empty-hint is-error" v-else-if="loadError">加载失败：{{ loadError }}</div>
     <div class="empty-hint" v-else-if="!loading">还没有工作日记</div>
     <div class="empty-hint" v-else>加载中…</div>
 
@@ -43,6 +45,7 @@ import { Refresh, View } from '@element-plus/icons-vue'
 import { getAmuiRpc } from '../../api/client.js'
 
 const loading = ref(false)
+const loadError = ref('')
 const notes = ref([])
 const dialogVisible = ref(false)
 const noteLoading = ref(false)
@@ -56,12 +59,14 @@ const recentNotes = computed(() => {
 
 async function refresh() {
   loading.value = true
+  loadError.value = ''
   try {
     const rpc = await getAmuiRpc()
     const r = await rpc.notesList()
     notes.value = Array.isArray(r) ? r : r?.dates || []
   } catch (err) {
     console.error('加载日记列表失败:', err)
+    loadError.value = err?.message ?? String(err)
     notes.value = []
   } finally {
     loading.value = false
@@ -173,6 +178,10 @@ defineExpose({ refresh })
   text-align: center;
   font-size: 12px;
   color: #94a3b8;
+}
+
+.empty-hint.is-error {
+  color: #dc2626;
 }
 
 .note-body {

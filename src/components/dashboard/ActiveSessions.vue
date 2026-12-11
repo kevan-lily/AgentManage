@@ -29,6 +29,8 @@
         </el-tooltip>
       </div>
     </div>
+    <!-- 空态区分「加载失败」与「确实没有」，错误信息亮出来便于诊断 -->
+    <div class="empty-hint is-error" v-else-if="loadError">加载失败：{{ loadError }}</div>
     <div class="empty-hint" v-else-if="!loading">当前没有运行中的会话</div>
     <div class="empty-hint" v-else>加载中…</div>
 
@@ -47,6 +49,7 @@ import SessionMessagesDialog from '../project/SessionMessagesDialog.vue'
 
 const usageStore = useUsageStore()
 const loading = ref(false)
+const loadError = ref('')
 const dialogVisible = ref(false)
 const activeId = ref('')
 const activeTitle = ref('')
@@ -65,8 +68,10 @@ const runningList = computed(() => {
 
 async function refresh() {
   loading.value = true
+  loadError.value = ''
   try {
-    await usageStore.loadActiveSessions()
+    const err = await usageStore.loadActiveSessions()
+    if (err) loadError.value = err
   } finally {
     loading.value = false
   }
@@ -203,5 +208,9 @@ defineExpose({ refresh })
   text-align: center;
   font-size: 12px;
   color: #94a3b8;
+}
+
+.empty-hint.is-error {
+  color: #dc2626;
 }
 </style>

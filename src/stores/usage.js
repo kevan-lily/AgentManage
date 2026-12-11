@@ -50,14 +50,17 @@ export const useUsageStore = defineStore('usage', () => {
   const activeSessionMap = ref({})
   const activeSessionCount = computed(() => Object.keys(activeSessionMap.value).length)
 
-  // 拉取运行中会话（失败保持旧值，不打断刷新链）
+  // 拉取运行中会话（不打断刷新链）。返回错误消息（null=成功）供组件显示；
+  // 注意：session.active 返回无 .data 包装（顶层即 {sesId:{type}}），session.list 才有——SDK 端点形状不统一，兼容取值
   async function loadActiveSessions() {
     try {
       const client = await getOpencodeClient()
       const r = await client.session.active()
-      activeSessionMap.value = r?.data || {}
+      activeSessionMap.value = (r?.data ?? r) || {}
+      return null
     } catch (err) {
       console.error('加载活跃会话失败:', err)
+      return err?.message ?? String(err)
     }
   }
   // 按工作目录聚合的项目统计
