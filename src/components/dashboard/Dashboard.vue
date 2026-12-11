@@ -109,7 +109,7 @@ onUnmounted(() => {
 <style scoped>
 .dashboard {
   padding: 0;
-  max-width: 1400px;
+  max-width: 1680px; /* 原 1400：宽屏下工作文档与思维片段同步加宽（+20%） */
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -136,9 +136,10 @@ onUnmounted(() => {
 }
 
 .doc-widget {
-  /* 550px = 56(顶栏) + 40(主区内边距) + 约436(思维片段卡) + 16(gap) + 余量 */
+  /* 550px = 56(顶栏) + 40(主区内边距) + 约436(思维片段卡) + 16(gap) + 余量；
+     矮视口由 min-height 兜底 640px（原 480，确定性加大），高视口随公式自动更高 */
   height: calc(100vh - 550px);
-  min-height: 480px;
+  min-height: 640px;
 }
 
 .side-col {
