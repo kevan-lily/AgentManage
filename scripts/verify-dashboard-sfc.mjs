@@ -6,15 +6,18 @@ import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
-const dir = join(dirname(fileURLToPath(import.meta.url)), '../src/components/dashboard')
-const files = readdirSync(dir).filter(f => f.endsWith('.vue'))
+const here = dirname(fileURLToPath(import.meta.url))
+// 编译范围：dashboard + project 两个组件目录（project 下含会话时间线与共享消息对话框）
+const dirs = [join(here, '../src/components/dashboard'), join(here, '../src/components/project')]
+const files = dirs.flatMap((dir) => readdirSync(dir).filter(f => f.endsWith('.vue')).map(f => ({ dir, f })))
 
-// 本任务清单（12 个组件：T14 思维片段改造 + 既有 dashboard 组件）
+// 本任务清单（dashboard 组件 + project 会话组件）
 const taskFiles = [
   'TokenStats.vue', 'TokenChart.vue', 'StatsCards.vue', 'SystemStatus.vue',
   'AlertsPanel.vue', 'Dashboard.vue', 'WelcomeSection.vue',
   'InsightStream.vue',
-  'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue'
+  'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue',
+  'SessionTimeline.vue', 'SessionMessagesDialog.vue'
 ]
 
 let failed = 0
@@ -91,7 +94,7 @@ const GLOBAL_ALLOW = new Set([
   '$event', '$emit', '$slots', '$props', '$attrs'
 ])
 
-for (const file of files) {
+for (const { dir, f: file } of files) {
   const source = readFileSync(join(dir, file), 'utf-8')
   const { descriptor, errors } = parse(source, { filename: file })
   let fileErrors = [...errors]
@@ -144,12 +147,12 @@ for (const file of files) {
 
 // 负向自检：向临时副本注入假绑定，验证对照器真的会 FAIL（防对照器自身失效成摆设）
 const probeFile = 'InsightStream.vue'
-if (files.includes(probeFile)) {
-  const original = readFileSync(join(dir, probeFile), 'utf-8')
+if (files.some((x) => x.f === probeFile)) {
+  const original = readFileSync(join(dirs[0], probeFile), 'utf-8')
   const broken = original.replace('<template>', '<template>\n  <div v-if="amuiFakeBindingXX">{{ amuiFakeBindingYY }}</div>')
   try {
-    writeFileSync(join(dir, probeFile), broken)
-    const { descriptor } = parse(readFileSync(join(dir, probeFile), 'utf-8'), { filename: probeFile })
+    writeFileSync(join(dirs[0], probeFile), broken)
+    const { descriptor } = parse(readFileSync(join(dirs[0], probeFile), 'utf-8'), { filename: probeFile })
     const scriptResult = compileScript(descriptor, { id: 'probe' })
     const bindings = scriptResult.bindings ?? {}
     const { refs, locals } = collectTemplateRefs(descriptor.template.ast)
@@ -162,7 +165,7 @@ if (files.includes(probeFile)) {
       fail('负向自检：注入假绑定未被对照器抓到——对照器失效！')
     }
   } finally {
-    writeFileSync(join(dir, probeFile), original)
+    writeFileSync(join(dirs[0], probeFile), original)
   }
 }
 

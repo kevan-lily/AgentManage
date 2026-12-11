@@ -33,7 +33,8 @@
 
     <div v-else class="stats-content">
       <!-- 最近会话 -->
-      <div class="current-session" v-if="latestUsage">
+      <!-- 最近会话：点击查看对话上下文（共享对话框 SessionMessagesDialog，与项目页会话时间线同款） -->
+      <div class="current-session current-session-click" v-if="latestUsage" title="点击查看对话上下文" @click="msgDialog = true">
         <div class="session-header">
           <span class="session-label">最近会话</span>
           <span class="model-badge">{{ latestUsage.model }}</span>
@@ -110,15 +111,22 @@
         </div>
       </div>
     </div>
+
+    <!-- 最近会话上下文对话框（共享组件，与项目页会话时间线同款） -->
+    <SessionMessagesDialog v-model="msgDialog" :session-id="latestSession?.id" :title="latestSession?.title" />
   </el-card>
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useUsageStore } from '../../stores/usage'
 import { formatTokens, sessionTotalTokens } from '../../utils/usageAgg'
 import { Refresh } from '@element-plus/icons-vue'
 import TokenChart from './TokenChart.vue'
+import SessionMessagesDialog from '../project/SessionMessagesDialog.vue'
+
+// 最近会话上下文对话框显隐
+const msgDialog = ref(false)
 
 const usageStore = useUsageStore()
 // 模板引用的加载态（修复 T4 遗留的未定义绑定警告：模板 :loading / v-else-if 用了它但未定义）
@@ -218,6 +226,14 @@ defineExpose({ refresh })
   gap: 16px;
 }
 
+/* 最近会话卡：可点击查看对话上下文 */
+.current-session-click {
+  cursor: pointer;
+}
+.current-session-click:hover {
+  border-color: #3b82f6;
+  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.12);
+}
 /* 最近会话 */
 .current-session {
   padding: 12px;
