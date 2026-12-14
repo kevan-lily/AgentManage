@@ -46,7 +46,7 @@ export const useUsageStore = defineStore('usage', () => {
   // 近 24 小时有更新的会话数
   const activeCount = computed(() => activeSessions(sessions.value).length)
 
-  // 当前运行中会话（session.active 实时：{sesId: {type:'running'}}）——StatusBar 读数量、ActiveSessions 读列表
+  // 当前运行中会话（session.active 实时：{sesId: {type:'running'}}）——顶部状态条读数量（健康检测收归状态条，ActiveSessions 卡已删）
   const activeSessionMap = ref({})
   const activeSessionCount = computed(() => Object.keys(activeSessionMap.value).length)
 

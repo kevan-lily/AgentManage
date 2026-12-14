@@ -468,3 +468,21 @@
 - [ ] **Step 1:** 三个新组件（StatusBar 细条 40px；ActiveSessions 空态「无运行中会话」；NotesFeed 列表+全文对话框）。
 - [ ] **Step 2:** Dashboard 接入（状态条顶部、活跃会话右栏第一卡、日记右栏第 4）+ 刷新链接入 + verify 清单更新。
 - [ ] **Step 3:** verify 全过 + 提交 `feat: 首页补系统状态条活跃会话监控与工作日记流三模块`。
+
+---
+
+### Task 19: 删首页工作日记与活跃会话模块，健康检测收归顶部状态条
+
+**Files:**
+- Modify: `src/components/dashboard/Dashboard.vue`（删两卡 import/模板/ref/刷新链调用）
+- Delete: `src/components/dashboard/ActiveSessions.vue`、`src/components/dashboard/NotesFeed.vue`
+- Modify: `scripts/verify-dashboard-sfc.mjs`（清单删两项）
+- Modify: `src/components/dashboard/StatusBar.vue`（注释校正：活跃会话数数据源说明）
+
+**要点:**
+- usage store 的 activeSessionMap/activeSessionCount/loadActiveSessions 保留——状态条「活跃会话 N」继续由 Dashboard 刷新链供数（loadUsage 后调 loadActiveSessions）
+- SessionMessagesDialog 为 project 共享组件，删 ActiveSessions 不影响
+- 状态条信息 = 服务状态/版本/主机/延迟/活跃会话数，即现有全部健康检测能力
+
+- [ ] **Step 1:** 删两卡与全部引用，verify 清单同步，状态条注释校正。
+- [ ] **Step 2:** verify 全过 + 提交 `refactor: 删首页工作日记与活跃会话模块健康检测收归状态条`。
