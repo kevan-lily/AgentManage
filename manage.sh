@@ -2,7 +2,7 @@
 # AgentManageUI 管理脚本
 
 # 注意：目录名是 AgentManangeUI（三个 n）
-PROJECT_DIR="/Users/mac/WorkStation/AgentManangeUI"
+PROJECT_DIR="/Users/lizhengkai/Desktop/WorkStation/AgentManangeUI"
 
 case "$1" in
   start)
@@ -15,13 +15,13 @@ case "$1" in
     ;;
   stop)
     echo "停止所有相关进程..."
-    pkill -f "vite.*AgentManangeUI" 2>/dev/null || echo "没有运行中的进程"
+    pkill -f "$PROJECT_DIR/node_modules/.bin/vite" 2>/dev/null || echo "没有运行中的进程"
     ;;
   status)
     echo "检查服务状态..."
-    if pgrep -f "vite.*AgentManangeUI" > /dev/null; then
+    if pgrep -f "$PROJECT_DIR/node_modules/.bin/vite" > /dev/null; then
       echo "✅ 服务运行中"
-      pgrep -f "vite.*AgentManangeUI"
+      pgrep -f "$PROJECT_DIR/node_modules/.bin/vite"
     else
       echo "❌ 服务未运行"
     fi
@@ -58,7 +58,7 @@ case "$1" in
     ;;
   clean)
     echo "清理所有 vite 进程和端口占用..."
-    pkill -f "vite.*AgentManangeUI" 2>/dev/null
+    pkill -f "$PROJECT_DIR/node_modules/.bin/vite" 2>/dev/null
     for port in 5173 5174 5175 5176 5177 5178; do
       lsof -ti :$port | xargs kill -9 2>/dev/null
     done

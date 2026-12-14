@@ -26,3 +26,5 @@ dist-ssr
 
 # Vite 崩溃/热更新时写出的临时配置副本
 vite.config.js.timestamp-*.mjs
+# OpenChamber 浏览器面板截图等本地产物
+/.openchamber/
