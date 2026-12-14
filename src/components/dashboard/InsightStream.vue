@@ -33,7 +33,7 @@
     </div>
     <!-- 知识图谱视图：时间主轴 + 上下枝干（思维导图式，黑白范式：默认低对比，hover 提亮） -->
     <div v-else-if="viewMode === 'graph'" ref="graphWrapRef" class="graph-wrap">
-      <div class="graph-canvas">
+      <div class="graph-canvas" :class="{ focusing: hoverId }">
         <!-- 标签 chips 行：按使用频次倒序，默认只显示前 12（防长尾标签堆积），「更多」展开全量、可收起；点击硬过滤（只裁剪展示，不影响布局） -->
         <div class="tag-chips">
           <button
@@ -99,7 +99,7 @@
             v-for="(n, ni) in renderedNodes"
             :key="n.id"
             class="entry-node"
-            :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id) }"
+            :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id), rel: hoverId && hoverId !== n.id && isRelated(n.id) }"
             :style="{ animationDelay: ni * 35 + 'ms' }"
             @click.stop="openView(n.entry)"
             @mouseenter="hoverId = n.id"
@@ -638,6 +638,11 @@ defineExpose({ loadData })
 /* 星点整组压暗 */
 .star-field {
   opacity: 0.6;
+  transition: opacity 0.25s ease;
+}
+/* 悬停聚焦时装饰星点同步退后，不与数据争夺注意力 */
+.graph-canvas.focusing .star-field {
+  opacity: 0.15;
 }
 /* 标签 chips 行：黑白过滤控件，激活反色（白底黑字） */
 .tag-chips {
@@ -743,24 +748,31 @@ defineExpose({ loadData })
   stroke-opacity: 0.7;
   pointer-events: none;
 }
-/* 悬停聚焦：无关节点平滑渐隐（保留 0.15 存在感，布局不塌、上下文还在）；目标与关联保持本色，靠对比产生聚焦 */
+/* 悬停聚焦：无关节点深度渐隐至 0.06（保留一丝存在感），目标与关联保持清晰，聚光灯式对比 */
 .entry-dot {
   fill: #1f2937;
 }
 .entry-node {
   cursor: pointer;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.25s ease;
   animation: node-in 0.45s ease both;
 }
 @keyframes node-in {
   from { opacity: 0; }
 }
 .entry-node.dim {
-  opacity: 0.15;
+  opacity: 0.06;
 }
-/* hover：圆点轻微放大提示悬停位置（不变色不加装饰） */
+/* 关联节点：文字提到近实色，与目标同处「清晰层」，和隐没的无关层形成两级分组 */
+.entry-node.rel .entry-label {
+  opacity: 0.9;
+}
+.entry-node.rel .leaf-text {
+  opacity: 1;
+}
+/* hover：圆点明显放大定位（不变色不加装饰） */
 .entry-node:hover circle:first-child {
-  transform: scale(1.5);
+  transform: scale(1.9);
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -796,6 +808,7 @@ defineExpose({ loadData })
 }
 .entry-node:hover .entry-label {
   opacity: 1;
+  fill: #09090b;
 }
 /* 标签叶：枝干末端外延的小圆点 + 短文本，默认淡一级 */
 .leaf-dot {
