@@ -99,7 +99,7 @@
             v-for="(n, ni) in renderedNodes"
             :key="n.id"
             class="entry-node"
-            :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id) }"
+            :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id), rel: hoverId && hoverId !== n.id && isRelated(n.id) }"
             :style="{ animationDelay: ni * 35 + 'ms' }"
             @click.stop="openView(n.entry)"
             @mouseenter="hoverId = n.id"
@@ -739,11 +739,16 @@ defineExpose({ loadData })
 .semantic-link.hot .link-tag {
   opacity: 1;
 }
+/* 语义弧 hot：CSS 覆盖内联 stroke 属性——关联语义弧变 indigo，与光环/词面边同语言 */
+.semantic-link.hot .link-line {
+  stroke: #4f46e5;
+}
 /* 悬停词面边：细实线浮现（仅 hover 节点期间存在；亮度对齐语义弧悬停档 0.7） */
+/* hover 词面边：细实线浮现（仅 hover 节点期间存在；indigo 与光环同语言） */
 .hover-lexical {
-  stroke: #09090b;
-  stroke-width: 0.6;
-  stroke-opacity: 0.7;
+  stroke: #4f46e5;
+  stroke-width: 0.8;
+  stroke-opacity: 0.75;
   pointer-events: none;
 }
 /* 节点错峰淡入（to 缺省=回到自然值，结束后 dim 等类仍可生效） */
@@ -760,18 +765,23 @@ defineExpose({ loadData })
   filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.18));
 }
 .entry-node.dim {
-  opacity: 0.15;
+  opacity: 0.1;
 }
-/* hover：圆点放大 + 整组提亮（枝干/标题/标签叶一起） */
+/* 关联节点（词面/语义相邻）：悬停目标时正向提示——不压暗、圆点描 indigo 细环，与无关节点（被压暗）形成三档区分 */
+.entry-node.rel .entry-dot {
+  stroke: rgba(79, 70, 229, 0.55);
+  stroke-width: 1.4;
+}
+/* hover：圆点放大 + 变 indigo 主色（白底上 brightness 提亮无效，改用变色强调） */
 .entry-node:hover {
-  filter: brightness(1.6);
 }
 .entry-node:hover circle:first-child {
+  fill: #4f46e5;
   transform: scale(1.6);
   transform-box: fill-box;
   transform-origin: center;
 }
-/* hover 光环：双层白色描边同心圆（雷达锁定感）+ 一次涟漪扩散，默认不可见不参与命中 */
+/* hover 光环：双层 indigo 描边同心圆（雷达锁定感）+ 一次涟漪扩散，默认不可见不参与命中 */
 .halo {
   fill: none;
   pointer-events: none;
@@ -779,11 +789,11 @@ defineExpose({ loadData })
   transition: opacity 0.18s ease;
 }
 .halo-in {
-  stroke: rgba(0, 0, 0, 0.45);
-  stroke-width: 1.2;
+  stroke: rgba(79, 70, 229, 0.8);
+  stroke-width: 1.4;
 }
 .halo-out {
-  stroke: rgba(0, 0, 0, 0.18);
+  stroke: rgba(79, 70, 229, 0.3);
   stroke-width: 1;
 }
 .entry-node:hover .halo {
@@ -791,7 +801,7 @@ defineExpose({ loadData })
 }
 /* 涟漪环：hover 瞬间从 dot 扩散淡出，播一次停在终态（透明）；scale 动画同 dot 放大的 fill-box 做法 */
 .halo-ripple {
-  stroke: rgba(0, 0, 0, 0.35);
+  stroke: rgba(79, 70, 229, 0.45);
   stroke-width: 1;
   transform-box: fill-box;
   transform-origin: center;
@@ -841,6 +851,8 @@ defineExpose({ loadData })
 }
 .entry-node:hover .entry-label {
   opacity: 1;
+  fill: #4f46e5;
+  font-weight: 600;
 }
 /* 标签叶：枝干末端外延的小圆点 + 短文本，默认淡一级 */
 .leaf-dot {
