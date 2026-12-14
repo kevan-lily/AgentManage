@@ -99,7 +99,7 @@
             v-for="(n, ni) in renderedNodes"
             :key="n.id"
             class="entry-node"
-            :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id), rel: hoverId && hoverId !== n.id && isRelated(n.id) }"
+            :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id) }"
             :style="{ animationDelay: ni * 35 + 'ms' }"
             @click.stop="openView(n.entry)"
             @mouseenter="hoverId = n.id"
@@ -107,10 +107,6 @@
           >
             <!-- 主轴圆点 + 透明热区：dot 在簇内横向错开（每条成员的圆点独立可见） -->
             <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" class="entry-dot" />
-            <!-- hover 双环光环：与 dot 同心（复用同绑定零几何计算），默认不可见、hover 淡入；涟漪环 hover 时播一次扩散动画 -->
-            <circle class="halo halo-in" :cx="n.dotX" :cy="n.trunkY" r="10" />
-            <circle class="halo halo-out" :cx="n.dotX" :cy="n.trunkY" r="15" />
-            <circle class="halo halo-ripple" :cx="n.dotX" :cy="n.trunkY" r="10" />
             <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR + 6" fill="transparent" />
             <!-- 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，同簇不再只有最顶层可点） -->
             <line
@@ -739,85 +735,34 @@ defineExpose({ loadData })
 .semantic-link.hot .link-tag {
   opacity: 1;
 }
-/* 语义弧 hot：CSS 覆盖内联 stroke 属性——关联语义弧变 indigo，与光环/词面边同语言 */
-.semantic-link.hot .link-line {
-  stroke: #4f46e5;
-}
 /* 悬停词面边：细实线浮现（仅 hover 节点期间存在；亮度对齐语义弧悬停档 0.7） */
-/* hover 词面边：细实线浮现（仅 hover 节点期间存在；indigo 与光环同语言） */
+/* hover 词面边：细实线浮现（仅 hover 节点期间存在，黑色克制处理） */
 .hover-lexical {
-  stroke: #4f46e5;
-  stroke-width: 0.8;
-  stroke-opacity: 0.75;
+  stroke: #09090b;
+  stroke-width: 0.6;
+  stroke-opacity: 0.7;
   pointer-events: none;
 }
-/* 节点错峰淡入（to 缺省=回到自然值，结束后 dim 等类仍可生效） */
+/* 悬停聚焦：无关节点平滑渐隐（保留 0.15 存在感，布局不塌、上下文还在）；目标与关联保持本色，靠对比产生聚焦 */
+.entry-dot {
+  fill: #1f2937;
+}
 .entry-node {
   cursor: pointer;
+  transition: opacity 0.3s ease;
   animation: node-in 0.45s ease both;
 }
 @keyframes node-in {
   from { opacity: 0; }
 }
-/* 条目点：主轴上的小圆点（统一半径，深色数据点） */
-.entry-dot {
-  fill: #1f2937;
-  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.18));
-}
 .entry-node.dim {
-  opacity: 0.1;
+  opacity: 0.15;
 }
-/* 关联节点（词面/语义相邻）：悬停目标时正向提示——不压暗、圆点描 indigo 细环，与无关节点（被压暗）形成三档区分 */
-.entry-node.rel .entry-dot {
-  stroke: rgba(79, 70, 229, 0.55);
-  stroke-width: 1.4;
-}
-/* hover：圆点放大 + 变 indigo 主色（白底上 brightness 提亮无效，改用变色强调） */
-.entry-node:hover {
-}
+/* hover：圆点轻微放大提示悬停位置（不变色不加装饰） */
 .entry-node:hover circle:first-child {
-  fill: #4f46e5;
-  transform: scale(1.6);
+  transform: scale(1.5);
   transform-box: fill-box;
   transform-origin: center;
-}
-/* hover 光环：双层 indigo 描边同心圆（雷达锁定感）+ 一次涟漪扩散，默认不可见不参与命中 */
-.halo {
-  fill: none;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s ease;
-}
-.halo-in {
-  stroke: rgba(79, 70, 229, 0.8);
-  stroke-width: 1.4;
-}
-.halo-out {
-  stroke: rgba(79, 70, 229, 0.3);
-  stroke-width: 1;
-}
-.entry-node:hover .halo {
-  opacity: 1;
-}
-/* 涟漪环：hover 瞬间从 dot 扩散淡出，播一次停在终态（透明）；scale 动画同 dot 放大的 fill-box 做法 */
-.halo-ripple {
-  stroke: rgba(79, 70, 229, 0.45);
-  stroke-width: 1;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.entry-node:hover .halo-ripple {
-  animation: ripple-out 0.5s ease-out both;
-}
-@keyframes ripple-out {
-  from {
-    transform: scale(1);
-    opacity: 0.5;
-  }
-  to {
-    transform: scale(2.2);
-    opacity: 0;
-  }
 }
 /* 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，视觉零存在） */
 .branch-hit {
@@ -851,8 +796,6 @@ defineExpose({ loadData })
 }
 .entry-node:hover .entry-label {
   opacity: 1;
-  fill: #4f46e5;
-  font-weight: 600;
 }
 /* 标签叶：枝干末端外延的小圆点 + 短文本，默认淡一级 */
 .leaf-dot {
@@ -931,11 +874,6 @@ defineExpose({ loadData })
   }
   .preview-card {
     animation: none;
-  }
-  /* 涟漪环停播并压掉（.halo 基础 opacity 0 被通用 hover 规则覆盖），降级为静态双环 */
-  .entry-node:hover .halo-ripple {
-    animation: none;
-    opacity: 0;
   }
   .link-line,
   .link-tag,
