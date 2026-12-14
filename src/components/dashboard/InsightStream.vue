@@ -56,7 +56,7 @@
         <svg v-else class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet" @click="onCanvasClick">
           <!-- 星点装饰：固定坐标按画布宽度比例横向铺展 -->
           <g class="star-field">
-            <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" fill="#ffffff" :fill-opacity="s[3]" />
+            <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" fill="#09090b" :fill-opacity="s[3] * 0.6" />
           </g>
           <!-- 时间主轴：横向单色细线，左旧右新；刻度 HH:mm 置于轴下方（描边垫底防枝干穿字） -->
           <line class="trunk-line" :x1="trunk.x1" :y1="trunk.y" :x2="trunk.x2" :y2="trunk.y" />
@@ -79,7 +79,7 @@
             <path
               class="link-line"
               :d="l.d"
-              stroke="#ffffff"
+              stroke="#09090b"
               stroke-width="0.6"
               stroke-dasharray="3 3"
               :stroke-opacity="linkOpacity(l)"
@@ -624,13 +624,13 @@ defineExpose({ loadData })
   position: relative; /* 预览卡的绝对定位上下文 */
   padding: 4px 0 0;
 }
-/* 黑白画布：嵌在浅色卡片里的深色面板 */
+/* 白底画布：与首页主题统一的浅色面板（黑白替换：底白、数据黑） */
 .graph-canvas {
   border-radius: 12px;
   overflow: hidden;
   background:
-    radial-gradient(ellipse at 50% 42%, rgba(255, 255, 255, 0.05), transparent 62%),
-    linear-gradient(160deg, #09090b 0%, #17171a 55%, #0c0c0f 100%);
+    radial-gradient(ellipse at 50% 42%, rgba(0, 0, 0, 0.02), transparent 62%),
+    linear-gradient(160deg, #ffffff 0%, #fafafa 55%, #f4f4f5 100%);
 }
 .brain-graph {
   width: 100%;
@@ -656,8 +656,8 @@ defineExpose({ loadData })
   padding: 5px 10px;
   border-radius: 999px;
   background: transparent;
-  color: #d4d4d8;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #1f2937;
+  border: 1px solid rgba(0, 0, 0, 0.18);
   cursor: pointer;
   font-family: inherit;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -665,15 +665,15 @@ defineExpose({ loadData })
 /* 「更多/收起」按钮：虚线边框与数据 chips 区分（行为是切换视图而非过滤） */
 .chip.chip-toggle {
   border-style: dashed;
-  color: #a1a1aa;
+  color: #6b7280;
 }
 .chip:hover {
-  border-color: rgba(255, 255, 255, 0.55);
+  border-color: rgba(0, 0, 0, 0.4);
 }
 .chip.active {
-  background: #ffffff;
-  color: #09090b;
-  border-color: #ffffff;
+  background: #09090b;
+  color: #ffffff;
+  border-color: #09090b;
   font-weight: 600;
 }
 /* 顶部小字：语义边更新时间 */
@@ -681,42 +681,42 @@ defineExpose({ loadData })
   padding: 6px 12px 2px;
   text-align: right;
   font-size: 11px;
-  color: #71717a;
+  color: #6b7280;
 }
 /* 时间主轴：单色细线横向贯穿 */
 /* 跨天分隔：淡虚线只做「跨天了」的边界提示（mockup 同款视觉），标签描边垫底防枝干穿字 */
 .day-split line {
-  stroke: rgba(255, 255, 255, 0.15);
+  stroke: rgba(0, 0, 0, 0.12);
   stroke-dasharray: 4 4;
   pointer-events: none;
 }
 .day-split-label {
   font-size: 10px;
-  fill: rgba(255, 255, 255, 0.5);
+  fill: rgba(0, 0, 0, 0.45);
   pointer-events: none;
   paint-order: stroke;
-  stroke: rgba(0, 0, 0, 0.9);
+  stroke: rgba(255, 255, 255, 0.9);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
 .trunk-line {
-  stroke: rgba(255, 255, 255, 0.35);
+  stroke: rgba(0, 0, 0, 0.3);
   stroke-width: 1;
   pointer-events: none;
 }
 /* 时间刻度：小竖线 + HH:mm 淡字，置于主轴下方 */
 .tick line {
-  stroke: rgba(255, 255, 255, 0.25);
+  stroke: rgba(0, 0, 0, 0.2);
   stroke-width: 1;
   pointer-events: none;
 }
 .tick-label {
   font-size: 10px;
-  fill: rgba(255, 255, 255, 0.3);
+  fill: rgba(0, 0, 0, 0.35);
   pointer-events: none;
   /* 描边垫底：刻度落在下侧枝干走廊内，防细线穿字（同 entry-label 处理） */
   paint-order: stroke;
-  stroke: rgba(0, 0, 0, 0.9);
+  stroke: rgba(255, 255, 255, 0.9);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -727,12 +727,12 @@ defineExpose({ loadData })
 /* 语义弧悬浮签：悬停端点节点时浮现；深描边垫底保证穿过发丝线可读 */
 .link-tag {
   font-size: 11px;
-  fill: #d4d4d8;
+  fill: #1f2937;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.18s ease;
   paint-order: stroke;
-  stroke: rgba(0, 0, 0, 0.9);
+  stroke: rgba(255, 255, 255, 0.9);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -741,7 +741,7 @@ defineExpose({ loadData })
 }
 /* 悬停词面边：细实线浮现（仅 hover 节点期间存在；亮度对齐语义弧悬停档 0.7） */
 .hover-lexical {
-  stroke: #ffffff;
+  stroke: #09090b;
   stroke-width: 0.6;
   stroke-opacity: 0.7;
   pointer-events: none;
@@ -754,10 +754,10 @@ defineExpose({ loadData })
 @keyframes node-in {
   from { opacity: 0; }
 }
-/* 条目点：主轴上的小圆点（统一半径，浅灰微光） */
+/* 条目点：主轴上的小圆点（统一半径，深色数据点） */
 .entry-dot {
-  fill: #d4d4d8;
-  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.3));
+  fill: #1f2937;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.18));
 }
 .entry-node.dim {
   opacity: 0.15;
@@ -779,11 +779,11 @@ defineExpose({ loadData })
   transition: opacity 0.18s ease;
 }
 .halo-in {
-  stroke: rgba(255, 255, 255, 0.55);
+  stroke: rgba(0, 0, 0, 0.45);
   stroke-width: 1.2;
 }
 .halo-out {
-  stroke: rgba(255, 255, 255, 0.22);
+  stroke: rgba(0, 0, 0, 0.18);
   stroke-width: 1;
 }
 .entry-node:hover .halo {
@@ -791,7 +791,7 @@ defineExpose({ loadData })
 }
 /* 涟漪环：hover 瞬间从 dot 扩散淡出，播一次停在终态（透明）；scale 动画同 dot 放大的 fill-box 做法 */
 .halo-ripple {
-  stroke: rgba(255, 255, 255, 0.5);
+  stroke: rgba(0, 0, 0, 0.35);
   stroke-width: 1;
   transform-box: fill-box;
   transform-origin: center;
@@ -822,7 +822,7 @@ defineExpose({ loadData })
 }
 /* 枝干：发丝级细线，亮度随层级递减（stroke-opacity 按 tier 内联绑定） */
 .branch-line {
-  stroke: #ffffff;
+  stroke: #1f2937;
   stroke-width: 0.7;
   pointer-events: none;
   transition: stroke-opacity 0.18s ease;
@@ -830,12 +830,12 @@ defineExpose({ loadData })
 /* 条目标题：贴近枝干末端，默认低对比，悬停提亮；深描边垫底保证细线穿过可读 */
 .entry-label {
   font-size: 11px;
-  fill: #d4d4d8;
+  fill: #1f2937;
   pointer-events: none;
   opacity: 0.5;
   transition: opacity 0.18s ease;
   paint-order: stroke;
-  stroke: rgba(0, 0, 0, 0.9);
+  stroke: rgba(255, 255, 255, 0.9);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -844,17 +844,17 @@ defineExpose({ loadData })
 }
 /* 标签叶：枝干末端外延的小圆点 + 短文本，默认淡一级 */
 .leaf-dot {
-  fill: rgba(255, 255, 255, 0.55);
+  fill: rgba(0, 0, 0, 0.45);
   pointer-events: none;
 }
 .leaf-text {
   font-size: 10px;
-  fill: #a1a1aa;
+  fill: #6b7280;
   pointer-events: none;
   opacity: 0.55;
   transition: opacity 0.18s ease;
   paint-order: stroke;
-  stroke: rgba(0, 0, 0, 0.9);
+  stroke: rgba(255, 255, 255, 0.9);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -868,17 +868,17 @@ defineExpose({ loadData })
 }
 .leaf-click:hover .leaf-text {
   opacity: 1;
-  fill: #ffffff;
+  fill: #09090b;
 }
 /* hover 预览卡：绝对定位浮层，pointer-events:none 防遮挡节点造成 hover 闪烁 */
 .preview-card {
   position: absolute;
   max-width: 240px;
   padding: 9px 11px;
-  background: #1b1b1f;
-  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.15);
   border-radius: 8px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
   pointer-events: none;
   z-index: 5;
   animation: card-in 0.15s ease both;
@@ -889,7 +889,7 @@ defineExpose({ loadData })
 .preview-title {
   font-size: 12px;
   font-weight: 600;
-  color: #f4f4f5;
+  color: #1f2937;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -897,7 +897,7 @@ defineExpose({ loadData })
 .preview-meta {
   margin-top: 3px;
   font-size: 10px;
-  color: #a1a1aa;
+  color: #6b7280;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -906,7 +906,7 @@ defineExpose({ loadData })
   margin-top: 5px;
   font-size: 11px;
   line-height: 1.5;
-  color: #71717a;
+  color: #6b7280;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
