@@ -139,27 +139,31 @@
             </g>
           </g>
         </svg>
-        <!-- 预览卡：悬停 120ms 后浮现；单击节点固定后移出不消失，点空白/取消固定关闭；
-             卡内可直接查看原文或复制正文（指针移入卡片暂停关闭） -->
+        <!-- 预览卡：常驻 DOM，靠 show 类淡入淡出（避免每次重建重播动画）；
+             切换节点时卡位置平滑滑过去、内容单独淡入；单击固定后移出不消失，
+             点空白/取消固定关闭；指针移入卡片暂停关闭 -->
         <div
-          v-if="activeEntry"
           class="preview-card"
-          :class="{ pinned: isPinned }"
+          :class="{ pinned: isPinned, show: !!activeEntry }"
           :style="previewPos"
           @mouseenter="onPreviewEnter"
           @mouseleave="onPreviewLeave"
         >
-          <div class="preview-head">
-            <div class="preview-title">{{ activeEntry.title || '（无标题）' }}</div>
-            <span class="preview-pin" v-if="isPinned">已固定</span>
-          </div>
-          <div class="preview-meta">{{ (activeEntry.tags || []).join(' · ') }} · {{ formatTime(activeEntry.updatedAt) }}</div>
-          <div class="preview-body" v-if="activeEntry.body">{{ activeEntry.body }}</div>
-          <div class="preview-actions">
-            <button class="preview-btn primary" @click.stop="openView(activeEntry)">查看原文</button>
-            <button class="preview-btn" v-if="activeEntry.body" @click.stop="copyEntry(activeEntry)">复制正文</button>
-            <button class="preview-btn" v-if="isPinned" @click.stop="clearPin">取消固定</button>
-          </div>
+          <template v-if="activeEntry">
+            <div class="preview-inner" :key="activeId">
+              <div class="preview-head">
+                <div class="preview-title">{{ activeEntry.title || '（无标题）' }}</div>
+                <span class="preview-pin" v-if="isPinned">已固定</span>
+              </div>
+              <div class="preview-meta">{{ (activeEntry.tags || []).join(' · ') }} · {{ formatTime(activeEntry.updatedAt) }}</div>
+              <div class="preview-body" v-if="activeEntry.body">{{ activeEntry.body }}</div>
+              <div class="preview-actions">
+                <button class="preview-btn primary" @click.stop="openView(activeEntry)">查看原文</button>
+                <button class="preview-btn" v-if="activeEntry.body" @click.stop="copyEntry(activeEntry)">复制正文</button>
+                <button class="preview-btn" v-if="isPinned" @click.stop="clearPin">取消固定</button>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
     </div>
@@ -220,7 +224,7 @@
   </el-card>
 </template>
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Connection, Menu } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
@@ -367,20 +371,25 @@ onUnmounted(() => {
   clearTimeout(hoverTimer)
   clearTimeout(closeTimer)
 })
-// 悬浮节点 id（延迟生效：移入 120ms 后才聚焦，防密集节点误触闪烁）
+// 悬浮节点 id（首次进入延迟生效：70ms 内扫过不弹卡，防密集节点误触闪烁）
 const hoverId = ref(null)
 // 单击固定的节点 id（预览卡钉住不随鼠标移出消失；再次单击同一节点或点画布空白取消）
 const pinnedId = ref(null)
 // 生效焦点 = 悬停优先，鼠标移开后回落到固定节点（所有高亮/预览计算统一读它）
 const activeId = computed(() => hoverId.value ?? pinnedId.value)
-const HOVER_DELAY = 120
+const HOVER_DELAY = 70
 // 移出后的关闭延迟：留出鼠标从节点滑进预览卡的时间，卡内按钮可点
-const CLOSE_DELAY = 200
+const CLOSE_DELAY = 180
 let hoverTimer = null
 let closeTimer = null
 function onNodeEnter(id) {
   clearTimeout(hoverTimer)
   clearTimeout(closeTimer)
+  // 已经在图谱里浏览：直接跟随到新节点，切换零延迟（卡片位置与内容由 CSS 平滑过渡）
+  if (hoverId.value || pinnedId.value) {
+    hoverId.value = id
+    return
+  }
   hoverTimer = setTimeout(() => { hoverId.value = id }, HOVER_DELAY)
 }
 function onNodeLeave() {
@@ -453,23 +462,6 @@ async function copyEntry(entry) {
   } catch {}
   ElMessage.error('复制失败，请打开原文手动选择')
 }
-// 预览卡定位：水平锚枝干末端 x（右缘 72% 之外翻转到锚点左侧），垂直侧别翻转（up 枝干卡片放轴下、down 放轴上）
-const previewPos = computed(() => {
-  const n = renderedNodes.value.find(m => m.id === activeId.value)
-  if (!n) return {}
-  const flipX = n.branchEnd.x > canvasWidth.value * 0.72
-  const style = { left: n.branchEnd.x + 'px' }
-  if (n.side === 'up') {
-    // up 枝干占据轴上方：卡片放主轴下方（top 从 trunkY 往下）
-    style.top = n.trunkY + 14 + 'px'
-    style.transform = flipX ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)'
-  } else {
-    // down 枝干占据轴下方：卡片放主轴上方（bottom 定位，距轴 14px）
-    style.bottom = `calc(${380 - n.trunkY}px + 14px)`
-    style.transform = flipX ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)'
-  }
-  return style
-})
 // 点击画布空白：清除固定预览与标签过滤（节点/叶的点击已 stop，不会走到这里）
 function onCanvasClick(e) {
   if (e.target.closest?.('.entry-node, .leaf, .preview-card')) return
@@ -543,6 +535,20 @@ const renderedNodes = computed(() => {
     })
   }
   return out
+})
+// 预览卡定位：水平锚枝干末端 x（右缘 72% 之外翻转到锚点左侧），垂直侧别翻转（up 枝干卡片放轴下、down 放轴上）
+// 统一用 top 定位（down 用 translateY(-100%) 贴轴上），左右/上下切换时位置可连续过渡，卡不会跳
+const previewPos = ref({})
+watchEffect(() => {
+  const n = renderedNodes.value.find(m => m.id === activeId.value)
+  if (!n) return
+  const flipX = n.branchEnd.x > canvasWidth.value * 0.72
+  const dx = flipX ? 'calc(-100% - 10px)' : '10px'
+  previewPos.value = n.side === 'up'
+    // up 枝干占据轴上方：卡片放主轴下方（top 从 trunkY 往下）
+    ? { left: n.branchEnd.x + 'px', top: n.trunkY + 14 + 'px', transform: `translateX(${dx})` }
+    // down 枝干占据轴下方：卡片底边贴轴上（top 减 14，再整体上移自身高度）
+    : { left: n.branchEnd.x + 'px', top: n.trunkY - 14 + 'px', transform: `translateY(-100%) translateX(${dx})` }
 })
 // 展示语义弧：两端节点都在展示集内才画（悬空边与标签裁剪在此完成），再算弧几何与边签
 // 弧统一朝上弯（控制点在主轴上方）；端点取各成员 dot（簇内错开、互不相同，同簇弧不再退化）
@@ -750,7 +756,7 @@ defineExpose({ loadData })
 /* 星点整组压暗 */
 .star-field {
   opacity: 0.6;
-  transition: opacity 0.25s ease;
+  transition: opacity 0.18s ease;
 }
 /* 悬停聚焦时装饰星点同步退后，不与数据争夺注意力 */
 .graph-canvas.focusing .star-field {
@@ -866,7 +872,7 @@ defineExpose({ loadData })
 }
 .entry-node {
   cursor: pointer;
-  transition: opacity 0.25s ease;
+  transition: opacity 0.18s ease;
   animation: node-in 0.45s ease both;
   outline: none;
 }
@@ -896,11 +902,14 @@ defineExpose({ loadData })
 .entry-node.rel .leaf-text {
   opacity: 1;
 }
-/* hover：圆点明显放大定位（不变色不加装饰） */
-.entry-node:hover circle:first-child {
-  transform: scale(1.9);
+/* hover：圆点明显放大定位（不变色不加装饰），带过渡避免瞬跳 */
+.entry-node circle:first-child {
   transform-box: fill-box;
   transform-origin: center;
+  transition: transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.entry-node:hover circle:first-child {
+  transform: scale(1.9);
 }
 /* 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，视觉零存在） */
 .branch-hit {
@@ -964,7 +973,8 @@ defineExpose({ loadData })
   opacity: 1;
   fill: #09090b;
 }
-/* 预览卡：绝对定位浮层。悬停浮现，单击节点固定后常驻；卡内按钮可点（指针移入暂停关闭） */
+/* 预览卡：绝对定位浮层。常驻 DOM，靠 show 类淡入（不重建不重播动画）；
+   切换节点时 left/top/transform 连续过渡，卡片平滑滑到新位置 */
 .preview-card {
   position: absolute;
   max-width: 260px;
@@ -973,17 +983,36 @@ defineExpose({ loadData })
   border: 1px solid rgba(0, 0, 0, 0.15);
   border-radius: 8px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
-  pointer-events: auto;
+  pointer-events: none;
+  opacity: 0;
   z-index: 5;
-  animation: card-in 0.15s ease both;
+  transition:
+    left 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
+    top 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
+    transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 0.12s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+  will-change: left, top, transform, opacity;
+}
+.preview-card.show {
+  pointer-events: auto;
+  opacity: 1;
 }
 /* 固定态：描边加深 + 阴影抬高，与悬停态一眼区分 */
 .preview-card.pinned {
   border-color: rgba(0, 0, 0, 0.35);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
-@keyframes card-in {
-  from { opacity: 0; }
+/* 内容随节点切换淡入（卡片外壳不动，只有内容换） */
+.preview-inner {
+  animation: preview-swap 0.18s ease both;
+}
+@keyframes preview-swap {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
 }
 .preview-head {
   display: flex;
@@ -1065,8 +1094,13 @@ defineExpose({ loadData })
   .link-tag,
   .branch-line,
   .entry-label,
-  .leaf-text {
+  .leaf-text,
+  .entry-node,
+  .entry-node circle:first-child,
+  .preview-card,
+  .preview-inner {
     transition: none;
+    animation: none;
   }
 }
 /* ====== 列表视图 ====== */
