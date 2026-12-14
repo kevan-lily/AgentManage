@@ -34,15 +34,20 @@
     <!-- 知识图谱视图：时间主轴 + 上下枝干（思维导图式，黑白范式：默认低对比，hover 提亮） -->
     <div v-else-if="viewMode === 'graph'" ref="graphWrapRef" class="graph-wrap">
       <div class="graph-canvas">
-        <!-- 标签 chips 行：全量片段标签聚合去重；点击硬过滤（只裁剪展示，不影响布局） -->
+        <!-- 标签 chips 行：按使用频次倒序，默认只显示前 12（防长尾标签堆积），「更多」展开全量、可收起；点击硬过滤（只裁剪展示，不影响布局） -->
         <div class="tag-chips">
           <button
-            v-for="c in tagChips"
+            v-for="c in visibleTagChips"
             :key="c"
             class="chip"
             :class="{ active: c === activeTag }"
             @click="toggleTagFilter(c)"
           >{{ c }}</button>
+          <button
+            v-if="hiddenTagCount > 0 || showAllTags"
+            class="chip chip-toggle"
+            @click="showAllTags = !showAllTags"
+          >{{ showAllTags ? '收起 ▴' : '+' + hiddenTagCount + ' 更多 ▾' }}</button>
         </div>
         <!-- 顶部小字：语义边更新时间（服务未生成时整行不渲染） -->
         <div class="semantic-stamp" v-if="semanticUpdatedAt">语义边更新于 {{ semanticUpdatedAt }}</div>
@@ -533,11 +538,26 @@ function branchOpacity(tier) {
   return Math.max(0.15, 0.5 - tier * 0.08)
 }
 // 标签 chips：全量片段标签聚合去重（数据源与过滤裁剪解耦，过滤不影响图计算）
+// 标签频次统计（倒序排序依据）——边聚合边计数，避免二次遍历
 const tagChips = computed(() => {
-  const set = new Set()
-  for (const e of store.insightEntries) for (const t of e.tags || []) set.add(t)
-  return [...set].sort((a, b) => a.localeCompare(b, 'zh'))
+  const freq = new Map()
+  for (const e of store.insightEntries) for (const t of e.tags || []) freq.set(t, (freq.get(t) || 0) + 1)
+  return [...freq.keys()].sort((a, b) => {
+    const d = (freq.get(b) || 0) - (freq.get(a) || 0)
+    return d !== 0 ? d : a.localeCompare(b, 'zh')
+  })
 })
+
+// 防堆积：默认只展示频次前 12 的标签（高频常用永远在前排），其余收进「更多」；展开后可收起
+const TAG_VISIBLE_LIMIT = 12
+const showAllTags = ref(false)
+const visibleTagChips = computed(() => {
+  const base = showAllTags.value ? tagChips.value : tagChips.value.slice(0, TAG_VISIBLE_LIMIT)
+  // 被选中的过滤标签即使不在可见集里也强制显示（防收起后选中标签消失；过滤提示条仍在兜底）
+  if (activeTag.value && !base.includes(activeTag.value)) base.push(activeTag.value)
+  return base
+})
+const hiddenTagCount = computed(() => Math.max(0, tagChips.value.length - TAG_VISIBLE_LIMIT))
 // 语义边文件生成时间（YYYY-MM-DD HH:mm）；generatedAt 为 0/falsy 返回 null，模板整行不渲染
 const semanticUpdatedAt = computed(() => {
   const ts = store.graphEdgesFile?.generatedAt
@@ -641,6 +661,11 @@ defineExpose({ loadData })
   cursor: pointer;
   font-family: inherit;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+/* 「更多/收起」按钮：虚线边框与数据 chips 区分（行为是切换视图而非过滤） */
+.chip.chip-toggle {
+  border-style: dashed;
+  color: #a1a1aa;
 }
 .chip:hover {
   border-color: rgba(255, 255, 255, 0.55);
