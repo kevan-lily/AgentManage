@@ -33,7 +33,7 @@
     </div>
     <!-- 知识图谱视图：时间主轴 + 上下枝干（思维导图式，黑白范式：默认低对比，hover 提亮） -->
     <div v-else-if="viewMode === 'graph'" ref="graphWrapRef" class="graph-wrap">
-      <div class="graph-canvas" :class="{ focusing: hoverId }">
+      <div class="graph-canvas" :class="{ focusing: activeId }">
         <!-- 标签 chips 行：按使用频次倒序，默认只显示前 12（防长尾标签堆积），「更多」展开全量、可收起；点击硬过滤（只裁剪展示，不影响布局） -->
         <div class="tag-chips">
           <button
@@ -99,11 +99,19 @@
             v-for="(n, ni) in renderedNodes"
             :key="n.id"
             class="entry-node"
-            :class="{ dim: hoverId && hoverId !== n.id && !isRelated(n.id), rel: hoverId && hoverId !== n.id && isRelated(n.id) }"
+            :class="{ dim: activeId && activeId !== n.id && !isRelated(n.id), rel: activeId && activeId !== n.id && isRelated(n.id), pinned: pinnedId === n.id }"
             :style="{ animationDelay: ni * 35 + 'ms' }"
-            @click.stop="openView(n.entry)"
-            @mouseenter="hoverId = n.id"
-            @mouseleave="hoverId = null"
+            tabindex="0"
+            role="button"
+            :aria-label="n.titleText"
+            @click.stop="togglePin(n.id)"
+            @mouseenter="onNodeEnter(n.id)"
+            @mouseleave="onNodeLeave"
+            @focus="onNodeFocus(n.id)"
+            @blur="onNodeBlur"
+            @keydown.enter.prevent="openView(n.entry)"
+            @keydown.space.prevent="togglePin(n.id)"
+            @keydown.esc.prevent="clearPin"
           >
             <!-- 主轴圆点 + 透明热区：dot 在簇内横向错开（每条成员的圆点独立可见） -->
             <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" class="entry-dot" />
@@ -131,11 +139,27 @@
             </g>
           </g>
         </svg>
-        <!-- hover 预览卡：绝对定位浮层（pointer-events:none 防遮挡闪烁），扫视零点击 -->
-        <div v-if="hoverEntry" class="preview-card" :style="previewPos">
-          <div class="preview-title">{{ hoverEntry.title || '（无标题）' }}</div>
-          <div class="preview-meta">{{ (hoverEntry.tags || []).join(' · ') }} · {{ formatTime(hoverEntry.updatedAt) }}</div>
-          <div class="preview-body" v-if="hoverEntry.body">{{ hoverEntry.body }}</div>
+        <!-- 预览卡：悬停 120ms 后浮现；单击节点固定后移出不消失，点空白/取消固定关闭；
+             卡内可直接查看原文或复制正文（指针移入卡片暂停关闭） -->
+        <div
+          v-if="activeEntry"
+          class="preview-card"
+          :class="{ pinned: isPinned }"
+          :style="previewPos"
+          @mouseenter="onPreviewEnter"
+          @mouseleave="onPreviewLeave"
+        >
+          <div class="preview-head">
+            <div class="preview-title">{{ activeEntry.title || '（无标题）' }}</div>
+            <span class="preview-pin" v-if="isPinned">已固定</span>
+          </div>
+          <div class="preview-meta">{{ (activeEntry.tags || []).join(' · ') }} · {{ formatTime(activeEntry.updatedAt) }}</div>
+          <div class="preview-body" v-if="activeEntry.body">{{ activeEntry.body }}</div>
+          <div class="preview-actions">
+            <button class="preview-btn primary" @click.stop="openView(activeEntry)">查看原文</button>
+            <button class="preview-btn" v-if="activeEntry.body" @click.stop="copyEntry(activeEntry)">复制正文</button>
+            <button class="preview-btn" v-if="isPinned" @click.stop="clearPin">取消固定</button>
+          </div>
         </div>
       </div>
     </div>
@@ -337,14 +361,101 @@ watch(graphWrapRef, (el) => {
     resizeObserver.observe(el)
   }
 })
-onUnmounted(() => { if (resizeObserver) resizeObserver.disconnect() })
-// 悬浮节点 id（高亮其枝干与直接连边，其余淡出）
+onUnmounted(() => {
+  if (resizeObserver) resizeObserver.disconnect()
+  // 卸载时清掉悬停/关闭定时器，防组件销毁后仍写 ref
+  clearTimeout(hoverTimer)
+  clearTimeout(closeTimer)
+})
+// 悬浮节点 id（延迟生效：移入 120ms 后才聚焦，防密集节点误触闪烁）
 const hoverId = ref(null)
-// hover 预览卡：hoverId 对应条目（graph 视图内绝对定位浮层，扫视零点击）
-const hoverEntry = computed(() => renderedNodes.value.find(n => n.id === hoverId.value)?.entry ?? null)
+// 单击固定的节点 id（预览卡钉住不随鼠标移出消失；再次单击同一节点或点画布空白取消）
+const pinnedId = ref(null)
+// 生效焦点 = 悬停优先，鼠标移开后回落到固定节点（所有高亮/预览计算统一读它）
+const activeId = computed(() => hoverId.value ?? pinnedId.value)
+const HOVER_DELAY = 120
+// 移出后的关闭延迟：留出鼠标从节点滑进预览卡的时间，卡内按钮可点
+const CLOSE_DELAY = 200
+let hoverTimer = null
+let closeTimer = null
+function onNodeEnter(id) {
+  clearTimeout(hoverTimer)
+  clearTimeout(closeTimer)
+  hoverTimer = setTimeout(() => { hoverId.value = id }, HOVER_DELAY)
+}
+function onNodeLeave() {
+  clearTimeout(hoverTimer)
+  clearTimeout(closeTimer)
+  closeTimer = setTimeout(() => {
+    if (!pinnedId.value) hoverId.value = null
+  }, CLOSE_DELAY)
+}
+// 键盘聚焦：不做延迟，聚焦即呈现（Tab 浏览要即时反馈）
+function onNodeFocus(id) {
+  clearTimeout(hoverTimer)
+  clearTimeout(closeTimer)
+  hoverId.value = id
+}
+function onNodeBlur() {
+  clearTimeout(closeTimer)
+  if (!pinnedId.value) hoverId.value = null
+}
+// 单击节点：切换固定预览（固定立即生效，不等待悬停延迟）
+function togglePin(id) {
+  clearTimeout(hoverTimer)
+  clearTimeout(closeTimer)
+  pinnedId.value = pinnedId.value === id ? null : id
+  hoverId.value = pinnedId.value ? null : id
+}
+// 取消固定（点画布空白 / 预览卡按钮 / Esc）
+function clearPin() {
+  clearTimeout(hoverTimer)
+  clearTimeout(closeTimer)
+  pinnedId.value = null
+  hoverId.value = null
+}
+// 鼠标进入预览卡：取消待关闭（未固定时也能从容点击卡内按钮）
+function onPreviewEnter() {
+  clearTimeout(closeTimer)
+}
+function onPreviewLeave() {
+  if (pinnedId.value) return
+  clearTimeout(closeTimer)
+  closeTimer = setTimeout(() => { hoverId.value = null }, CLOSE_DELAY)
+}
+// 预览卡：当前生效焦点对应条目（graph 视图内绝对定位浮层）
+const activeEntry = computed(() => renderedNodes.value.find(n => n.id === activeId.value)?.entry ?? null)
+// 当前预览是否为固定态（卡片加视觉标记）
+const isPinned = computed(() => !!pinnedId.value && activeId.value === pinnedId.value)
+// 复制正文（标题 + 空行 + 正文），便于粘到别的文档里
+// 剪贴板 API 依赖安全上下文与权限，内嵌面板可能被拒；失败时回退到隐藏 textarea + execCommand
+async function copyEntry(entry) {
+  const text = [entry.title, entry.body].filter(Boolean).join('\n\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制到剪贴板')
+    return
+  } catch {}
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.left = '-9999px'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    if (ok) {
+      ElMessage.success('已复制到剪贴板')
+      return
+    }
+  } catch {}
+  ElMessage.error('复制失败，请打开原文手动选择')
+}
 // 预览卡定位：水平锚枝干末端 x（右缘 72% 之外翻转到锚点左侧），垂直侧别翻转（up 枝干卡片放轴下、down 放轴上）
 const previewPos = computed(() => {
-  const n = renderedNodes.value.find(m => m.id === hoverId.value)
+  const n = renderedNodes.value.find(m => m.id === activeId.value)
   if (!n) return {}
   const flipX = n.branchEnd.x > canvasWidth.value * 0.72
   const style = { left: n.branchEnd.x + 'px' }
@@ -359,10 +470,11 @@ const previewPos = computed(() => {
   }
   return style
 })
-// 点击画布空白：清除标签过滤（节点/叶的点击已 stop，不会走到这里）
+// 点击画布空白：清除固定预览与标签过滤（节点/叶的点击已 stop，不会走到这里）
 function onCanvasClick(e) {
   if (e.target.closest?.('.entry-node, .leaf, .preview-card')) return
   activeTag.value = null
+  clearPin()
 }
 // 图数据。规格红线：边计算永远基于全量 insightEntries（buildEdges 不吃过滤子集，
 // 防 DF 阈值随过滤漂移）；activeTag 只在 renderedNodes/renderedSemanticLinks 里裁剪展示。
@@ -471,7 +583,7 @@ const renderedSemanticLinks = computed(() => {
 // 悬停词面边：hover 节点时才浮现其关联纯词面边（细实线连各自 dot，簇内端点互异不退化），
 // 移出即隐；不挂边签（防海量签炸版面）
 const hoveredLexicalLinks = computed(() => {
-  const h = hoverId.value
+  const h = activeId.value
   if (!h) return []
   const posById = new Map(renderedNodes.value.map(n => [n.id, n]))
   const out = []
@@ -511,23 +623,23 @@ function edgeSign(l) {
 }
 // 边透明度：常态克制隐现；悬浮节点时其直接连边点亮 0.7、无关边 0.04
 function linkOpacity(l) {
-  if (!hoverId.value) return l.baseOpacity
-  return l.a === hoverId.value || l.b === hoverId.value ? 0.7 : 0.04
+  if (!activeId.value) return l.baseOpacity
+  return l.a === activeId.value || l.b === activeId.value ? 0.7 : 0.04
 }
 // 边签显隐：悬停边端点节点时显示 reason 边签
 function isEdgeHot(l) {
-  return !!hoverId.value && (l.a === hoverId.value || l.b === hoverId.value)
+  return !!activeId.value && (l.a === activeId.value || l.b === activeId.value)
 }
 // 边签 y：常态挂弧顶点上方；悬停时同一节点的多条边签按序逐条错行 12px（防同点叠印）
 function signY(l) {
-  if (!hoverId.value) return l.my
+  if (!activeId.value) return l.my
   const hot = renderedSemanticLinks.value.filter(x => isEdgeHot(x))
   const idx = hot.indexOf(l)
   return idx > 0 ? l.my + idx * 12 : l.my
 }
 // 悬浮关联判定：hover 节点与其相邻节点保持可见，其余淡出
 function isRelated(nodeId) {
-  return !!related.value.get(hoverId.value)?.has(nodeId)
+  return !!related.value.get(activeId.value)?.has(nodeId)
 }
 // 枝干亮度：层级越深越暗（0.5 起步，每层 -0.08，下限 0.15）
 function branchOpacity(tier) {
@@ -756,6 +868,20 @@ defineExpose({ loadData })
   cursor: pointer;
   transition: opacity 0.25s ease;
   animation: node-in 0.45s ease both;
+  outline: none;
+}
+/* 键盘聚焦：去掉浏览器默认矩形框，用圆点外环表达（Tab 可达 + 方向键前移后移由浏览器自带） */
+.entry-node:focus-visible circle:first-child {
+  stroke: #09090b;
+  stroke-width: 1.2px;
+  paint-order: stroke;
+}
+/* 固定预览的节点：圆点实心加重 + 细环，提示预览已钉住 */
+.entry-node.pinned circle:first-child {
+  fill: #09090b;
+  stroke: #09090b;
+  stroke-width: 1.2px;
+  paint-order: stroke;
 }
 @keyframes node-in {
   from { opacity: 0; }
@@ -838,23 +964,44 @@ defineExpose({ loadData })
   opacity: 1;
   fill: #09090b;
 }
-/* hover 预览卡：绝对定位浮层，pointer-events:none 防遮挡节点造成 hover 闪烁 */
+/* 预览卡：绝对定位浮层。悬停浮现，单击节点固定后常驻；卡内按钮可点（指针移入暂停关闭） */
 .preview-card {
   position: absolute;
-  max-width: 240px;
+  max-width: 260px;
   padding: 9px 11px;
   background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.15);
   border-radius: 8px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
-  pointer-events: none;
+  pointer-events: auto;
   z-index: 5;
   animation: card-in 0.15s ease both;
+}
+/* 固定态：描边加深 + 阴影抬高，与悬停态一眼区分 */
+.preview-card.pinned {
+  border-color: rgba(0, 0, 0, 0.35);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
 @keyframes card-in {
   from { opacity: 0; }
 }
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.preview-pin {
+  flex-shrink: 0;
+  font-size: 9px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #09090b;
+  color: #ffffff;
+}
 .preview-title {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: #1f2937;
@@ -879,6 +1026,32 @@ defineExpose({ loadData })
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+/* 卡内操作：黑白范式小按钮（主操作反色，次操作描边） */
+.preview-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.preview-btn {
+  font-size: 11px;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  background: transparent;
+  color: #1f2937;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.preview-btn:hover {
+  border-color: rgba(0, 0, 0, 0.45);
+}
+.preview-btn.primary {
+  background: #09090b;
+  border-color: #09090b;
+  color: #ffffff;
 }
 /* 尊重系统「减弱动态效果」设置 */
 @media (prefers-reduced-motion: reduce) {

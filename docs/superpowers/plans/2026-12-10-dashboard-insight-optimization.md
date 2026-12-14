@@ -486,3 +486,51 @@
 
 - [ ] **Step 1:** 删两卡与全部引用，verify 清单同步，状态条注释校正。
 - [ ] **Step 2:** verify 全过 + 提交 `refactor: 删首页工作日记与活跃会话模块健康检测收归状态条`。
+
+---
+
+### Task 20: 思维片段标签区防堆积——频次排序 + Top 12 截断 + 展开/收起
+
+**背景（数据实测）:** 47 条片段聚出 73 个唯一标签，77% 只出现 1 次；tagChips 全量平铺永不收敛。
+
+**Files:**
+- Modify: `src/components/dashboard/InsightStream.vue`（tagChips 排序改造 + showAllTags 状态 + 更多/收起按钮 + activeTag 强制可见）
+
+**要点:**
+- tagChips 按频次倒序、同频按名称排；visibleTagChips = showAllTags ? 全量 : 前 12
+- 总数 > 12 时末尾显示「+N 更多 ▾ / 收起 ▴」
+- 被选中的 activeTag 即使不在 Top 12 也强制显示（防收起后选中的标签消失，过滤提示条仍在兜底）
+- 纯展示层，不动历史数据
+
+- [ ] **Step 1:** 实现排序/截断/展开与 activeTag 强制可见。
+- [ ] **Step 2:** verify 全过 + 提交 `feat: 思维片段标签频次排序Top12截断防堆积可展开`。
+
+---
+
+### Task 21: 思维片段卡配色翻转——暗色系改白底黑字（与首页主题统一）
+
+**Files:**
+- Modify: `src/components/dashboard/InsightStream.vue`（容器底色/文字/边框/hover/accent/SVG 线条与节点配色全量翻转）
+
+**要点:**
+- 底色白、数据黑（用户明确口径）；激活态 accent 保留但调整为浅底下可读
+- SVG 时间轴（主轴/节点/枝干/语义边/标签叶）同步翻转
+- 纯样式，模板与逻辑不动
+
+- [ ] **Step 1:** 样式全量翻转 + verify + 提交 `style: 思维片段卡配色翻转为白底黑字与首页主题统一`。
+
+---
+### Task 22: 思维片段图谱节点悬停交互升级（延迟预览 + 单击固定 + 卡内操作 + 键盘可达）
+**来源:** 用户需求「光标移到节点后，优化UI交互方式」，三选拍板：悬停延迟 + 卡内操作按钮、单击固定预览、键盘可达。
+**Files:**
+- Modify: `src/components/dashboard/InsightStream.vue`
+**要点:**
+- 焦点状态拆分：hoverId（移入 120ms 后才生效，防密集节点误触）+ pinnedId（单击固定）；activeId = hoverId ?? pinnedId，高亮/预览/边签/星点退后统一读它
+- 移出后 200ms 才关闭，留出鼠标滑进预览卡的时间；预览卡 pointer-events:auto，卡上介入取消关闭（悬停态也能点按钮）
+- 单击节点 = 固定/取消固定（原单击打开原文改为卡内「查看原文」按钮）；点画布空白、卡内「取消固定」、Esc 三处清除
+- 卡内操作：查看原文、复制正文（标题+空行+正文；剪贴板 API 被拒时回退隐藏 textarea + execCommand）、取消固定（仅固定态显示）
+- 键盘可达：节点 g 加 tabindex=0 / role=button / aria-label；focus 立即聚焦（不走延迟）；Enter 打开原文、空格切换固定、Esc 清除；:focus-visible 用圆点外环表达焦点
+- 固定态视觉：节点圆点实心加重、卡描边与阴影加深、标题旁「已固定」小标
+- [ ] **Step 1:** 状态拆分与事件处理（延迟/关闭/固定/键盘）。
+- [ ] **Step 2:** 预览卡操作按钮与样式、固定态视觉。
+- [ ] **Step 3:** verify 全过 + 浏览器实测（悬停出卡、单击固定、移开保持、取消固定、复制、查看原文）。
