@@ -2,7 +2,8 @@
   TaskBoard：组队任务栏容器（Task 10）
   - 职责：任务卡列表管理（store.taskCards + 本地未保存占位卡）、新建入口、空态、保存/删除中转
   - 数据链：挂载即 loadTaskboard 拉取（操作驱动刷新、不轮询）；保存/删除后 store 内部重拉保持快照一致
-  - 拖拽接收在 TaskCard 槽位区内（本容器不接 drop）；agents props 仅用于岗位识别与头像配色
+  - 拖拽接收在 TaskCard 槽位区内（本容器不接 drop）；agents props 用于岗位识别、头像配色
+    与发起会话的 agent id→name 映射（透传给 TaskCard）
   - 新建：push 本地无 id 空卡（标题默认「新任务」），保存成功后由 saveTaskboard 返回正式卡并移除占位
 -->
 <script setup>
@@ -97,6 +98,7 @@ async function onRemoveCard(id, localCard) {
         :key="card.id ?? `unsaved-${card.uid}`"
         :card="card"
         :agent-desc-map="agentDescMap"
+        :agents="agents"
         @save="(input, local) => onSaveCard(input, local)"
         @remove="(id, local) => onRemoveCard(id, local)"
       />
