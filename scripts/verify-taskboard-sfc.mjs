@@ -18,6 +18,10 @@
 //   8. 空态与新建：TaskBoard 模板含空态文案「拖一个 agent 开始组队」与「新建任务卡」按钮，新卡默认标题「新任务」；
 //      占位卡 key 用稳定本地 uid（unsaved-${card.uid}），不得依赖列表索引（unsaved-${idx}）——
 //      列表长度变化时索引后移会使 key 变更、组件销毁重建、未保存草稿丢失
+//   9. 发起会话面板（Task 4）：setup 调 gitBranches 读分支且模板含分支信息区；发起成功不再 router.push
+//      跳项目页（改 toast + 会话抽屉占位）；sessions 落卡合并既有 props.card.sessions 全量列表且
+//      leaderName 取面板选定队长；分支读取失败降级灰字「分支信息不可用」不阻塞发起；
+//      面板含任务单预览折叠（el-collapse）与队员阵容只读区
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -342,6 +346,39 @@ if (/unsaved-\$\{idx\}/.test(boardTpl)) fail('占位卡 key 仍用列表索引 u
 else pass('占位卡 key 不再依赖列表索引（无 unsaved-${idx} 模式）')
 if (/\+\+\s*unsavedUidSeq|unsavedUidSeq\s*\+\+/.test(boardSetup)) pass('onCreate 生成本地递增 uid（uidSeq 自增）')
 else fail('onCreate 缺本地递增 uid 生成（uidSeq）')
+
+// ---------- 9. 发起会话面板（Task 4）：分支只读展示 + 发起成功落卡会话记录 ----------
+// 9.1 分支信息：setup 调 gitBranches（amui RPC 封装），模板含分支信息区文案
+if (/gitBranches\s*\(/.test(cardSetup) && cardTpl.includes('分支')) {
+  pass('发起面板分支信息：setup 调 gitBranches + 模板含分支信息区')
+} else {
+  fail('发起面板缺分支信息（setup 需调 gitBranches，模板需有分支信息区）')
+}
+// 9.2 发起成功不再跳项目页：router.push('/project/detail') 移除，改 toast + 会话抽屉
+if (cardSetup.includes("router.push({ path: '/project/detail'") || /router\.push/.test(cardTpl)) {
+  fail('发起成功仍含跳项目页（router.push /project/detail 必须移除，改 toast + 打开会话抽屉）')
+} else {
+  pass('发起成功不再跳项目页（无 router.push /project/detail）')
+}
+// 9.3 sessions 落卡：合并既有 props.card.sessions 全量列表 + 新记录（只传新一条会清掉既有记录），
+// leaderName 取发起面板选定的队长（selectedLeader），不是卡片当前 leader
+if (/\.\.\.\(props\.card\.sessions\s*\|\|\s*\[\]\)/.test(cardSetup) && /leaderName:\s*selectedLeader\.value/.test(cardSetup)) {
+  pass('发起落卡 sessions：合并既有 props.card.sessions + 新记录，leaderName 用面板选定队长')
+} else {
+  fail('发起落卡 sessions 缺失或不安全（必须展开合并 props.card.sessions 全量列表，leaderName 取 selectedLeader）')
+}
+// 9.4 分支信息降级文案：非 git 仓库 / git 不可用时灰字提示，不阻塞发起
+if (cardTpl.includes('分支信息不可用')) pass('分支信息降级文案「分支信息不可用」存在（失败不阻塞发起）')
+else fail('分支信息缺降级文案「分支信息不可用（非 git 仓库或 git 不可用）」')
+// 9.5 任务单预览折叠（el-collapse）与队员阵容只读区
+if (/el-collapse/.test(cardTpl) && cardTpl.includes('队员阵容')) pass('发起面板含任务单预览折叠（el-collapse）与队员阵容区')
+else fail('发起面板缺任务单预览折叠（el-collapse）或队员阵容区')
+// 9.6 会话抽屉占位：conversationSession ref 状态 + 模板 v-if 占位（Task 5 换真组件）
+if (/conversationSession/.test(cardSetup) && /v-if="conversationSession"/.test(cardTpl)) {
+  pass('会话抽屉占位：conversationSession ref 状态 + v-if 占位（Task 5 换真组件）')
+} else {
+  fail('缺会话抽屉占位（conversationSession ref + 模板 v-if）')
+}
 
 console.log(failed ? `\n${failed} 项失败` : '\nTaskBoard 拖拽任务栏全部契约断言通过')
 process.exit(failed ? 1 : 0)

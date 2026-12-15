@@ -6,11 +6,13 @@
   - 队长：卡内显式「👑 队长」徽章标识当前队长，点击队员行转移队长（目标必须在 members 内）
   - 动作：保存（emit save，容器走 saveTaskboard）、导出任务单（buildTaskMd 产出，Blob 下载 +
     剪贴板复制双通道，无队长直接拦截）、删除（ElMessageBox 二次确认后 emit remove，remove RPC 非幂等）
-  - 发起会话（Task 11 真执行，spike 已实测 @opencode/client 2.3.2 接口通过）：点按钮弹面板选
-    目标项目（复用 store 内置项目 + 最近记忆清单，卡上 directory 已填则默认选中）与队长（默认当前
-    leader）→ prompt = 调度指令 + buildTaskMd 任务单 → client.session.create（location.directory）
-    → client.session.prompt（agents 带队长名附件）→ 成功 toast 并跳 /project/detail?directory=；
-    失败 toast 含原因不跳转；发起中按钮 loading 防重复点击
+  - 发起会话（Task 11 真执行 + Task 4 面板重做，spike 已实测 @opencode/client 2.3.2 接口通过）：点按钮弹面板选
+    目标项目（复用 store 内置项目 + 最近记忆清单，卡上 directory 已填则默认选中；选定后 git.branches 只读
+    展示当前分支与分支清单，非 git 仓库 / git 不可用降级灰字不阻塞发起）与队长（默认当前 leader，下拉项带头像
+    与岗位 tag）+ 队员阵容只读区 + 任务单预览折叠（实时反映草稿组装产出）→ prompt = 调度指令 + buildTaskMd
+    任务单 → client.session.create（location.directory）→ client.session.prompt（agents 带队长名附件）→
+    成功 toast + 会话记录落卡（sessions = 既有列表 + 新一条，leaderName 记发起时选定队长）+ 打开会话抽屉占位
+    （Task 5 换真组件）；失败 toast 含原因；发起中按钮 loading 防重复点击
   - directory 字段：目标项目（建卡可不填，发起会话时在面板选定）
 -->
 <script>
@@ -81,9 +83,8 @@ export function buildTaskMd(card) {
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { useRouter } from 'vue-router'
 import AvatarIcon from './AvatarIcon.vue'
-import { getOpencodeClient } from '../../api/client.js'
+import { getOpencodeClient, getAmuiRpc } from '../../api/client.js'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 // matchRole 已在普通块 import（双 script 块共享同一模块作用域，setup 直接复用）
 
@@ -222,11 +223,10 @@ function onRemove() {
     .catch(() => {})
 }
 
-// ===== 发起会话（Task 11 真执行，接口已经 spike 实测：@opencode/client 2.3.2
+// ===== 发起会话（Task 11 真执行 + Task 4 面板重做，接口已经 spike 实测：@opencode/client 2.3.2
 // client.session.create({ title, location: { directory } }) → Session.Info
 // client.session.prompt({ sessionID, text, agents: [{ name }] }) → { id, sessionID, ... }）=====
 
-const router = useRouter()
 const store = useOpenCodeStore()
 
 // 发起中状态：置真期间按钮 loading 禁点，完成（成功或失败）后复位——防重复点击
@@ -242,19 +242,53 @@ const projectsLoading = ref(false)
 // （照 ProjectList.vue 的合并口径：内置在前、记忆补后）
 const projectOptions = ref([])
 
+// 分支信息（Task 4）：目标项目选定后经 git.branches RPC 只读拉取。
+// 失败（非 git 仓库 / git 不可用）置 branchesFailed 展示灰字降级文案，不阻塞发起
+const branchesLoading = ref(false)
+const branchInfo = ref(null) // { directory, current, branches }；current 为空串即 detached HEAD
+const branchesFailed = ref(false)
+
+// 拉分支：RPC 失败不抛出，静默降级（面板其余功能照常可用）
+async function loadBranches(directory) {
+  branchesLoading.value = true
+  branchesFailed.value = false
+  try {
+    const rpc = await getAmuiRpc()
+    branchInfo.value = await rpc.gitBranches(directory)
+  } catch {
+    branchInfo.value = null
+    branchesFailed.value = true
+  } finally {
+    branchesLoading.value = false
+  }
+}
+
+// 选定项目变化 → 重新拉分支；清空选择则复位分支状态
+watch(selectedDirectory, (dir) => {
+  if (dir) loadBranches(dir)
+  else {
+    branchInfo.value = null
+    branchesFailed.value = false
+  }
+})
+
 function directoryName(directory) {
   const normalized = String(directory).replace(/\\/g, '/').replace(/\/+$/, '')
   const segments = normalized.split('/').filter(Boolean)
   return segments.length > 0 ? segments[segments.length - 1] : normalized || directory
 }
 
-// 打开面板：无队长直接拦截（与导出任务单同款前置校验）；有队长则装载选项并给默认值
+// 打开面板：无队长直接拦截（与导出任务单同款前置校验）；有队长则装载选项并给默认值。
+// selectedDirectory 先清空再赋目标值：重开面板且目录未变时也能触发 watch 重新拉分支
 async function onLaunchSession() {
   if (!props.card.leader) {
     ElMessage.error('请先设置队长')
     return
   }
   selectedLeader.value = props.card.leader
+  selectedDirectory.value = ''
+  branchInfo.value = null
+  branchesFailed.value = false
   selectedDirectory.value = props.card.directory || ''
   dialogVisible.value = true
   // 项目清单：store 未加载过则拉一次；失败降级为已加载数据 + 最近记忆（面板仍可用）
@@ -290,9 +324,29 @@ function agentNameOf(id) {
   return row?.name || id
 }
 
-// 确认发起：组 prompt（调度指令 + 任务单）→ 创建会话（directory 为目标项目）→ 发消息
-// （agents 带队长名）→ 成功 toast + 跳项目会话时间线；失败 toast 含原因不跳转；
-// launching 防重复：入口直接 return，finally 复位
+// prompt 全文（调度指令一句 + 任务单主体）：面板「任务单预览」折叠块与发起提交共用同一份产出，
+// 实时反映行内草稿（title/description 合并未保存编辑、队长取面板选定值）；agentDescriptions
+// 仅运行时注入 buildTaskMd（岗位识别），不进 save input、不落盘；
+// 未选队长（理论上不会，打开面板已前置校验）返回空串防 buildTaskMd 抛错
+const promptText = computed(() => {
+  if (!selectedLeader.value) return ''
+  const md = buildTaskMd({
+    ...props.card,
+    title: draftTitle.value.trim(),
+    description: draftDesc.value,
+    leader: selectedLeader.value,
+    agentDescriptions: props.agentDescMap
+  })
+  return `请按下方任务单执行，队长负责拆解调度，队员按各自岗位职责承接子任务。\n\n${md}`
+})
+
+// 会话抽屉（Task 5 换真组件）：发起成功后置 conversationSession 并打开，本任务先留 v-if 占位骨架
+const conversationSession = ref(null)
+const conversationVisible = ref(false)
+
+// 确认发起：组 prompt（promptText computed）→ 创建会话（directory 为目标项目）→ 发消息
+// （agents 带队长名）→ 成功 toast + 会话记录落卡（sessions 合并既有全量列表，leaderName 记发起时
+// 选定队长）+ 打开会话抽屉；失败 toast 含原因；launching 防重复：入口直接 return，finally 复位
 async function onConfirmLaunch() {
   if (launching.value) return
   if (!selectedDirectory.value) {
@@ -305,33 +359,37 @@ async function onConfirmLaunch() {
   }
   launching.value = true
   try {
-    // prompt = 调度指令一句 + 任务单主体（buildTaskMd 复用导出链路的产出；
-    // title/description 合并行内草稿，未保存的编辑也能带上）；agentDescriptions 仅运行时注入不落盘
-    const md = buildTaskMd({
-      ...props.card,
-      title: draftTitle.value.trim(),
-      description: draftDesc.value,
-      leader: selectedLeader.value,
-      agentDescriptions: props.agentDescMap
-    })
-    const promptText = `请按下方任务单执行，队长负责拆解调度，队员按各自岗位职责承接子任务。\n\n${md}`
     const client = await getOpencodeClient()
+    // 会话标题（任务卡记录与会话保持一致）：行内草稿优先，未保存的编辑也能带上
+    const title = `任务：${draftTitle.value.trim() || props.card.title || '未命名任务'}`
     // 创建会话：directory 指定目标项目（spike 实测返回 { id, title, location, ... }）
     const created = await client.session.create({
-      title: `任务：${draftTitle.value.trim() || props.card.title || '未命名任务'}`,
+      title,
       location: { directory: selectedDirectory.value }
     })
     if (!created?.id) throw new Error('会话创建返回缺少 id')
     // 发消息：异步流式，请求被接受（拿到返回）即视为发起成功，不等 agent 跑完、不中断执行
     await client.session.prompt({
       sessionID: created.id,
-      text: promptText,
+      text: promptText.value,
       agents: [{ name: agentNameOf(selectedLeader.value) }]
     })
-    ElMessage.success('会话已发起，正在跳转项目会话页')
+    // 落卡会话记录：sessions = 既有列表全量 + 新一条（save 对 sessions 是「显式传入才覆盖」语义，
+    // 只传新一条会清掉既有记录）；leaderName 记发起面板选定的队长，后续续聊走这个人
+    const record = {
+      sessionID: created.id,
+      title,
+      directory: selectedDirectory.value,
+      leaderName: selectedLeader.value,
+      createdAt: Date.now(),
+      lastMessageAt: Date.now()
+    }
+    const sessions = [...(props.card.sessions || []), record]
+    ElMessage.success('会话已发起，会话记录已登记到任务卡')
     dialogVisible.value = false
-    // 跳既有项目会话页：该页以 directory 定位（无 sessionId 高亮参数）
-    router.push({ path: '/project/detail', query: { directory: selectedDirectory.value } })
+    conversationSession.value = record
+    conversationVisible.value = true
+    emit('save', buildInput({ sessions }), props.card)
   } catch (e) {
     ElMessage.error('发起会话失败: ' + (e.message || e))
   } finally {
@@ -389,11 +447,12 @@ async function onConfirmLaunch() {
       <el-button class="remove-btn" text type="danger" size="small" @click="onRemove">删除</el-button>
     </div>
 
-    <!-- 发起会话面板：选目标项目（卡上已填则默认选中）+ 选队长（默认当前 leader） -->
+    <!-- 发起会话面板：选目标项目（选定后只读展示分支）+ 选队长（默认当前 leader，带头像岗位）
+         + 队员阵容只读区 + 任务单预览折叠（实时反映草稿） -->
     <el-dialog
       v-model="dialogVisible"
       title="发起 OpenCode 会话"
-      width="420px"
+      width="560px"
       :close-on-click-modal="!launching"
     >
       <div class="launch-form">
@@ -418,18 +477,81 @@ async function onConfirmLaunch() {
             暂无项目记录，可先在「项目管理」页记住项目
           </div>
         </div>
+
+        <!-- 分支信息区：选定项目后只读展示；读取失败降级灰字（非 git 仓库 / git 不可用），不阻塞发起 -->
+        <div class="launch-field">
+          <span class="launch-label">分支信息</span>
+          <div v-if="branchesLoading" class="launch-hint">分支读取中…</div>
+          <template v-else-if="branchInfo">
+            <div class="branch-current">
+              <span class="branch-current-label">当前分支</span>
+              <el-tag size="small">{{ branchInfo.current || '（detached HEAD）' }}</el-tag>
+            </div>
+            <div class="branch-chips">
+              <el-tag
+                v-for="b in branchInfo.branches"
+                :key="b"
+                size="small"
+                effect="plain"
+                :type="b === branchInfo.current ? 'primary' : 'info'"
+              >{{ b }}</el-tag>
+            </div>
+          </template>
+          <div v-else-if="branchesFailed" class="launch-hint">分支信息不可用（非 git 仓库或 git 不可用）</div>
+          <div v-else class="launch-hint">选定项目后自动读取分支</div>
+        </div>
+
         <div class="launch-field">
           <span class="launch-label">队长</span>
           <el-select v-model="selectedLeader" class="launch-select" :disabled="launching">
-            <el-option v-for="name in leaderOptions" :key="name" :label="name" :value="name" />
+            <!-- 下拉项：头像（岗位配色）+ 名字 + 岗位 tag，写法对齐卡上 member-row -->
+            <el-option v-for="name in leaderOptions" :key="name" :label="name" :value="name">
+              <div class="leader-option">
+                <AvatarIcon :role-key="roleKeyOf(name)" :agent-name="name" :size="24" />
+                <span class="leader-option-name">{{ name }}</span>
+                <el-tag v-if="roleNameOf(name)" size="small" effect="plain">{{ roleNameOf(name) }}</el-tag>
+              </div>
+            </el-option>
           </el-select>
           <div class="launch-hint">队长负责拆解调度，队员按岗位承接；prompt 为任务单全文</div>
         </div>
+
+        <!-- 队员阵容：只读展示（增减队员在卡上槽位区操作），队长随面板选定值高亮 -->
+        <div class="launch-field">
+          <span class="launch-label">队员阵容</span>
+          <div v-if="card.members && card.members.length" class="crew-chips">
+            <div v-for="name in card.members" :key="name" class="crew-chip">
+              <AvatarIcon :role-key="roleKeyOf(name)" :agent-name="name" :size="22" />
+              <span class="crew-chip-name">{{ name }}</span>
+              <el-tag v-if="roleNameOf(name)" size="small" effect="plain">{{ roleNameOf(name) }}</el-tag>
+              <span v-if="name === selectedLeader" class="leader-badge">👑 队长</span>
+            </div>
+          </div>
+          <div v-else class="launch-hint">暂无队员</div>
+        </div>
+
+        <!-- 任务单预览：折叠块，内容为 promptText 组装产出（与发起提交同一份），实时反映草稿 -->
+        <el-collapse class="task-preview">
+          <el-collapse-item title="任务单预览（prompt 全文）" name="preview">
+            <pre class="task-preview-body">{{ promptText }}</pre>
+          </el-collapse-item>
+        </el-collapse>
       </div>
       <template #footer>
         <el-button :disabled="launching" @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="launching" @click="onConfirmLaunch">发起</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 会话抽屉占位（Task 5 换真组件）：发起成功后打开，先展示落卡的会话记录摘要 -->
+    <el-dialog v-model="conversationVisible" title="会话记录" width="560px">
+      <div v-if="conversationSession" class="conversation-placeholder">
+        <p class="conversation-title">{{ conversationSession.title }}</p>
+        <p class="conversation-meta">
+          队长：{{ conversationSession.leaderName }} · 项目：{{ directoryName(conversationSession.directory) }}
+        </p>
+        <p class="conversation-hint">会话详情抽屉将在后续版本提供</p>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -565,5 +687,105 @@ async function onConfirmLaunch() {
   font-size: 12px;
   color: var(--el-text-color-placeholder);
   line-height: 1.4;
+}
+
+/* 分支信息区：当前分支行 + 分支 chips；chips 超出限高滚动（分支多的仓库不撑爆面板） */
+.branch-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.branch-current-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.branch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 96px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+/* 队长下拉项：头像 + 名字 + 岗位 tag 横排（对齐卡上 member-row 的排布习惯） */
+.leader-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.leader-option-name {
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+}
+
+/* 队员阵容只读 chips：不可点（增减队员在卡上槽位区操作），队长随面板选定值高亮 */
+.crew-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.crew-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+}
+
+.crew-chip-name {
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+}
+
+/* 任务单预览折叠块：内容区等宽字体 + 限高滚动（任务单长了不撑爆面板） */
+.task-preview-body {
+  margin: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px;
+  font-size: 12px;
+  font-family: var(--el-font-family, monospace);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-lighter);
+  border-radius: 6px;
+}
+
+/* 会话抽屉占位（Task 5 换真组件）：居中摘要信息 */
+.conversation-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  text-align: center;
+}
+
+.conversation-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.conversation-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.conversation-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
 }
 </style>

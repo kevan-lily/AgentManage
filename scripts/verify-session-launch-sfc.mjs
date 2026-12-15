@@ -1,15 +1,18 @@
 // Task 11 发起会话验证：照抄 scripts/verify-taskboard-sfc.mjs（compiler-sfc 解析 + 文本断言）
-// 断言八类契约（Task 11「真执行」按钮全部落在 TaskCard.vue）：
+// 断言八类契约（Task 11「真执行」按钮全部落在 TaskCard.vue；Task 4 面板重做后契约同步更新）：
 //   1. TaskCard.vue 编译零错误（parse / compileScript / compileTemplate 三道全过）
 //   2. 「发起会话」按钮存在且默认启用（不做隐藏开关；spike 已实测通过）
 //   3. 选目标项目交互：打开面板时拉取项目清单（store.loadProjects / rememberedProjects / projects
 //      三来源至少其一），且卡上 directory 已填时作为默认选中
 //   4. 选队长交互：队长选择默认当前卡 leader（不强制重选）
-//   5. prompt 组装复用 buildTaskMd 产出做主体，且前置一句调度指令（含「队长」调度语义）
+//   5. prompt 组装复用 buildTaskMd 产出做主体，且前置一句调度指令（含「队长」调度语义）；
+//      Task 4 起组装抽入 promptText computed（面板「任务单预览」折叠块与发起提交共用同一份产出），
+//      断言改为检查 promptText computed 块内的 buildTaskMd 调用与调度指令、发起链路提交 promptText.value
 //   6. 真执行链路：client.session.create 传 location.directory（会话目标目录）；
 //      client.session.prompt 传 sessionID + text + agents（agent 名与 id 映射自 agents 清单）
-//   7. 结果路径：成功 toast + 跳转 /project/detail 且带 directory 参数；失败 catch 后 toast 含
-//      原因（e.message）且不跳转
+//   7. 结果路径（Task 4 起）：成功后不再跳 /project/detail（跳转已删），改为 toast + 会话记录落卡
+//      （sessions 合并既有 props.card.sessions 全量列表、leaderName 记面板选定队长）+ 打开会话抽屉
+//      （conversationSession 占位，Task 5 换真组件）；失败 catch 后 toast 含原因（e.message）
 //   8. 防重复点击：发起中状态（launching）置真期间按钮 disabled，完成后复位
 import { readFileSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
@@ -93,18 +96,26 @@ if (/(默认.*leader|leader.*默认|selectedLeader\.value = )/.test(setupText)) 
   fail('队长选择未默认当前卡 leader')
 }
 
-// ---------- 5. prompt 复用 buildTaskMd + 调度指令 ----------
-// 提取 onConfirmLaunch 函数体（确认发起的真实执行链路），buildTaskMd 调用必须发生在该链路内
+// ---------- 5. prompt 复用 buildTaskMd + 调度指令（Task 4 起组装抽入 promptText computed） ----------
+// 提取 onConfirmLaunch 函数体（确认发起的真实执行链路）与 promptText computed 定义块
 const launchBody = extractFnBody(setupText, 'onConfirmLaunch')
-if (launchBody && /buildTaskMd\(/.test(launchBody)) {
-  pass('发起会话链路内复用 buildTaskMd 产出任务单主体')
+const promptIdx = setupText.indexOf('const promptText = computed(')
+const launchIdx = setupText.indexOf('async function onConfirmLaunch')
+const promptBlock = promptIdx !== -1 && launchIdx > promptIdx ? setupText.slice(promptIdx, launchIdx) : ''
+if (promptBlock && promptBlock.includes('buildTaskMd(')) {
+  pass('promptText computed 内复用 buildTaskMd 产出任务单主体（预览与提交共用）')
 } else {
-  fail('发起会话链路内未复用 buildTaskMd')
+  fail('promptText computed 未复用 buildTaskMd（任务单主体必须走既有产出）')
 }
-if (launchBody && /调度/.test(launchBody)) {
+if (promptBlock && /调度/.test(promptBlock)) {
   pass('prompt 前置调度指令（含「调度」语义文案）')
 } else {
   fail('prompt 缺少调度指令前缀')
+}
+if (launchBody && /promptText\.value/.test(launchBody)) {
+  pass('发起链路提交 promptText.value（与面板预览同一份产出，实时反映草稿）')
+} else {
+  fail('发起链路未提交 promptText.value（预览与提交必须是同一份组装产出）')
 }
 
 // ---------- 6. 真执行链路 ----------
@@ -125,11 +136,21 @@ if (/session\.prompt/.test(setupText) && /sessionID/.test(setupText) && /text:/.
   fail('session.prompt 缺 sessionID/text/agents（agents 形状须为 [{ name }]）')
 }
 
-// ---------- 7. 结果路径 ----------
+// ---------- 7. 结果路径（Task 4 起：成功不跳项目页，改 toast + 会话记录落卡 + 会话抽屉） ----------
 if (routerPushText(setupText)) {
-  pass('成功后跳转 /project/detail 并带 directory 参数')
+  fail('发起成功仍跳 /project/detail（Task 4 已删除跳转，改 toast + 会话抽屉）')
 } else {
-  fail('成功路径未跳转 /project/detail?directory=')
+  pass('发起成功不再跳项目页（Task 4 契约：无 /project/detail 跳转）')
+}
+if (/props\.card\.sessions/.test(setupText) && /leaderName:\s*selectedLeader\.value/.test(setupText)) {
+  pass('发起成功会话记录落卡（sessions 合并既有列表全量，leaderName 记面板选定队长）')
+} else {
+  fail('发起成功缺会话记录落卡（须合并 props.card.sessions 全量列表，leaderName 取 selectedLeader）')
+}
+if (/conversationSession/.test(setupText)) {
+  pass('发起成功打开会话抽屉（conversationSession 占位，Task 5 换真组件）')
+} else {
+  fail('发起成功缺会话抽屉打开（conversationSession）')
 }
 if (/catch/.test(setupText) && /e\.message|err\.message|error\.message/.test(setupText)) {
   pass('失败 catch 后 toast 含原因（e.message）')

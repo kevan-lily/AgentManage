@@ -109,6 +109,8 @@ export async function getAmuiRpc() {
     // 新建/更新任务卡：{ id?, title, description, leader, members, directory? } → { card }；无 id 新建、有 id 更新（保留 createdAt），directory 显式传入才覆盖
     taskboardSave: (input) => amuiCall('taskboard.save', input),
     // 删除任务卡：{ id } → { ok }；目标不存在时插件侧抛错（非幂等），前端按失败提示处理
-    taskboardRemove: (id) => amuiCall('taskboard.remove', { id })
+    taskboardRemove: (id) => amuiCall('taskboard.remove', { id }),
+    // 列 git 仓库分支：{ directory } → { directory, current, branches }；非 git 目录 / git 不可用由插件侧抛错（前端降级处理）
+    gitBranches: (directory) => amuiCall('git.branches', { directory })
   }
 }
