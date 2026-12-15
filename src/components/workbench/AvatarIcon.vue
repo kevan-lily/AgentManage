@@ -209,6 +209,39 @@ const AVATARS = {
       `
     }
   },
+  // 首席技术官：头顶皇冠 + 西装领带
+  cto: {
+    label: '首席技术官',
+    body(c) {
+      return baseBody(c) + `
+        <!-- 皇冠：底座横条 + 三尖峰 + 尖顶圆珠 -->
+        <path d="M31 22 L31 12 L40 18.5 L48 8 L56 18.5 L65 12 L65 22 Z" fill="${c}"/>
+        <rect x="30" y="21" width="36" height="4" rx="2" fill="${c}"/>
+        <circle cx="48" cy="6.5" r="2.2" fill="${c}"/>
+        <!-- 西装领口两笔 + 金色领带（结 + 带身） -->
+        <path d="M41 62 L48 70 L55 62" fill="none" stroke="#455A64" stroke-width="2.5"/>
+        <path d="M48 66 L51.5 70.5 L48 75 L44.5 70.5 Z" fill="${c}"/>
+        <path d="M48 75 L52 79 L48 89 L44 79 Z" fill="${c}"/>
+      `
+    }
+  },
+  // 架构师：斜背图筒 + 胸前建筑蓝图
+  architect: {
+    label: '架构师',
+    body(c) {
+      return baseBody(c) + `
+        <!-- 图筒：斜背右肩的白色卷筒 + 岗位色端盖 -->
+        <g transform="rotate(24 74 70)">
+          <rect x="69.5" y="52" width="9" height="34" rx="4.5" fill="#ECEFF1"/>
+          <ellipse cx="74" cy="53" rx="4.5" ry="2.2" fill="${c}"/>
+        </g>
+        <!-- 蓝图：浅蓝图纸 + 白色房子立面轮廓 + 左侧岗位色装订边 -->
+        <rect x="33" y="69" width="27" height="19" rx="1.5" fill="#B3E5FC"/>
+        <rect x="33" y="69" width="2.5" height="19" fill="${c}"/>
+        <path d="M41 85 L41 78.5 L46.5 74 L52 78.5 L52 85 Z" fill="none" stroke="#FFFFFF" stroke-width="1.8"/>
+      `
+    }
+  },
   // default：roleKey 未命中（含空串）时的通用队员形象——光头 + 呆毛，无岗位特征
   default: {
     label: '队员',

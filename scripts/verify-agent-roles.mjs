@@ -135,6 +135,17 @@ check("matchRole('乱写的') 返回 null", () => {
   assert.equal(matchRole('乱写的'), null)
 })
 
+check('description 内嵌其它岗位名时按开头前缀优先命中（防误匹配）', () => {
+  // 真实场景：测试工程师 description 里提到「（后端/前端工程师）」，数组顺序 frontend 在 tester 前，
+  // 全文 includes 会误命中 frontend；正确语义是开头「岗位名：」前缀优先
+  const desc = '测试工程师：负责研发交付的验证把关——代码编译验证与功能接口验证；主要与研发 agent（后端/前端工程师）交互。'
+  assert.equal(matchRole(desc)?.name, '测试工程师', '应命中测试工程师而非排在前面的前端工程师')
+})
+
+check('无前缀但正文含岗位名时退回全文匹配（兼容旧数据）', () => {
+  assert.equal(matchRole('他的产出由文档工程师负责评审')?.name, '文档工程师')
+})
+
 check('每个岗位的 description 能被 matchRole 命中自身', () => {
   for (const r of AGENT_ROLES) {
     assert.equal(matchRole(r.frontmatter.description), r, `「${r.name}」的 description 应命中自身`)
