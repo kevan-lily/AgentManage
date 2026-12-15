@@ -4,12 +4,15 @@
   - 数据链：挂载即 loadTaskboard 拉取（操作驱动刷新、不轮询）；保存/删除后 store 内部重拉保持快照一致
   - 拖拽接收在 TaskCard 槽位区内（本容器不接 drop）；agents props 用于岗位识别、头像配色
     与发起会话的 agent id→name 映射（透传给 TaskCard）
-  - 新建：push 本地无 id 空卡（标题默认「新任务」），保存成功后由 saveTaskboard 返回正式卡并移除占位
+  - 新建：push 本地无 id 空卡（标题默认「新任务」；工位清单里有最高管理员时默认他当队长），
+    保存成功后由 saveTaskboard 返回正式卡并移除占位
 -->
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import TaskCard from './TaskCard.vue'
+// crownVisible：最高管理员判定纯函数（AvatarIcon 非 setup 块导出，与皇冠徽章/队长标注同一口径）
+import { crownVisible } from './AvatarIcon.vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
 // agents：工位卡片墙同款清单（WorkbenchPage 传入 mergeAgentView 行，{ id, description, ... }），
@@ -40,9 +43,19 @@ const unsavedCards = ref([])
 // 占位卡 key 稳定不变，组件不销毁重建，未保存草稿不丢失（uid 为纯前端标识，不进 save RPC 入参）
 let unsavedUidSeq = 0
 
-// 新建任务卡：空卡标题默认「新任务」、队长与队员为空，尚未落盘（保存时校验 title 非空）
+// 新建任务卡：空卡标题默认「新任务」，尚未落盘（保存时校验 title 非空）
+// 默认带队：工位 agent 清单（props.agents）里存在最高管理员（id 命中 crownVisible 口径）
+// 时，新卡默认拉他当队长并进队员列；清单里没有他则保持空值，不硬编码不存在的名字
 function onCreate() {
-  unsavedCards.value.push({ id: null, uid: ++unsavedUidSeq, title: '新任务', description: '', leader: '', members: [] })
+  const topAdmin = props.agents.find((a) => crownVisible(a.id))?.id ?? ''
+  unsavedCards.value.push({
+    id: null,
+    uid: ++unsavedUidSeq,
+    title: '新任务',
+    description: '',
+    leader: topAdmin,
+    members: topAdmin ? [topAdmin] : []
+  })
 }
 
 // 保存任务卡中转：无 id 新建 / 有 id 更新；成功后清掉对应本地占位卡

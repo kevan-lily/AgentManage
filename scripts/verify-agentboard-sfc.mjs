@@ -228,7 +228,23 @@ if (/loadIntoEditor\s*\(/.test(setupSrc) && /onSelectAgent\s*\(|openCard\s*\(/.t
 if (/emit\(\s*['"]create['"]\s*\)/.test(setupSrc) || /['"]create['"]/.test(tplSrc)) pass('新建按钮占位 emit create（Task 8 接手）')
 else fail('新建按钮未占位 emit create')
 
-// ---------- 8. matchRole 真模块行为（徽章判定的上游语义） ----------
+// ---------- 8. 2026-12-15 换版 UI 新契约：详情抽屉 / 岗位编辑 / 未设岗折叠 ----------
+if (/el-drawer/.test(tplSrc)) pass('换版断言：详情/编辑走 el-drawer 大抽屉（替代被挤压的右栏编辑区）')
+else fail('模板缺少 el-drawer（换版 UI 抽屉缺失）')
+if (!/right-editor/.test(tplSrc)) pass('换版断言：旧右栏编辑区已移除（right-editor 不再存在）')
+else fail('旧右栏编辑区 right-editor 仍存在（换版未完成）')
+if (/岗位/.test(tplSrc) && /onRoleChange/.test(setupSrc)) pass('岗位编辑：表单含岗位选择并接线 onRoleChange（岗位可编辑）')
+else fail('岗位编辑缺失（岗位下拉或 onRoleChange 未接线）')
+if (/applyRolePrompt/.test(setupSrc)) pass('岗位编辑：应用岗位提示词模板（applyRolePrompt）已接线')
+else fail('应用岗位提示词模板缺失')
+if (/AGENT_ROLES/.test(setupSrc)) pass('岗位编辑：复用 AGENT_ROLES 岗位模板常量')
+else fail('未复用 AGENT_ROLES（岗位选项应来自岗位模板常量）')
+if (/showUnassigned/.test(setupSrc) && /visibleCards/.test(setupSrc)) pass('未设岗折叠：showUnassigned + visibleCards 过滤逻辑存在')
+else fail('未设岗折叠逻辑缺失（showUnassigned / visibleCards）')
+if (/matchRole\(row\.description\)/.test(setupSrc)) pass('未设岗折叠：按 matchRole 过滤未设岗行')
+else fail('未设岗过滤未走 matchRole')
+
+// ---------- 9. matchRole 真模块行为（徽章判定的上游语义） ----------
 if (typeof matchRole('测试工程师：负责质量保障') === 'object' && matchRole('测试工程师：负责质量保障')?.name === '测试工程师') {
   pass('matchRole 岗位名命中返回岗位对象')
 } else {

@@ -1,6 +1,6 @@
 <!--
   BriefingCard：每日 Agent 简报卡（设计文档 5.1）
-  - 态势行：任务总数 / 运行中 / 完成 / 失败 / 总花费 / 总 token（失败 > 0 显示红色）
+  - 态势行：任务总数 / 运行中 / 完成 / 失败（失败 > 0 显示红色）
   - 时间范围切换：今日 / 近 7 天（el-radio-group，默认今日）
   - 员工明细行：卡通头像 + 名字 + 岗位徽章 + 任务数 + 一句话总结 + 失败标记，行点击展开
   - 展开任务清单：复用 SessionTimeline 的会话卡片样式，点击卡片开 SessionMessagesDialog
@@ -13,20 +13,13 @@
 -->
 <script>
 // ===== 聚合纯函数（零依赖，从非 setup 块导出：校验脚本把本块源码写入临时 mjs 直接 import，
-// 因此本块禁止 import 任何模块，tokens 求和与本地日期逻辑在此自包含实现）=====
+// 因此本块禁止 import 任何模块，本地日期逻辑在此自包含实现）=====
 
 // 未指派分组名：session.agent 为 undefined/null/空串的会话全部归入该组
 export const UNASSIGNED = '未指派'
 
 // 最高管理员：置顶排序（与工位卡/任务栏的展示层硬编码口径一致）
 const TOP_ADMIN = 'lizhengkai_skill'
-
-// session token 总量：与 utils/usageAgg.js 的 sessionTotalTokens 同口径（输入+输出+推理+缓存读写，缺失按 0）
-function tokensOf(s) {
-  const t = s?.tokens
-  if (!t) return 0
-  return (t.input || 0) + (t.output || 0) + (t.reasoning || 0) + (t.cache?.read || 0) + (t.cache?.write || 0)
-}
 
 // 某时刻所在本机时区自然日的零点毫秒值（时区感知，防 UTC 跨日错位）
 function startOfLocalDay(ts) {
@@ -39,7 +32,7 @@ function startOfLocalDay(ts) {
  * 按员工（agent）聚合会话列表。
  * @param {Array} sessions session.list 返回的会话数组
  * @param {number} rangeDays 时间范围：1=仅本机时区当日；其余=近 N 天（含今日）
- * @returns {Array<{agent, count, failed, latestTitle, totalCost, totalTokens, latestTs, sessions}>}
+ * @returns {Array<{agent, count, failed, latestTitle, latestTs, sessions}>}
  *   排序：lizhengkai_skill 置顶，其余按最近活跃倒序（同时间按任务数降序、名字升序）；
  *   组内 sessions 按创建时间倒序；缺 time.created 的会话直接过滤。
  */
@@ -53,13 +46,11 @@ export function aggregateByAgent(sessions, rangeDays) {
     const name = typeof s.agent === 'string' && s.agent.trim() !== '' ? s.agent : UNASSIGNED
     let g = groups.get(name)
     if (!g) {
-      g = { agent: name, count: 0, failed: 0, latestTitle: '', totalCost: 0, totalTokens: 0, latestTs: 0, sessions: [] }
+      g = { agent: name, count: 0, failed: 0, latestTitle: '', latestTs: 0, sessions: [] }
       groups.set(name, g)
     }
     g.count++
     if (s.outcome === 'failed') g.failed++
-    g.totalCost += typeof s.cost === 'number' && Number.isFinite(s.cost) ? s.cost : 0
-    g.totalTokens += tokensOf(s)
     if (created > g.latestTs) {
       g.latestTs = created
       g.latestTitle = s.title || ''
@@ -111,7 +102,7 @@ const loadError = ref('') // 加载失败提示（失败时展示旧值清空后
 // 聚合：aggregateByAgent 来自普通 <script> 块（双块合并同一模块作用域，setup 直接可用）
 const grouped = computed(() => aggregateByAgent(allSessions.value, rangeDays.value))
 
-// 态势行：总数 / 运行中（全局实时数，session.active 口径）/ 完成 / 失败 / 花费 / token
+// 态势行：总数 / 运行中（全局实时数，session.active 口径）/ 完成 / 失败
 const stats = computed(() => {
   let done = 0
   for (const g of grouped.value) for (const s of g.sessions) if (s.outcome === 'succeeded') done++
@@ -119,9 +110,7 @@ const stats = computed(() => {
     total: grouped.value.reduce((sum, g) => sum + g.count, 0),
     running: usageStore.activeSessionCount,
     done,
-    failed: grouped.value.reduce((sum, g) => sum + g.failed, 0),
-    cost: grouped.value.reduce((sum, g) => sum + g.totalCost, 0),
-    tokens: grouped.value.reduce((sum, g) => sum + g.totalTokens, 0)
+    failed: grouped.value.reduce((sum, g) => sum + g.failed, 0)
   }
 })
 
@@ -177,14 +166,6 @@ function summaryOf(g) {
   const rangeWord = rangeDays.value === 1 ? '今日' : '近 7 天'
   const base = `${rangeWord} ${g.count} 个任务，最近：${g.latestTitle || '（无标题）'}`
   return g.failed > 0 ? `${base}，失败 ${g.failed} 个` : base
-}
-
-// token 数量短格式（态势行用）：K/M 缩写
-function shortTokens(n) {
-  if (!Number.isFinite(n)) return '0'
-  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`
-  return String(n)
 }
 
 // 相对时间展示（与 SessionTimeline 同语义；缺失/无效返回 '-'，未来时间兜底「刚刚」）
@@ -279,14 +260,6 @@ function outcomeTag(s) {
         <div class="stat">
           <span class="stat-num" :class="{ danger: stats.failed > 0 }">{{ stats.failed }}</span>
           <span class="stat-label">失败</span>
-        </div>
-        <div class="stat">
-          <span class="stat-num">${{ stats.cost.toFixed(4) }}</span>
-          <span class="stat-label">总花费</span>
-        </div>
-        <div class="stat">
-          <span class="stat-num">{{ shortTokens(stats.tokens) }}</span>
-          <span class="stat-label">总 token</span>
         </div>
       </div>
 

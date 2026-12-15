@@ -2,7 +2,7 @@
 // 与 scripts/verify-dashboard-sfc.mjs 的模板绑定对照 + 负向自检模式
 // 断言五类契约：
 //   1. aggregateByAgent 纯函数（非 setup 块导出）：按 agent 分组计数、未指派归组、rangeDays=1 当日过滤、
-//      totalCost/totalTokens 数值累加（缺失按 0）、failed 计数、latestTitle、排序、空输入
+//      failed 计数、latestTitle、排序、空输入
 //   2. compileScript / compileTemplate 零错误
 //   3. expose refresh（defineExpose）
 //   4. 模板含 el-radio-group / SessionMessagesDialog / AvatarIcon 及正确 import 路径
@@ -92,22 +92,20 @@ if (mod && typeof mod.aggregateByAgent === 'function') {
   const todayTs = startMs + Math.max(1, Math.floor((now - startMs) / 2)) // 今日零点与现在的中点，必在当日
   const ago6 = todayTs - 6 * DAY   // 近 7 天内（今日外）
   const ago8 = todayTs - 8 * DAY   // 近 7 天外
-  // 会话样本构造器：extra 缺省时不带 cost/tokens/outcome（测缺失字段按 0）
+  // 会话样本构造器：extra 缺省时不带 outcome（测缺失字段不计失败）
   const mk = (id, agent, created, extra = {}) => ({
     id,
     title: `t-${id}`,
     agent,
     time: { created, updated: created },
-    ...(extra.cost !== undefined ? { cost: extra.cost } : {}),
-    ...(extra.tokens ? { tokens: extra.tokens } : {}),
     ...(extra.outcome ? { outcome: extra.outcome } : {}),
     ...(extra.model ? { model: extra.model } : {})
   })
   const sessions = [
-    mk('s1', 'agentA', todayTs, { cost: 1.5, tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 10, write: 0 } }, outcome: 'succeeded', model: { id: 'auto', providerID: 'llmproxy' } }),
-    mk('s2', 'agentA', ago6, { cost: 0.5, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }, outcome: 'failed' }),
-    mk('s3', 'agentB', todayTs), // 无 cost/tokens/outcome → 按 0
-    mk('s4', '', ago6, { cost: 2 }),            // 空串 → 未指派
+    mk('s1', 'agentA', todayTs, { outcome: 'succeeded', model: { id: 'auto', providerID: 'llmproxy' } }),
+    mk('s2', 'agentA', ago6, { outcome: 'failed' }),
+    mk('s3', 'agentB', todayTs), // 无 outcome → 不计失败
+    mk('s4', '', ago6),                         // 空串 → 未指派
     mk('s5', undefined, ago6, { outcome: 'succeeded' }), // undefined → 未指派
     mk('s6', null, ago8),                        // null → 未指派，且 8 天前（7 天范围外）
     mk('s7', 'lizhengkai_skill', ago6)           // 最高管理员置顶排序样本
@@ -141,17 +139,6 @@ if (mod && typeof mod.aggregateByAgent === 'function') {
   const bad = aggregateByAgent([{ id: 'x', title: 'x', agent: 'a', time: {} }], 1)
   assert(bad.length === 0, '缺 time.created 的 session 被过滤不崩溃')
 
-  // 3d. totalCost 数值累加（缺失按 0）：agentA 7 天 = 1.5 + 0.5 = 2；agentB = 0
-  assert(byName['agentA']?.totalCost === 2, `agentA totalCost 累加 2（实际 ${byName['agentA']?.totalCost}）`)
-  assert(byName['agentB']?.totalCost === 0, `agentB 缺 cost 字段按 0（实际 ${byName['agentB']?.totalCost}）`)
-  assert(byName['未指派']?.totalCost === 2, `未指派 totalCost 累加 2（实际 ${byName['未指派']?.totalCost}）`)
-  assert(typeof byName['agentB']?.totalCost === 'number', 'totalCost 是数值类型')
-
-  // 3e. totalTokens 数值累加（input+output+reasoning+cache.read+cache.write 口径，缺失按 0）
-  // agentA：s1 = 100+50+0+10+0 = 160，s2 = 10+5+0+0+0 = 15，合计 175
-  assert(byName['agentA']?.totalTokens === 175, `agentA totalTokens 累加 175（实际 ${byName['agentA']?.totalTokens}）`)
-  assert(byName['agentB']?.totalTokens === 0, `agentB 缺 tokens 字段按 0（实际 ${byName['agentB']?.totalTokens}）`)
-
   // 3f. failed 计数（outcome === 'failed'）与 latestTitle（组内最近会话标题）
   assert(byName['agentA']?.failed === 1, `agentA failed 计数 1（实际 ${byName['agentA']?.failed}）`)
   assert(byName['agentB']?.failed === 0, `agentB failed 计数 0（实际 ${byName['agentB']?.failed}）`)
@@ -174,9 +161,9 @@ if (mod && typeof mod.aggregateByAgent === 'function') {
   assert(aSessions.length === 2, `agentA 组 sessions 长度 2（实际 ${aSessions.length}）`)
   assert(aSessions[0]?.id === 's1', `组内 sessions 按时间倒序（首条 ${aSessions[0]?.id}）`)
   const structOk = all.every((g) =>
-    ['agent', 'count', 'failed', 'latestTitle', 'totalCost', 'totalTokens', 'sessions'].every((k) => k in g)
+    ['agent', 'count', 'failed', 'latestTitle', 'sessions'].every((k) => k in g)
   )
-  assert(structOk, '每条输出含全部 7 个契约字段')
+  assert(structOk, '每条输出含全部 5 个契约字段')
 
   // 3i. 空数组输入 → 空输出
   assert(aggregateByAgent([], 1).length === 0 && aggregateByAgent([], 7).length === 0, '空数组输入输出空数组')
@@ -234,6 +221,9 @@ assert(/import\s*\{[^}]*matchRole[^}]*\}\s*from\s+'\.\.\/\.\.\/constants\/agentR
   "import 路径正确: matchRole from '../../constants/agentRoles.js'")
 assert(/matchRole\s*\(/.test(setupSrc), 'matchRole 在组件内被实际调用（岗位徽章）')
 assert(/loadProjectSessions/.test(setupSrc), '组件复用 store 的 loadProjectSessions 数据链')
+// 态势行已下线「总花费」「总 token」两个 stat（2026-12 简报瘦身），防文案与消费方回潮
+assert(!templateSrc.includes('总花费') && !templateSrc.includes('总 token'), '态势行不含「总花费」「总 token」文案（防回归）')
+assert(!/\bshortTokens\b/.test(setupSrc) && !/stats\.(cost|tokens)\b/.test(setupSrc), 'setup 不再有 stats.cost/stats.tokens/shortTokens 消费（防回归）')
 
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）

@@ -1,52 +1,24 @@
 <template>
   <div class="daily-notes">
-    <!-- 统计卡片 -->
-    <el-row :gutter="16" class="stats-cards">
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%)">
-            <el-icon><Document /></el-icon>
-          </div>
-          <div class="stat-info">
-            <div class="stat-value">{{ sortedNotes.length }}</div>
-            <div class="stat-label">总笔记数</div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%)">
-            <el-icon><ChatLineSquare /></el-icon>
-          </div>
-          <div class="stat-info">
-            <div class="stat-value">{{ totalWords }}</div>
-            <div class="stat-label">总字数</div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%)">
-            <el-icon><Calendar /></el-icon>
-          </div>
-          <div class="stat-info">
-            <div class="stat-value">{{ thisMonthCount }}</div>
-            <div class="stat-label">本月笔记</div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%)">
-            <el-icon><TrendCharts /></el-icon>
-          </div>
-          <div class="stat-info">
-            <div class="stat-value">{{ recentDaysCount }}</div>
-            <div class="stat-label">近7天</div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <!-- 紧凑统计条：一行四组数字+标签（去掉大图标渐变卡，风格对齐 BriefingCard stats-row） -->
+    <div class="stats-row">
+      <div class="stat">
+        <span class="stat-num">{{ sortedNotes.length }}</span>
+        <span class="stat-label">总笔记数</span>
+      </div>
+      <div class="stat">
+        <span class="stat-num" :class="{ success: todayLogged }">{{ todayLogged ? '✓' : '—' }}</span>
+        <span class="stat-label">今日已记</span>
+      </div>
+      <div class="stat">
+        <span class="stat-num">{{ thisMonthCount }}</span>
+        <span class="stat-label">本月笔记</span>
+      </div>
+      <div class="stat">
+        <span class="stat-num">{{ recentDaysCount }}</span>
+        <span class="stat-label">近7天</span>
+      </div>
+    </div>
 
     <el-card shadow="never" class="main-card" v-loading="loading">
       <template #header>
@@ -126,7 +98,7 @@
       
       <!-- 列表视图 -->
       <template v-else-if="viewMode === 'table'">
-        <el-table :data="filteredNotes" style="width: 100%" stripe>
+        <el-table :data="filteredNotes" :row-class-name="rowClass" style="width: 100%" stripe>
           <el-table-column prop="date" label="日期" width="140" sortable>
             <template #default="{ row }">
               <div class="date-cell">
@@ -139,7 +111,8 @@
           
           <el-table-column label="工作内容" min-width="280">
             <template #default="{ row }">
-              <div class="tag-list">
+              <!-- 正文已拉取：显示标签；未拉取：显示待加载占位 -->
+              <div v-if="row.loaded" class="tag-list">
                 <el-tag 
                   v-for="tag in row.tags.slice(0, 4)" 
                   :key="tag" 
@@ -160,12 +133,13 @@
                 </el-tag>
                 <span v-if="row.tags.length === 0" class="no-tags">暂无标签</span>
               </div>
+              <el-tag v-else size="small" type="info" class="pending-tag">待加载</el-tag>
             </template>
           </el-table-column>
           
           <el-table-column label="统计" width="150">
             <template #default="{ row }">
-              <div class="stats-cell">
+              <div v-if="row.loaded" class="stats-cell">
                 <span class="stat-item">
                   <el-icon><Document /></el-icon>
                   {{ row.words }} 字
@@ -175,12 +149,14 @@
                   {{ row.lines }} 行
                 </span>
               </div>
+              <span v-else class="pending-hint">—</span>
             </template>
           </el-table-column>
           
           <el-table-column prop="size" label="大小" width="90">
             <template #default="{ row }">
-              <el-tag size="small" type="info">{{ row.size }}</el-tag>
+              <el-tag v-if="row.loaded" size="small" type="info">{{ row.size }}</el-tag>
+              <span v-else class="pending-hint">—</span>
             </template>
           </el-table-column>
           
@@ -219,8 +195,11 @@
                 <el-tag v-if="isToday(note.date)" type="danger" size="small" effect="dark">今天</el-tag>
               </div>
               <div class="note-stats">
-                <span>{{ note.words }} 字</span>
-                <span>{{ note.size }}</span>
+                <template v-if="note.loaded">
+                  <span>{{ note.words }} 字</span>
+                  <span>{{ note.size }}</span>
+                </template>
+                <span v-else class="pending-hint">待加载</span>
               </div>
             </div>
             <div class="note-card-tags">
@@ -233,7 +212,9 @@
                 {{ tag }}
               </el-tag>
             </div>
-            <div class="note-card-preview">{{ note.preview }}</div>
+            <!-- 正文已拉取显示预览；未拉取显示待加载提示 -->
+            <div v-if="note.loaded" class="note-card-preview">{{ note.preview }}</div>
+            <div v-else class="note-card-preview pending">正文待加载，点击查看</div>
             <div class="note-card-actions">
               <el-button size="small" text @click.stop="editNote(note)">
                 <el-icon><Edit /></el-icon> 编辑
@@ -245,6 +226,16 @@
           </el-card>
         </div>
       </template>
+
+      <!-- 加载更多：正文分页拉取，每页 PAGE_SIZE 篇 -->
+      <div v-if="sortedNotes.length > 0" class="load-more">
+        <el-button v-if="hasMore" :loading="loadingMore" @click="loadMore">
+          加载更多（已加载 {{ loadedCount }} / {{ sortedNotes.length }} 篇）
+        </el-button>
+        <span v-else-if="sortedNotes.length > PAGE_SIZE" class="load-more-done">
+          已加载全部 {{ sortedNotes.length }} 篇正文
+        </span>
+      </div>
     </el-card>
     
     <!-- 查看对话框 -->
@@ -268,7 +259,14 @@
           </div>
         </div>
       </template>
-      <div ref="previewRef" class="preview-content" v-html="renderedContent"></div>
+      <!-- 正文未拉取时单篇现拉现显，loading 态由 noteLoadingDate 驱动 -->
+      <div 
+        ref="previewRef" 
+        class="preview-content" 
+        v-html="renderedContent" 
+        v-loading="isNoteLoading"
+        element-loading-text="正文加载中..."
+      />
     </el-dialog>
     
     <!-- 编辑对话框 -->
@@ -315,7 +313,7 @@ import { ElMessage } from 'element-plus'
 import { marked } from 'marked'
 import { 
   Search, Plus, Close, Calendar, Document, Edit, View, 
-  CopyDocument, ChatLineSquare, TrendCharts, Tickets, Check,
+  CopyDocument, Tickets, Check,
   Grid, List
 } from '@element-plus/icons-vue'
 
@@ -339,51 +337,115 @@ const editContent = ref('')
 const previewRef = ref(null)
 const scrollToTag = ref(null)
 
-// 首屏加载中标记（列表 + 全部正文并行拉取）
+// 首屏加载中标记（只拉清单 + 第一页正文）
 const loading = ref(false)
 
-// 笔记正文缓存：date → content（列表加载后并行拉取，保存后按篇更新）
+// 分页懒加载：正文按页拉取，避免日记积累后首屏并行读全部导致卡顿
+const PAGE_SIZE = 14
+// 清单顺序中「正文窗口」已推进到的篇数（前 N 篇已尝试拉取）
+const loadedCount = ref(0)
+// 加载更多进行中
+const loadingMore = ref(false)
+// 详情弹窗单篇正文加载中的日期
+const noteLoadingDate = ref(null)
+
+// 笔记正文缓存：date → content（首屏只拉第一页，其余按页/按需补充，保存后按篇更新）
 const contentMap = ref({})
 
-// 计算所有笔记：列表来自插件 notes.list（已是日期倒序），正文从 contentMap 补充统计字段
+// 计算所有笔记：列表来自插件 notes.list（只有 date/title），
+// 正文从 contentMap 补充统计字段；未拉正文的行 loaded=false，只展示日期+标题
 const sortedNotes = computed(() => {
   const notes = (store.notesList || []).map(({ date, title }) => {
-    const content = contentMap.value[date] ?? ''
+    const loaded = contentMap.value[date] !== undefined
+    const content = loaded ? contentMap.value[date] : ''
     return {
       date,
       title,
-      tags: extractTags(content),
-      preview: getPreview(content),
-      size: formatSize(content.length),
-      words: countWords(content),
-      lines: content.split('\n').length,
+      loaded,
+      tags: loaded ? extractTags(content) : [],
+      preview: loaded ? getPreview(content) : '',
+      size: loaded ? formatSize(content.length) : '—',
+      words: loaded ? countWords(content) : 0,
+      lines: loaded ? content.split('\n').length : 0,
       content
     }
   })
   return notes
 })
 
-// 首屏加载：拉列表后并行读全部正文（笔记为逐日小文件，本地 RPC 毫秒级）
+// 是否还有未拉正文的篇目（决定「加载更多」按钮显隐）
+const hasMore = computed(() => loadedCount.value < (store.notesList || []).length)
+
+// 详情弹窗当前笔记正文是否加载中（v-loading 驱动）
+const isNoteLoading = computed(() =>
+  !!currentNote.value && noteLoadingDate.value === currentNote.value.date
+)
+
+// 列表视图未拉正文行降透明度（与已加载行视觉区分）
+function rowClass({ row }) {
+  return row.loaded ? '' : 'row-unloaded'
+}
+
+// 首屏加载：只拉清单，再拉第一页正文（PAGE_SIZE 篇），不再并行读全部
 async function loadAll() {
   loading.value = true
   try {
-    const list = await store.loadNotes()
-    const results = await Promise.allSettled(
-      list.map(({ date }) => store.readNote(date))
-    )
-    const map = {}
-    list.forEach(({ date }, i) => {
-      const r = results[i]
-      if (r.status === 'fulfilled' && r.value.exists) map[date] = r.value.text
-    })
-    contentMap.value = map
+    await store.loadNotes()
     // 关键：初始加载后必须重建筛选快照——filteredNotes 是 ref 非 computed，
     // 不调这里列表永远为空（此前页面打开始终显示「没有匹配的笔记」的根因）
     filterNotes()
+    await loadMore()
   } catch (e) {
     ElMessage.error('笔记加载失败: ' + e.message)
   } finally {
     loading.value = false
+  }
+}
+
+// 加载更多：按清单顺序拉下一页正文（每页 PAGE_SIZE 篇），追加进 contentMap
+async function loadMore() {
+  if (loadingMore.value) return
+  const list = store.notesList || []
+  const batch = list.slice(loadedCount.value, loadedCount.value + PAGE_SIZE)
+  if (batch.length === 0) return
+  loadingMore.value = true
+  try {
+    const results = await Promise.allSettled(
+      batch.map(({ date }) => store.readNote(date))
+    )
+    const patch = {}
+    batch.forEach(({ date }, i) => {
+      const r = results[i]
+      if (r.status === 'fulfilled' && r.value.exists) patch[date] = r.value.text
+    })
+    contentMap.value = { ...contentMap.value, ...patch }
+    loadedCount.value += batch.length
+    filterNotes()
+  } catch (e) {
+    ElMessage.error('笔记正文加载失败: ' + e.message)
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+// 详情/编辑按需拉单篇正文：正文未拉取时现拉现显（弹窗 loading 态）
+async function ensureNoteLoaded(note) {
+  if (!note || note.loaded || noteLoadingDate.value) return
+  noteLoadingDate.value = note.date
+  try {
+    const r = await store.readNote(note.date)
+    const text = r.exists ? r.text : ''
+    contentMap.value = { ...contentMap.value, [note.date]: text }
+    // 重建筛选快照：filteredNotes 里的对象持有旧字段，正文必须进新快照
+    filterNotes()
+    // 弹窗持有的 currentNote 是旧快照对象，替换成含正文的新快照对象
+    if (currentNote.value?.date === note.date) {
+      currentNote.value = filteredNotes.value.find(n => n.date === note.date) || currentNote.value
+    }
+  } catch (e) {
+    ElMessage.error('笔记正文加载失败: ' + e.message)
+  } finally {
+    noteLoadingDate.value = null
   }
 }
 
@@ -397,9 +459,9 @@ const hasFilters = computed(() => {
 // 筛选后的笔记（本地过滤 + 排序；数据已在插件侧按日期倒序）
 const filteredNotes = ref([])
 
-// 统计数据
-const totalWords = computed(() => 
-  sortedNotes.value.reduce((sum, note) => sum + note.words, 0)
+// 今日是否已记（清单即可判断，不依赖正文）
+const todayLogged = computed(() => 
+  sortedNotes.value.some(n => isToday(n.date))
 )
 
 const thisMonthCount = computed(() => {
@@ -554,18 +616,23 @@ const renderedContent = computed(() => {
   return html
 })
 
-// 查看笔记
+// 查看笔记：正文未拉取时单篇现拉现显
 function viewNote(note) {
   currentNote.value = note
   scrollToTag.value = null
   viewDialogVisible.value = true
+  if (!note.loaded) ensureNoteLoaded(note)
 }
 
-// 查看笔记并跳转到标签位置
+// 查看笔记并跳转到标签位置：正文未拉取时同样现拉现显
 async function viewNoteWithTag(note, tag) {
   currentNote.value = note
   scrollToTag.value = tag
   viewDialogVisible.value = true
+  
+  if (!note.loaded) {
+    await ensureNoteLoaded(note)
+  }
   
   await nextTick()
   
@@ -583,12 +650,15 @@ async function viewNoteWithTag(note, tag) {
   }, 100)
 }
 
-// 编辑笔记
-function editNote(note) {
+// 编辑笔记：正文未拉取时先单篇拉取再填编辑框，防止空正文误保存
+async function editNote(note) {
   currentNote.value = note
-  editContent.value = note.content || ''
   viewDialogVisible.value = false
   editDialogVisible.value = true
+  if (!note.loaded) {
+    await ensureNoteLoaded(note)
+  }
+  editContent.value = currentNote.value?.content || ''
 }
 
 // 插入模板
@@ -601,11 +671,19 @@ function insertTemplate(type) {
   editContent.value += templates[type] || ''
 }
 
-// 复制内容
+// 复制内容：正文未拉取时先单篇拉取再复制
 async function copyContent(note) {
-  if (!note?.content) return
+  if (!note) return
   try {
-    await navigator.clipboard.writeText(note.content)
+    if (!note.loaded) {
+      await ensureNoteLoaded(note)
+    }
+    const content = note.loaded ? note.content : currentNote.value?.content
+    if (!content) {
+      ElMessage.warning('该笔记暂无内容可复制')
+      return
+    }
+    await navigator.clipboard.writeText(content)
     ElMessage.success('已复制到剪贴板')
   } catch (e) {
     ElMessage.error('复制失败')
@@ -615,6 +693,11 @@ async function copyContent(note) {
 // 保存笔记：经插件 RPC 覆盖写 amui/notes/<date>.md，成功后同步本地正文缓存
 async function saveNote() {
   if (!currentNote.value) return
+  // 正文仍在按需加载中时禁止保存，防止空内容覆盖原文
+  if (noteLoadingDate.value === currentNote.value.date) {
+    ElMessage.warning('正文仍在加载中，请稍候再保存')
+    return
+  }
 
   try {
     await store.saveNote(currentNote.value.date, editContent.value)
@@ -675,54 +758,41 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 </script>
 
 <style scoped>
-/* 统计卡片 */
-.stats-cards {
-  margin-bottom: 16px;
-}
-
-.stat-card {
+/* 紧凑统计条：一行四组数字+标签（风格对齐 BriefingCard stats-row） */
+.stats-row {
   display: flex;
-  align-items: center;
-  padding: 16px;
-}
-
-.stat-card :deep(.el-card__body) {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding: 16px;
-}
-
-.stat-icon {
-  width: 50px;
-  height: 50px;
+  flex-wrap: wrap;
+  gap: 28px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 12px;
+}
+
+.stat {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: 14px;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 72px;
 }
 
-.stat-icon .el-icon {
-  font-size: 24px;
-  color: white;
-}
-
-.stat-info {
-  flex: 1;
-}
-
-.stat-value {
-  font-size: 24px;
+.stat-num {
+  font-size: 22px;
   font-weight: 700;
-  color: #303133;
+  color: #1f2937;
+  font-family: 'SF Mono', Monaco, monospace;
   line-height: 1.2;
 }
 
+.stat-num.success {
+  color: #16a34a;
+}
+
 .stat-label {
-  font-size: 13px;
-  color: #909399;
-  margin-top: 4px;
+  font-size: 12px;
+  color: #9ca3af;
+  margin-top: 2px;
 }
 
 /* 主卡片 */
@@ -850,6 +920,37 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   gap: 16px;
 }
 
+/* 加载更多区 */
+.load-more {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0 4px;
+}
+
+.load-more-done {
+  font-size: 12px;
+  color: #c0c4cc;
+}
+
+/* 待加载占位与未拉正文行的视觉区分 */
+.pending-hint {
+  color: #c0c4cc;
+  font-size: 12px;
+}
+
+.pending-tag {
+  opacity: 0.7;
+}
+
+/* 未拉正文行整体降透明度（列表视图） */
+:deep(.row-unloaded) {
+  opacity: 0.55;
+}
+
+:deep(.row-unloaded:hover) {
+  opacity: 0.85;
+}
+
 .note-card {
   cursor: pointer;
   transition: all 0.3s;
@@ -897,6 +998,12 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+/* 未拉正文卡片的待加载提示 */
+.note-card-preview.pending {
+  color: #c0c4cc;
+  font-style: italic;
 }
 
 .note-card-actions {

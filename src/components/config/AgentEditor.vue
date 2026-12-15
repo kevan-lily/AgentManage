@@ -16,137 +16,176 @@
         <el-button type="primary" :loading="loading" @click="refreshAll">加载</el-button>
       </el-empty>
 
-      <div v-else class="layout">
-        <!-- 左列表：工位卡片墙（mergeAgentView 合并文件事实 agents.list.files 与运行时视图 GET /api/agent）；
+      <div v-else class="board-wrap">
+        <!-- 工位卡片墙（mergeAgentView 合并文件事实 agents.list.files 与运行时视图 GET /api/agent）；
+             未设岗 agent 默认隐藏（底部按钮展开）；点击卡片打开右侧抽屉查看/编辑；
              文件 agent 的快捷动作 hover 显现，内置 agent 标「内置」角标且不渲染动作区 -->
-        <div class="left-board">
-          <div class="board-grid">
-            <div
-              v-for="row in agentView"
-              :key="row.id"
-              class="agent-card"
-              :class="{ 'is-builtin': row.source === 'builtin', 'is-selected': selected && selected.id === row.id }"
-              draggable="true"
-              @click="onSelectAgent(row)"
-              @dragstart="onCardDragStart($event, row.id)"
-            >
-              <!-- 角标：内置（服务端提供）/ 最高管理员（lizhengkai_skill，判定复用 crownVisible） -->
-              <span v-if="row.source === 'builtin'" class="corner-badge">内置</span>
-              <span v-else-if="crownVisible(row.id)" class="corner-badge crown">👑 最高管理员</span>
+        <div class="board-grid">
+          <div
+            v-for="row in visibleCards"
+            :key="row.id"
+            class="agent-card"
+            :class="{ 'is-builtin': row.source === 'builtin', 'is-selected': selected && selected.id === row.id }"
+            draggable="true"
+            @click="openDetail(row)"
+            @dragstart="onCardDragStart($event, row.id)"
+          >
+            <!-- 角标：内置（服务端提供）/ 最高管理员（lizhengkai_skill，判定复用 crownVisible） -->
+            <span v-if="row.source === 'builtin'" class="corner-badge">内置</span>
+            <span v-else-if="crownVisible(row.id)" class="corner-badge crown">👑 最高管理员</span>
 
-              <div class="card-top">
-                <AvatarIcon :role-key="roleKeyOf(row)" :agent-name="row.id" :size="52" />
-                <div class="card-name-line">
-                  <span class="card-name">{{ row.id }}</span>
-                  <el-tag v-if="row.hidden" size="small" type="info">隐藏</el-tag>
-                </div>
+            <div class="card-top">
+              <AvatarIcon :role-key="roleKeyOf(row)" :agent-name="row.id" :size="52" />
+              <div class="card-name-line">
+                <span class="card-name">{{ row.id }}</span>
+                <el-tag v-if="row.hidden" size="small" type="info">隐藏</el-tag>
               </div>
+            </div>
 
-              <div class="card-tags">
-                <el-tag size="small" :type="row.source === 'builtin' ? 'warning' : 'success'">{{ row.mode || '未加载' }}</el-tag>
-                <el-tag size="small" effect="plain">{{ roleNameOf(row) }}</el-tag>
-                <el-tag v-if="row.model" size="small" type="info">{{ row.model }}</el-tag>
-              </div>
+            <div class="card-tags">
+              <el-tag size="small" :type="row.source === 'builtin' ? 'warning' : 'success'">{{ row.mode || '未加载' }}</el-tag>
+              <el-tag size="small" effect="plain">{{ roleNameOf(row) }}</el-tag>
+              <el-tag v-if="row.model" size="small" type="info">{{ row.model }}</el-tag>
+            </div>
 
-              <div class="card-desc" :title="row.description || ''">{{ row.description || '（无描述）' }}</div>
+            <div class="card-desc" :title="row.description || ''">{{ row.description || '（无描述）' }}</div>
 
-              <!-- 启停开关降级说明：实测 frontmatter enabled 字段不被 OpenCode 认账（2026-12-15 写入
-                   enabled:false 后 GET /api/agent 照常收录、hidden 仍 false、无任何禁用标记，
-                   enabled 仅透传进 request.body），按设计文档 5.2 砍掉开关、降级为只读运行态展示 -->
-              <div class="card-runtime">运行态：{{ runtimeLabel(row) }}</div>
+            <!-- 启停开关降级说明：实测 frontmatter enabled 字段不被 OpenCode 认账（2026-12-15 写入
+                 enabled:false 后 GET /api/agent 照常收录、hidden 仍 false、无任何禁用标记，
+                 enabled 仅透传进 request.body），按设计文档 5.2 砍掉开关、降级为只读运行态展示 -->
+            <div class="card-runtime">运行态：{{ runtimeLabel(row) }}</div>
 
-              <!-- 快捷动作：hover 显现；仅文件 agent（source=file）渲染，内置 agent 禁用编辑/克隆/删除 -->
-              <div v-if="row.source === 'file'" class="card-actions">
-                <el-button size="small" text type="primary" @click.stop="onEdit(row)">编辑</el-button>
-                <el-button size="small" text @click.stop="cloneAgent(row.id)">克隆</el-button>
-                <el-button size="small" text type="danger" @click.stop="confirmRemoveAgent(row)">删除</el-button>
-              </div>
+            <!-- 快捷动作：hover 显现；仅文件 agent（source=file）渲染，内置 agent 禁用编辑/克隆/删除 -->
+            <div v-if="row.source === 'file'" class="card-actions">
+              <el-button size="small" text type="primary" @click.stop="onEdit(row)">编辑</el-button>
+              <el-button size="small" text @click.stop="cloneAgent(row.id)">克隆</el-button>
+              <el-button size="small" text type="danger" @click.stop="confirmRemoveAgent(row)">删除</el-button>
             </div>
           </div>
-          <p class="list-hint">内置 Agent 由服务端提供（不可编辑/克隆/删除）；文件 Agent 存放于 ~/.config/opencode/agents/（兼容 agent/ 旧目录名）</p>
         </div>
 
-        <!-- 右侧：内置只读对照 / 文件 agent 编辑器（编辑抽屉原样保留） -->
-        <div class="right-editor">
-          <el-empty v-if="!selected" description="左侧选择一个 Agent 查看" :image-size="70" />
-
-          <!-- 内置 agent：只读展示（定义在服务端，编辑请用配置 agents.<id> 覆写，本页不做） -->
-          <template v-else-if="!selected.isFile">
-            <el-descriptions :column="2" border :title="`内置 Agent：${selected.id}`">
-              <el-descriptions-item label="名称">{{ selected.name }}</el-descriptions-item>
-              <el-descriptions-item label="模式">{{ selected.mode }}</el-descriptions-item>
-              <el-descriptions-item label="描述" :span="2">{{ selected.description || '（无描述）' }}</el-descriptions-item>
-            </el-descriptions>
-            <el-alert
-              type="info"
-              :closable="false"
-              style="margin-top: 12px"
-              title="内置 Agent 的定义由服务端提供，不可编辑或删除；其生效权限如下。"
-            />
-            <div class="perm-section">
-              <PermissionRulesTable :rules="selected.permissions || []" readonly />
-            </div>
-          </template>
-
-          <!-- 文件 agent：结构化 frontmatter 编辑 + permissions 表格 + 正文 -->
-          <template v-else>
-            <div class="editor-head">
-              <span class="editor-title">编辑文件 Agent：{{ selected.id }}</span>
-              <el-tag size="small" type="info">{{ selected.path }}</el-tag>
-            </div>
-
-            <el-alert
-              v-if="fileParseFailed"
-              type="warning"
-              :closable="false"
-              style="margin: 12px 0"
-              title="该文件的 frontmatter 含不受支持的结构（多行块标量/嵌套对象），对应字段已在下方禁用编辑以防覆盖丢失；如需修改请直接编辑原文（正文区外的字段保持原样写回）。"
-            />
-
-            <el-form label-width="100px" style="margin-top: 12px">
-              <el-form-item label="mode">
-                <el-select v-model="editForm.mode" :disabled="editUnsupported('mode')" style="width: 220px">
-                  <el-option label="all（主对话与子任务）" value="all" />
-                  <el-option label="primary（仅主对话）" value="primary" />
-                  <el-option label="subagent（仅子任务）" value="subagent" />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="description">
-                <el-input
-                  v-model="editForm.description"
-                  type="textarea"
-                  :rows="2"
-                  :disabled="editUnsupported('description')"
-                  placeholder="用途描述（供大模型选择该 agent 时参考）"
-                />
-              </el-form-item>
-              <el-form-item label="model">
-                <el-input v-model="editForm.model" :disabled="editUnsupported('model')" placeholder="如 llmproxy/auto（留空用默认模型）" style="width: 320px" />
-              </el-form-item>
-              <el-form-item label="permissions">
-                <div v-if="editUnsupported('permissions')" class="muted">
-                  该文件的 permissions 字段格式不受支持（如嵌套对象），保持原文写回，不在表格中编辑。
-                </div>
-                <div v-else style="width: 100%">
-                  <PermissionRulesTable ref="editRulesTable" :rules="editForm.permissions || []" />
-                </div>
-              </el-form-item>
-              <el-form-item label="正文（提示词）">
-                <el-input v-model="editForm.body" type="textarea" :rows="12" placeholder="agent 的系统提示词（Markdown）" />
-              </el-form-item>
-            </el-form>
-
-            <div class="editor-actions">
-              <el-button type="primary" :loading="saving" @click="saveAgentFile">保存 Agent</el-button>
-              <el-button @click="reloadSelected">放弃修改</el-button>
-              <span class="hint">保存写入 agents/目录下同名 .md 文件，服务端热加载后生效</span>
-            </div>
-          </template>
+        <!-- 未设岗折叠条：未设岗 agent 默认不占卡片墙，需要时一键展开/收起 -->
+        <div class="board-footer">
+          <el-button v-if="unassignedCount > 0" size="small" text type="info" @click="showUnassigned = !showUnassigned">
+            {{ showUnassigned ? '收起未设岗 Agent' : `更多：展开未设岗 Agent（${unassignedCount}）` }}
+          </el-button>
+          <p class="list-hint">内置 Agent 由服务端提供（不可编辑/克隆/删除）；文件 Agent 存放于 ~/.config/opencode/agents/（兼容 agent/ 旧目录名）；点击卡片查看与编辑</p>
         </div>
       </div>
     </el-card>
 
-    <!-- 新建 Agent 三步向导（Task 8）：独立抽屉，不与上方编辑抽屉混用；
+    <!-- 详情抽屉（换版 UI）：点击卡片打开，宽抽屉内完成查看与编辑——
+         替代旧的「右栏编辑区」双栏布局（工作台窄栏里再分两栏导致查看界面被挤压，2026-12-15 用户反馈） -->
+    <el-drawer v-model="detailVisible" size="620px" :with-header="true">
+      <template #header>
+        <div v-if="selected" class="drawer-head">
+          <AvatarIcon :role-key="roleKeyOf(selected)" :agent-name="selected.id" :size="56" />
+          <div class="drawer-head-info">
+            <div class="drawer-title-line">
+              <span class="drawer-title">{{ selected.id }}</span>
+              <span v-if="selected.source === 'builtin'" class="corner-badge">内置</span>
+              <span v-else-if="crownVisible(selected.id)" class="corner-badge crown">👑 最高管理员</span>
+            </div>
+            <div class="drawer-tags">
+              <el-tag size="small" :type="selected.source === 'builtin' ? 'warning' : 'success'">{{ selected.mode || '未加载' }}</el-tag>
+              <el-tag size="small" effect="plain">{{ roleNameOf(selected) }}</el-tag>
+              <el-tag v-if="selected.model" size="small" type="info">{{ selected.model }}</el-tag>
+              <el-tag v-if="selected.hidden" size="small" type="info">隐藏</el-tag>
+            </div>
+          </div>
+        </div>
+        <span v-else>Agent 详情</span>
+      </template>
+
+      <div v-if="selected" class="drawer-body">
+        <!-- 内置 agent：只读展示（定义在服务端，编辑请用配置 agents.<id> 覆写，本页不做） -->
+        <template v-if="!selected.isFile">
+          <el-descriptions :column="1" border>
+            <el-descriptions-item label="名称">{{ selected.name }}</el-descriptions-item>
+            <el-descriptions-item label="模式">{{ selected.mode }}</el-descriptions-item>
+            <el-descriptions-item label="描述">{{ selected.description || '（无描述）' }}</el-descriptions-item>
+          </el-descriptions>
+          <el-alert
+            type="info"
+            :closable="false"
+            style="margin-top: 12px"
+            title="内置 Agent 的定义由服务端提供，不可编辑或删除；其生效权限如下。"
+          />
+          <div class="perm-section">
+            <PermissionRulesTable :rules="selected.permissions || []" readonly />
+          </div>
+        </template>
+
+        <!-- 文件 agent：结构化 frontmatter 编辑（含岗位选择）+ permissions 表格 + 正文 -->
+        <template v-else>
+          <el-alert
+            v-if="fileParseFailed"
+            type="warning"
+            :closable="false"
+            style="margin-bottom: 12px"
+            title="该文件的 frontmatter 含不受支持的结构（多行块标量/嵌套对象），对应字段已在下方禁用编辑以防覆盖丢失；如需修改请直接编辑原文（正文区外的字段保持原样写回）。"
+          />
+
+          <el-form label-width="88px">
+            <!-- 岗位：从 description 前缀推导展示；选定岗位即套用该岗位模板描述（可再手动改写）。
+                 岗位本身不落盘，最终由 description 的「岗位名：」前缀承载（matchRole 语义） -->
+            <el-form-item label="岗位">
+              <div class="role-line">
+                <el-select :model-value="currentRoleKey" style="width: 220px" @change="onRoleChange">
+                  <el-option v-for="opt in roleOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+                </el-select>
+                <el-button
+                  v-if="currentRoleKey"
+                  size="small"
+                  plain
+                  type="primary"
+                  @click="applyRolePrompt"
+                >应用岗位提示词模板</el-button>
+              </div>
+              <div class="muted">岗位由描述开头的「岗位名：」前缀识别；选岗位会改写描述为该岗位的标准描述，可再手动调整</div>
+            </el-form-item>
+            <el-form-item label="mode">
+              <el-select v-model="editForm.mode" :disabled="editUnsupported('mode')" style="width: 220px">
+                <el-option label="all（主对话与子任务）" value="all" />
+                <el-option label="primary（仅主对话）" value="primary" />
+                <el-option label="subagent（仅子任务）" value="subagent" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="description">
+              <el-input
+                v-model="editForm.description"
+                type="textarea"
+                :rows="2"
+                :disabled="editUnsupported('description')"
+                placeholder="用途描述（供大模型选择该 agent 时参考，以「岗位名：」开头可亮岗位徽章）"
+              />
+            </el-form-item>
+            <el-form-item label="model">
+              <el-input v-model="editForm.model" :disabled="editUnsupported('model')" placeholder="如 llmproxy/auto（留空用默认模型）" style="width: 320px" />
+            </el-form-item>
+            <el-form-item label="permissions">
+              <div v-if="editUnsupported('permissions')" class="muted">
+                该文件的 permissions 字段格式不受支持（如嵌套对象），保持原文写回，不在表格中编辑。
+              </div>
+              <div v-else style="width: 100%">
+                <PermissionRulesTable ref="editRulesTable" :rules="editForm.permissions || []" />
+              </div>
+            </el-form-item>
+            <el-form-item label="正文（提示词）">
+              <el-input v-model="editForm.body" type="textarea" :rows="14" placeholder="agent 的系统提示词（Markdown）" />
+            </el-form-item>
+          </el-form>
+
+          <div class="editor-actions">
+            <el-button type="primary" :loading="saving" @click="saveAgentFile">保存 Agent</el-button>
+            <el-button @click="reloadSelected">放弃修改</el-button>
+            <span class="hint">保存写入 agents/目录下同名 .md 文件，服务端热加载后生效</span>
+          </div>
+        </template>
+      </div>
+    </el-drawer>
+
+    <!-- 新建 Agent 三步向导（Task 8）：独立抽屉，不与上方详情抽屉混用；
          落盘成功 emit created（store.saveAgentFile 内部已刷新文件清单，卡片墙自动更新） -->
     <AgentWizard v-model="wizardVisible" />
   </div>
@@ -206,9 +245,10 @@ export function mergeAgentView(fileAgents, builtinAgents) {
 </script>
 
 <script setup>
-// Agent 配置页：左列表 = 工位卡片墙（mergeAgentView 合并文件事实与运行时视图），右编辑抽屉保留：
-// 内置项标「内置」不可编辑/克隆/删除，文件 agent 在右侧结构化编辑（mode/description/model/permissions/正文），
-// 保存经插件 agents.write 整文件写回（新文件落 agents/ 目录，旧 agent/ 目录文件原位写回）。
+// Agent 配置页（2026-12-15 换版 UI）：工位卡片墙 + 详情抽屉——
+// 旧版「左卡片墙 + 右编辑区」双栏在工作台窄栏里查看界面被挤压，改为点击卡片打开 620px 宽抽屉。
+// 卡片墙：未设岗 agent（matchRole 未命中）默认隐藏，底部按钮展开；
+// 抽屉：内置项只读，文件 agent 结构化编辑（新增岗位选择：选定岗位套用模板描述，可一键套用岗位提示词）。
 // permissions 表格编辑的是 agent 定义文件 frontmatter 的 permissions 数组
 // （Permission.Ruleset 形状，实测 openapi Config.AgentEncoded 支持，见 task-7-report）。
 // 卡片四动作 emit 契约：edit(name) / clone(name) / remove(name) / create——create 已由本组件消费
@@ -217,7 +257,7 @@ import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { parseAgentFile, serializeAgentFile } from '../../utils/agentfile.js'
-import { matchRole } from '../../constants/agentRoles.js'
+import { AGENT_ROLES, matchRole } from '../../constants/agentRoles.js'
 import AvatarIcon, { crownVisible } from '../workbench/AvatarIcon.vue'
 import PermissionRulesTable from '../tools/PermissionRulesTable.vue'
 import AgentWizard from './AgentWizard.vue'
@@ -231,6 +271,9 @@ const saving = ref(false)
 
 // 当前选中 agent：mergeAgentView 的行 { id, name, mode, description, model, hidden, permissions, path, isFile, source }
 const selected = ref(null)
+
+// 详情抽屉开关（换版 UI：卡片点击打开，替代旧右栏编辑区）
+const detailVisible = ref(false)
 
 // 文件 agent 的编辑表单状态（parseAgentFile 的结构化结果）
 const editForm = ref({ mode: '', description: '', model: '', permissions: [], body: '', extraRaw: '', unsupportedKeys: [] })
@@ -257,6 +300,17 @@ const agentView = computed(() =>
     opencodeStore.builtinAgents.filter((a) => !removedNames.value.includes(a.id))
   )
 )
+
+// 未设岗折叠（2026-12-15 用户要求）：未设岗 agent 默认不展示，底部按钮展开
+const showUnassigned = ref(false)
+
+// 卡片墙可见行：默认只展示已设岗（matchRole 命中）的 agent；展开后全部可见
+const visibleCards = computed(() =>
+  showUnassigned.value ? agentView.value : agentView.value.filter((row) => matchRole(row.description))
+)
+
+// 未设岗数量（折叠按钮文案用；已展开时按钮文案变为「收起」）
+const unassignedCount = computed(() => agentView.value.filter((row) => !matchRole(row.description)).length)
 
 // 岗位徽章：description 命中内置岗位名返回岗位，未命中回退「未设岗」
 function roleKeyOf(row) {
@@ -318,10 +372,16 @@ async function onSelectAgent(row) {
   await loadIntoEditor(row)
 }
 
-// 编辑快捷动作：emit edit(name) 契约信号 + 现有编辑抽屉打开逻辑（Task 8 后 edit 仍走既有抽屉不变）
+// 打开详情抽屉（换版 UI 统一入口：卡片点击与「编辑」快捷动作都走这里）
+function openDetail(row) {
+  onSelectAgent(row)
+  detailVisible.value = true
+}
+
+// 编辑快捷动作：emit edit(name) 契约信号 + 打开详情抽屉（编辑与查看同抽屉）
 function onEdit(row) {
   emit('edit', row.id)
-  onSelectAgent(row)
+  openDetail(row)
 }
 
 // 新建快捷动作：打开 AgentWizard 三步向导；emit create 保留为契约信号（照 clone/remove 模式）
@@ -362,6 +422,42 @@ async function loadIntoEditor(row) {
 // 放弃修改：重读原文
 function reloadSelected() {
   if (selected.value) loadIntoEditor(selected.value)
+}
+
+// ===== 岗位编辑（2026-12-15 新增）：岗位由 description 前缀推导，选岗位套用模板描述 =====
+
+// 岗位下拉选项：10 个内置岗位 + 未设岗（自定义描述，value 空串）
+const roleOptions = [
+  ...AGENT_ROLES.map((r) => ({ value: r.key, label: `${r.icon} ${r.name}` })),
+  { value: '', label: '未设岗（自定义描述）' }
+]
+
+// 当前岗位（展示用）：从编辑表单描述实时推导
+const currentRoleKey = computed(() => matchRole(editForm.value.description)?.key ?? '')
+
+// 选岗位：套用该岗位模板的标准描述（整体替换，用户可再手动改写）；选「未设岗」不动描述
+function onRoleChange(key) {
+  if (!key) {
+    ElMessage.info('已选择未设岗：描述保持不变，可自行编辑（以「岗位名：」开头可亮岗位徽章）')
+    return
+  }
+  const role = AGENT_ROLES.find((r) => r.key === key)
+  if (!role) return
+  editForm.value.description = role.frontmatter.description
+  ElMessage.success(`已套用「${role.name}」岗位描述，可继续手动调整`)
+}
+
+// 一键套用岗位提示词模板：覆盖正文（二次确认，防误覆盖手写提示词）
+async function applyRolePrompt() {
+  const role = AGENT_ROLES.find((r) => r.key === currentRoleKey.value)
+  if (!role) return
+  try {
+    await ElMessageBox.confirm(`用「${role.name}」岗位提示词模板覆盖正文？当前正文将被替换。`, '应用岗位模板', { type: 'warning' })
+  } catch {
+    return
+  }
+  editForm.value.body = role.promptBody
+  ElMessage.success(`已应用「${role.name}」岗位提示词模板，保存后生效`)
 }
 
 // 保存文件 agent：编辑表单 + 原文 extraRaw 重新序列化整文件写回
@@ -429,12 +525,14 @@ async function confirmRemoveAgent(row) {
   }
   try {
     await opencodeStore.removeAgentFile(row.id)
-    // 记入本会话删除标记：热加载延迟期间 builtinAgents 仍含该 id，
-    // 不剔除会被 source 判定误标成「内置」（文件已删，标记翻转误导）
+    // 本会话删除标记：热加载延迟期防止该 agent 被误标成「内置」
     removedNames.value.push(row.id)
+    if (selected.value?.id === row.id) {
+      selected.value = null
+      detailVisible.value = false
+    }
     emit('remove', row.id)
-    ElMessage.success(`Agent ${row.id} 已删除`)
-    if (selected.value && selected.value.id === row.id) selected.value = null
+    ElMessage.success(`已删除 ${row.id}`)
   } catch (e) {
     ElMessage.error('删除失败: ' + e.message)
   }
@@ -443,181 +541,175 @@ async function confirmRemoveAgent(row) {
 
 <style scoped>
 .agent-editor {
-  max-width: 1400px;
+  height: 100%;
 }
-
 .card-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
 }
-
 .header-actions {
   display: flex;
   gap: 8px;
 }
-
-.layout {
+.board-wrap {
   display: flex;
-  gap: 16px;
-  align-items: flex-start;
-}
-
-/* 左侧卡片墙：两列网格，宽度给足卡片可读性 */
-.left-board {
-  flex: 0 0 640px;
-  min-width: 0;
-}
-
-.board-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex-direction: column;
   gap: 12px;
 }
-
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
 .agent-card {
   position: relative;
-  border: 1px solid #e4e7ed;
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 10px;
-  padding: 12px 12px 10px;
-  background: #fff;
-  cursor: pointer;
+  padding: 14px;
+  cursor: grab;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--el-bg-color);
   transition: box-shadow 0.2s, border-color 0.2s;
 }
-
 .agent-card:hover {
-  border-color: #c0c4cc;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+  border-color: var(--el-color-primary-light-5);
+  box-shadow: var(--el-box-shadow-light);
 }
-
 .agent-card.is-builtin {
-  background: #fafbfc;
+  background: var(--el-fill-color-lighter);
 }
-
 .agent-card.is-selected {
   border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
 }
-
 .corner-badge {
   position: absolute;
   top: 8px;
-  right: 10px;
-  font-size: 11px;
-  line-height: 1;
-  padding: 4px 8px;
-  border-radius: 999px;
-  color: #b8823c;
-  background: #fdf3e3;
-  border: 1px solid #f3ddb4;
+  right: 8px;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--el-color-warning-light-8);
+  color: var(--el-color-warning-dark-2);
 }
-
 .corner-badge.crown {
-  color: #a67c00;
-  background: #fff8e0;
-  border-color: #ecd988;
+  background: var(--el-color-primary-light-8);
+  color: var(--el-color-primary-dark-2);
 }
-
 .card-top {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-
 .card-name-line {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-
 .card-name {
-  font-size: 14px;
   font-weight: 600;
+  font-size: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .card-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
 }
-
 .card-desc {
-  margin-top: 8px;
   font-size: 12px;
-  color: #606266;
+  color: var(--el-text-color-secondary);
   line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 18px;
+  min-height: 36px;
 }
-
 .card-runtime {
-  margin-top: 6px;
-  font-size: 11px;
-  color: #909399;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
 }
-
-/* 快捷动作：hover（或选中）显现；内置卡不渲染本区 */
 .card-actions {
   display: flex;
   gap: 4px;
-  margin-top: 6px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity 0.2s;
 }
-
-.agent-card:hover .card-actions,
-.agent-card.is-selected .card-actions {
+.agent-card:hover .card-actions {
   opacity: 1;
 }
-
+.board-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
 .list-hint {
-  color: #909399;
   font-size: 12px;
-  margin-top: 8px;
+  color: var(--el-text-color-placeholder);
+  margin: 0;
 }
-
-.right-editor {
-  flex: 1;
-  min-width: 0;
-}
-
-.editor-head {
+/* 详情抽屉 */
+.drawer-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
-
-.editor-title {
-  font-size: 15px;
+.drawer-head-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.drawer-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.drawer-title {
+  font-size: 17px;
   font-weight: 600;
 }
-
+.drawer-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.drawer-body {
+  display: flex;
+  flex-direction: column;
+}
+.role-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.muted {
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+  width: 100%;
+  line-height: 1.5;
+  margin-top: 4px;
+}
 .perm-section {
   margin-top: 12px;
 }
-
 .editor-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-top: 4px;
+  flex-wrap: wrap;
 }
-
 .hint {
-  color: #909399;
   font-size: 12px;
-}
-
-.muted {
-  color: #909399;
-  font-size: 13px;
+  color: var(--el-text-color-placeholder);
 }
 </style>
