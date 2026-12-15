@@ -619,11 +619,14 @@ export const useOpenCodeStore = defineStore('opencode', () => {
   // ===== 会话时间线数据链：按项目目录过滤最近会话（内置 GET /api/session 的 directory 参数）=====
 
   // 加载项目会话（updated 倒序，服务端默认序）：[{ id, title, agent, model, cost, tokens, time }]
+  // directory 为空时省略该参数：GET /api/session 不带 directory = 全局视角（简报卡全队态势用）
   async function loadProjectSessions(directory, limit = 50) {
     const ok = await connectionStore.ensureConnected()
     if (!ok) throw new Error('无法连接 OpenCode 服务，请检查地址与凭据')
     const client = await getOpencodeClient()
-    const res = await client.session.list({ directory, limit })
+    const params = { limit }
+    if (directory) params.directory = directory
+    const res = await client.session.list(params)
     return res.data || []
   }
 
