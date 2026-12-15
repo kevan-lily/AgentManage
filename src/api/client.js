@@ -103,6 +103,12 @@ export async function getAmuiRpc() {
     // 导出配置备份：{} → { archiveBase64, manifest }；zip 打包白名单文件，凭据永远脱敏
     backupExport: () => amuiCall('backup.export', {}),
     // 导入配置备份：{ archiveBase64 } → { restored, skipped }；白名单外与凭据占位条目计入 skipped
-    backupImport: (archiveBase64) => amuiCall('backup.import', { archiveBase64 })
+    backupImport: (archiveBase64) => amuiCall('backup.import', { archiveBase64 }),
+    // 列任务卡：{} → { cards }；读 amui/taskboard/taskboard.json，目录缺失返回空数组
+    taskboardList: () => amuiCall('taskboard.list', {}),
+    // 新建/更新任务卡：{ id?, title, description, leader, members, directory? } → { card }；无 id 新建、有 id 更新（保留 createdAt），directory 显式传入才覆盖
+    taskboardSave: (input) => amuiCall('taskboard.save', input),
+    // 删除任务卡：{ id } → { ok }；目标不存在时插件侧抛错（非幂等），前端按失败提示处理
+    taskboardRemove: (id) => amuiCall('taskboard.remove', { id })
   }
 }

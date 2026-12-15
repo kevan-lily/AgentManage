@@ -1,0 +1,318 @@
+// TaskBoard 拖拽任务栏验证：照抄 scripts/verify-agentboard-sfc.mjs（compiler-sfc 解析 + 临时 mjs 动态导入纯函数）
+// 断言八类契约：
+//   1. TaskBoard.vue / TaskCard.vue 两组件文件存在 + parse / compileScript / compileTemplate 零错误（两个 compileScript 都过）
+//   2. TaskCard 普通 <script> 块导出 addMember / buildTaskMd 纯函数，行为断言：
+//      addMember 新增成功（新数组含 name、error 空串）、重复返回 error 非空且 members 不变（引用级）；
+//      buildTaskMd 无队长抛「请先设置队长」、产出含「队长」「队员」「任务描述」「执行建议」四段、
+//      队员职责行数等于队员数、未设岗队员用通用文案、设岗队员输出岗位 duty、最高管理员括号注明
+//   3. 纯函数依赖纪律：普通块 import 仅限 agentRoles.js 与 AvatarIcon.vue（白名单）；
+//      crownVisible 保持单一事实源（验证端从 AvatarIcon.vue 提取注入，不在 TaskCard 复制实现）
+//   4. 拖拽链路：TaskCard 槽位区 @dragover.prevent 高亮 + @drop 读 dataTransfer.getData('text/agent-name')；
+//      上游 AgentEditor 卡片 draggable="true" + dragstart setData('text/agent-name')——两端 dataTransfer 类型一致
+//   5. 导出任务单：模板含「导出任务单」按钮，setup 走 Blob 下载 + navigator.clipboard 双通道，
+//      无队长拦截（leader 为空时先报「请先设置队长」，不调 buildTaskMd 不产文件）
+//   6. 队长转移：点击队员行换 leader 且校验目标仍在 members 内；首位入队者默认队长
+//   7. 持久化链路：TaskBoard setup 调 store.loadTaskboard / saveTaskboard / removeTaskboard 且挂载即拉取；
+//      TaskCard 删除走 ElMessageBox.confirm 二次确认；TaskBoard 删除失败 catch 后 toast 含原因（remove 非幂等）
+//   8. 空态与新建：TaskBoard 模板含空态文案「拖一个 agent 开始组队」与「新建任务卡」按钮，新卡默认标题「新任务」
+import { readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { AGENT_ROLES } from '../src/constants/agentRoles.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, '..')
+const boardPath = join(root, 'src/components/workbench/TaskBoard.vue')
+const cardPath = join(root, 'src/components/workbench/TaskCard.vue')
+const editorPath = join(root, 'src/components/config/AgentEditor.vue')
+const rolesPath = join(root, 'src/constants/agentRoles.js')
+const avatarPath = join(root, 'src/components/workbench/AvatarIcon.vue')
+
+let failed = 0
+const fail = (msg) => { failed++; console.log('FAIL ' + msg) }
+const pass = (msg) => console.log('PASS ' + msg)
+
+// ---------- 1. 两组件文件存在 + 编译零错误 ----------
+function compileCheck(path, label) {
+  let source
+  try {
+    source = readFileSync(path, 'utf-8')
+  } catch {
+    fail(`${label} 组件文件不存在: ${path}`)
+    return null
+  }
+  pass(`${label} 组件文件存在`)
+  const { descriptor, errors } = parse(source, { filename: label })
+  const fileErrors = [...errors]
+  if (descriptor.scriptSetup || descriptor.script) {
+    try {
+      compileScript(descriptor, { id: label })
+    } catch (e) {
+      fileErrors.push(e)
+    }
+  }
+  if (descriptor.template) {
+    const tpl = compileTemplate({
+      id: label,
+      filename: label,
+      source: descriptor.template.content,
+      compilerOptions: { mode: 'module' }
+    })
+    fileErrors.push(...tpl.errors)
+  }
+  if (fileErrors.length > 0) {
+    fail(`${label} SFC 编译错误`)
+    for (const e of fileErrors) console.log('  ', e.message ?? e)
+  } else {
+    pass(`${label} parse + compileScript + compileTemplate 零错误`)
+  }
+  return { source, descriptor }
+}
+
+const board = compileCheck(boardPath, 'TaskBoard.vue')
+const card = compileCheck(cardPath, 'TaskCard.vue')
+if (!board || !card) {
+  console.log(`\n${failed + 1} 项失败（组件缺失，先实现再验证）`)
+  process.exit(1)
+}
+
+// ---------- 2. 纯函数行为：addMember / buildTaskMd ----------
+const plainScript = card.descriptor.script?.content ?? ''
+if (!plainScript) {
+  fail('TaskCard 缺少普通 <script> 块（addMember / buildTaskMd 必须从非 setup 块导出，供校验脚本直接 import）')
+}
+
+// 纪律 3：普通块 import 白名单（agentRoles.js + AvatarIcon.vue），出现其他 import 即 FAIL
+const importLines = plainScript.split('\n').filter((l) => /^\s*import\s/.test(l))
+const whitelist = [
+  /^\s*import\s+\{\s*matchRole\s*\}\s+from\s+'(\.\.\/)+constants\/agentRoles\.js'\s*$/,
+  /^\s*import\s+\{\s*crownVisible\s*\}\s+from\s+'\.\/AvatarIcon\.vue'\s*$/
+]
+if (importLines.length === 0) {
+  fail('普通块未复用 agentRoles.js / AvatarIcon.vue（matchRole 与 crownVisible 必须引用既有导出，不许复制实现）')
+} else {
+  const bad = importLines.filter((l) => !whitelist.some((re) => re.test(l)))
+  if (bad.length > 0) {
+    fail('普通块出现白名单外 import（纯函数依赖纪律）：' + bad.join(' | '))
+  } else {
+    pass('普通块 import 白名单合规（仅 agentRoles.js 与 AvatarIcon.vue）')
+  }
+  if (!/matchRole/.test(importLines.join('\n'))) fail('普通块未复用 matchRole（队员岗位识别必须走既有导出）')
+  if (!/crownVisible/.test(importLines.join('\n'))) fail('普通块未复用 crownVisible（最高管理员判定必须走既有导出）')
+}
+// 纯函数纪律：普通块不碰 DOM / 网络 / 定时器
+if (/[^\w.](document|window|fetch|setTimeout|setInterval)\b/.test(plainScript.replace(/\/\/[^\n]*/g, ''))) {
+  fail('普通块含 DOM / 网络 / 定时器访问（纯函数必须零副作用）')
+} else {
+  pass('普通块纯函数纪律：无 DOM / 网络 / 定时器访问')
+}
+
+// 动态导入：剥掉组件内相对 import（临时文件解析不到），换成指向真实 agentRoles.js 的 file:// URL，
+// 并注入 AvatarIcon.vue 普通 script 块的 crownVisible 源码（保持单一事实源，行为断言不失真）
+let mod = null
+if (plainScript) {
+  const body = plainScript.replace(/^\s*import[^\n]*\n/gm, '')
+  const avatarPlain = (parse(readFileSync(avatarPath, 'utf-8'), { filename: 'AvatarIcon.vue' }).descriptor.script?.content ?? '').trim()
+  if (!/export\s+function\s+crownVisible/.test(avatarPlain)) {
+    fail('AvatarIcon.vue 普通 script 块未找到 crownVisible 导出（注入源失效）')
+  }
+  const patched = [
+    `import { matchRole } from '${pathToFileURL(rolesPath).href}'`,
+    avatarPlain,
+    body
+  ].join('\n')
+  const tmpFile = join(tmpdir(), `verify-taskboard-${Date.now()}.mjs`)
+  try {
+    writeFileSync(tmpFile, patched)
+    mod = await import(pathToFileURL(tmpFile).href)
+  } catch (e) {
+    fail(`纯函数动态导入失败: ${e.message}`)
+  } finally {
+    rmSync(tmpFile, { force: true })
+  }
+}
+
+if (mod) {
+  // --- addMember ---
+  const add = mod.addMember
+  if (typeof add !== 'function') {
+    fail('addMember 不是函数（未从普通块导出）')
+  } else {
+    const r1 = add([], 'alpha')
+    if (Array.isArray(r1.members) && r1.members.length === 1 && r1.members[0] === 'alpha' && r1.error === '') {
+      pass('addMember 新增成功：新数组含 name、error 为空串')
+    } else {
+      fail(`addMember 新增失败：${JSON.stringify(r1)}`)
+    }
+    const keep = ['a', 'b']
+    const r2 = add(keep, 'a')
+    if (typeof r2.error === 'string' && r2.error.length > 0 && r2.members === keep && r2.members.length === 2) {
+      pass('addMember 重复入队：error 非空且 members 原样返回（引用不变）')
+    } else {
+      fail(`addMember 重复拦截失败：${JSON.stringify(r2)}`)
+    }
+    const r3 = add(['a', 'b'], 'c')
+    if (r3.members.join(',') === 'a,b,c' && r3.error === '') {
+      pass('addMember 顺序：尾部追加保持既有顺序')
+    } else {
+      fail(`addMember 顺序错误：${JSON.stringify(r3.members)}`)
+    }
+  }
+
+  // --- buildTaskMd ---
+  const build = mod.buildTaskMd
+  if (typeof build !== 'function') {
+    fail('buildTaskMd 不是函数（未从普通块导出）')
+  } else {
+    // 无队长抛错
+    let threw = null
+    try {
+      build({ title: 't', leader: '', members: ['a'] })
+    } catch (e) {
+      threw = e
+    }
+    if (threw && threw.message.includes('请先设置队长')) {
+      pass('buildTaskMd 无队长抛 Error 且含「请先设置队长」')
+    } else {
+      fail(`buildTaskMd 无队长应抛「请先设置队长」，实际：${threw ? threw.message : '未抛错'}`)
+    }
+
+    const frontendDuty = AGENT_ROLES.find((r) => r.key === 'frontend')?.duty ?? ''
+    const cardData = {
+      id: 't1',
+      title: '登录页重构',
+      description: '把登录页拆成组件并对接接口',
+      leader: 'lizhengkai_skill',
+      members: ['lizhengkai_skill', 'front-dev', 'plain-dev'],
+      createdAt: '2026-12-15T10:00:00.000Z',
+      agentDescriptions: {
+        lizhengkai_skill: '项目经理：最高管理员',
+        'front-dev': '前端工程师：负责页面与交互',
+        'plain-dev': '随便写的描述不含岗位词'
+      }
+    }
+    const md = build(cardData)
+    for (const seg of ['队长', '队员', '任务描述', '执行建议']) {
+      if (md.includes(seg)) pass(`buildTaskMd 产出含「${seg}」段`)
+      else fail(`buildTaskMd 缺少「${seg}」段`)
+    }
+    if (md.includes('# 任务单：登录页重构')) pass('buildTaskMd 产出标题行（# 任务单：{标题}）')
+    else fail('buildTaskMd 缺少标题行')
+    if (md.includes('- 创建时间：') && md.includes('2026')) pass('buildTaskMd 产出创建时间行且解析 createdAt')
+    else fail('buildTaskMd 创建时间行缺失或未解析 createdAt')
+    if (md.includes('- 队长：lizhengkai_skill（最高管理员）')) pass('buildTaskMd 最高管理员括号注明（crownVisible 注入生效）')
+    else fail('buildTaskMd 队长行缺「（最高管理员）」注明')
+    if (md.includes('- 队员：lizhengkai_skill、front-dev、plain-dev')) pass('buildTaskMd 队员行列出全部队员')
+    else fail('buildTaskMd 队员行缺失或不全')
+    if (md.includes('把登录页拆成组件并对接接口')) pass('buildTaskMd 任务描述段含描述原文')
+    else fail('buildTaskMd 任务描述段缺描述原文')
+
+    // 队员职责行数 = 队员数（「## 执行建议」之后、排除固定首行的逐人职责行）
+    const advIdx = md.indexOf('## 执行建议')
+    const dutyLines = advIdx === -1
+      ? []
+      : md.slice(advIdx).split('\n').filter((l) => /^- /.test(l) && !l.startsWith('- 队长负责拆解与调度'))
+    if (dutyLines.length === cardData.members.length) {
+      pass(`buildTaskMd 队员职责行数等于队员数（${dutyLines.length} = ${cardData.members.length}）`)
+    } else {
+      fail(`buildTaskMd 职责行数 ${dutyLines.length} ≠ 队员数 ${cardData.members.length}`)
+    }
+    if (dutyLines.some((l) => l.includes(frontendDuty))) pass('buildTaskMd 设岗队员输出岗位 duty（AGENT_ROLES 既有文案）')
+    else fail(`buildTaskMd 未输出前端工程师 duty（${frontendDuty}）`)
+    if (dutyLines.some((l) => l.includes('按任务描述协助队长完成分配工作'))) pass('buildTaskMd 未设岗队员输出通用职责文案')
+    else fail('buildTaskMd 未设岗队员缺通用文案「按任务描述协助队长完成分配工作」')
+
+    // agentDescriptions 缺省时全部按未设岗兜底，行数仍等于队员数
+    const md2 = build({ ...cardData, agentDescriptions: undefined })
+    const adv2 = md2.indexOf('## 执行建议')
+    const duty2 = md2.slice(adv2).split('\n').filter((l) => /^- /.test(l) && !l.startsWith('- 队长负责拆解与调度'))
+    if (duty2.length === cardData.members.length && duty2.every((l) => l.includes('按任务描述协助队长完成分配工作'))) {
+      pass('buildTaskMd 缺 agentDescriptions 时全部走通用文案且行数不变')
+    } else {
+      fail('buildTaskMd 缺 agentDescriptions 时兜底失败')
+    }
+  }
+}
+
+// ---------- 4. 拖拽链路：槽位区 dragover/drop + 两端 dataTransfer 类型一致 ----------
+const cardTpl = card.descriptor.template?.content ?? ''
+const cardSetup = card.descriptor.scriptSetup?.content ?? ''
+if (/@dragover\.prevent/.test(cardTpl)) pass('TaskCard 槽位区含 @dragover.prevent（阻止默认以允许 drop）')
+else fail('TaskCard 槽位区缺 @dragover.prevent')
+if (/@drop=|@drop\b/.test(cardTpl)) pass('TaskCard 槽位区含 @drop 事件')
+else fail('TaskCard 槽位区缺 @drop 事件')
+if (/is-dragover|dragging|drag-over/.test(cardTpl + cardSetup)) pass('TaskCard 槽位区含拖拽高亮样式切换（虚线框/变色）')
+else fail('TaskCard 槽位区缺拖拽高亮态')
+if (/getData\(\s*['"]text\/agent-name['"]\s*\)/.test(cardSetup)) pass("TaskCard drop 读 dataTransfer.getData('text/agent-name')")
+else fail("TaskCard drop 未读 dataTransfer('text/agent-name')")
+
+const editorSource = readFileSync(editorPath, 'utf-8')
+const editorDescriptor = parse(editorSource, { filename: 'AgentEditor.vue' }).descriptor
+const editorTpl = editorDescriptor.template?.content ?? ''
+const editorSetup = editorDescriptor.scriptSetup?.content ?? ''
+if (/draggable="true"/.test(editorTpl)) pass('AgentEditor 工位卡 draggable="true"（可拖出）')
+else fail('AgentEditor 工位卡缺 draggable="true"')
+if (/@dragstart=/.test(editorTpl)) pass('AgentEditor 工位卡含 @dragstart 处理')
+else fail('AgentEditor 工位卡缺 @dragstart 处理')
+if (/setData\(\s*['"]text\/agent-name['"]\s*,/.test(editorSetup)) pass("AgentEditor dragstart setData('text/agent-name', name)")
+else fail("AgentEditor dragstart 未 setData('text/agent-name')")
+if (/effectAllowed\s*=\s*['"]copy['"]/.test(editorSetup)) pass("AgentEditor dragstart effectAllowed='copy'（复制语义不移动原卡）")
+else fail("AgentEditor dragstart 缺 effectAllowed='copy'")
+
+// ---------- 5. 导出任务单：按钮 + 双通道 + 无队长拦截 ----------
+if (cardTpl.includes('导出任务单')) pass('TaskCard 模板含「导出任务单」按钮')
+else fail('TaskCard 模板缺「导出任务单」按钮')
+if (/buildTaskMd\s*\(/.test(cardSetup)) pass('TaskCard 导出走 buildTaskMd 产出')
+else fail('TaskCard 导出未调 buildTaskMd')
+if (/new Blob\(/.test(cardSetup)) pass('TaskCard 导出通道一：Blob 下载 .md')
+else fail('TaskCard 导出缺 Blob 下载')
+if (/navigator\.clipboard\.writeText/.test(cardSetup)) pass('TaskCard 导出通道二：navigator.clipboard 复制')
+else fail('TaskCard 导出缺剪贴板复制')
+// 无队长拦截：leader 判定先于 buildTaskMd 调用（源码顺序）
+const leaderIdx = cardSetup.indexOf('请先设置队长')
+const buildIdx = cardSetup.indexOf('buildTaskMd(')
+if (leaderIdx !== -1 && buildIdx !== -1 && leaderIdx < buildIdx) {
+  pass('无队长拦截：leader 校验先于 buildTaskMd 调用（不产文件直接报错）')
+} else {
+  fail('无队长拦截缺失或顺序错误（leader 校验必须在 buildTaskMd 之前）')
+}
+
+// ---------- 6. 队长转移：仍在 members 内 + 首位入队默认队长 ----------
+if (/members\.includes\(/.test(cardSetup)) pass('队长转移校验目标仍在 members 内')
+else fail('队长转移缺 members.includes 校验（leader 换位必须仍在队伍内）')
+if (/card\.leader\s*\|\|\s*name|leader\s*\|\|\s*name/.test(cardSetup)) pass('首位入队者默认队长（leader 为空时取新队员）')
+else fail('入队缺「首位默认队长」逻辑')
+
+// ---------- 7. 持久化链路：store 三方法 + 二次确认 + 非幂等失败提示 ----------
+const boardSetup = board.descriptor.scriptSetup?.content ?? ''
+const boardTpl = board.descriptor.template?.content ?? ''
+for (const fn of ['loadTaskboard', 'saveTaskboard', 'removeTaskboard']) {
+  if (new RegExp(`\\.${fn}\\s*\\(`).test(boardSetup)) pass(`TaskBoard 调用 store.${fn}`)
+  else fail(`TaskBoard 未调用 store.${fn}`)
+}
+if (/onMounted/.test(boardSetup)) pass('TaskBoard 挂载即拉取任务卡（loadTaskboard）')
+else fail('TaskBoard 缺挂载加载')
+if (/ElMessageBox\.confirm/.test(cardSetup)) pass('删除二次确认（TaskCard 内 ElMessageBox.confirm）')
+else fail('删除缺二次确认')
+if (/catch/.test(boardSetup) && /删除失败/.test(boardSetup)) pass('remove 非幂等：删除失败 catch 后 toast 含原因')
+else fail('删除失败缺 catch 提示（remove 对不存在 id 抛错，必须按失败处理）')
+if (/TaskCard\b/.test(boardSetup) && /import\s+TaskCard\s+from\s+'\.\/TaskCard\.vue'/.test(boardSetup)) {
+  pass('TaskBoard 容器挂载 TaskCard 单卡组件（职责分离）')
+} else {
+  fail('TaskBoard 未引用 TaskCard 组件')
+}
+
+// ---------- 8. 空态与新建 ----------
+if (boardTpl.includes('拖一个 agent 开始组队')) pass('空态文案「拖一个 agent 开始组队」')
+else fail('TaskBoard 缺空态文案「拖一个 agent 开始组队」')
+if (boardTpl.includes('新建任务卡')) pass('模板含「新建任务卡」按钮')
+else fail('TaskBoard 缺「新建任务卡」按钮')
+if (boardSetup.includes("'新任务'") || boardSetup.includes('"新任务"')) pass('新建空卡默认标题「新任务」')
+else fail('新建卡缺默认标题「新任务」')
+if (/保存时|title.*非空|请输入任务标题/.test(cardSetup)) pass('保存校验 title 非空')
+else fail('保存缺 title 非空校验')
+
+console.log(failed ? `\n${failed} 项失败` : '\nTaskBoard 拖拽任务栏全部契约断言通过')
+process.exit(failed ? 1 : 0)

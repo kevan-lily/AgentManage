@@ -26,7 +26,9 @@
               :key="row.id"
               class="agent-card"
               :class="{ 'is-builtin': row.source === 'builtin', 'is-selected': selected && selected.id === row.id }"
+              draggable="true"
               @click="onSelectAgent(row)"
+              @dragstart="onCardDragStart($event, row.id)"
             >
               <!-- 角标：内置（服务端提供）/ 最高管理员（lizhengkai_skill，判定复用 crownVisible） -->
               <span v-if="row.source === 'builtin'" class="corner-badge">内置</span>
@@ -259,6 +261,13 @@ const agentView = computed(() =>
 // 岗位徽章：description 命中内置岗位名返回岗位，未命中回退「未设岗」
 function roleKeyOf(row) {
   return matchRole(row.description)?.key ?? ''
+}
+
+// 拖拽出卡：把 agent 名写进 dataTransfer（类型 text/agent-name，与 TaskBoard 任务栏 drop 端一致），
+// effectAllowed='copy' 表示复制语义——拖去组队不会把工位卡从卡片墙移走
+function onCardDragStart(e, name) {
+  e.dataTransfer.setData('text/agent-name', name)
+  e.dataTransfer.effectAllowed = 'copy'
 }
 
 function roleNameOf(row) {

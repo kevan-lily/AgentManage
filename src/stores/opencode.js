@@ -713,6 +713,37 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadCommands()
   }
 
+  // ===== 组队任务栏数据链：amui taskboard.* RPC（本地任务卡数组，操作驱动刷新、不轮询）=====
+
+  // 任务卡列表（taskboard.list 的 cards：{ id, title, description, leader, members, directory?, createdAt, updatedAt }）
+  const taskCards = ref([])
+  // 任务卡是否已成功加载过一次
+  const taskCardsLoaded = ref(false)
+
+  // 加载任务卡列表（文件缺失/损坏时插件返回空态，即新建态而非错误）
+  async function loadTaskboard() {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.taskboardList()
+    taskCards.value = res.cards
+    taskCardsLoaded.value = true
+    return taskCards.value
+  }
+
+  // 保存任务卡（无 id 新建 / 有 id 更新，createdAt 由插件侧保留）；成功后重拉列表保持快照一致，返回保存后的卡
+  async function saveTaskboard(input) {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.taskboardSave(input)
+    await loadTaskboard()
+    return res.card
+  }
+
+  // 删除任务卡；remove 非幂等（目标不存在插件侧抛错），错误向上抛由调用方 toast 含原因
+  async function removeTaskboard(id) {
+    const rpc = await getAmuiRpc()
+    await rpc.taskboardRemove(id)
+    await loadTaskboard()
+  }
+
   // ===== 备份导入导出数据链：插件 backup.*（zip 打包白名单文件，凭据永远脱敏）=====
 
   // 备份操作进行中标记（导出/导入共用一把锁：zip 组装与解包都可能偏大，防连点重入）
@@ -843,6 +874,11 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loadCommands,
     saveCommand,
     removeCommand,
+    taskCards,
+    taskCardsLoaded,
+    loadTaskboard,
+    saveTaskboard,
+    removeTaskboard,
     backupBusyRef,
     exportBackup,
     importBackup
