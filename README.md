@@ -34,6 +34,10 @@ npm run dev
 - ✅ MCP 服务器管理 - mcp.servers 的增删改与运行状态
 - ✅ 项目管理 - 最近项目、项目级 opencode.json、命令模板、VCS 概览
 - ✅ 备份导入导出 - 配置备份 zip（导出自动脱敏 apiKey）
+- ✅ 工作台每日简报 - 会话/用量聚合卡片，随仪表盘刷新联动
+- ✅ Agent 工位卡片墙 - AgentEditor 列表升级为头像卡片墙，角色徽标与头像本地渲染
+- ✅ 新建 Agent 岗位向导 - 分步引导创建 agent 岗位（模式、权限、模型一键配置）
+- ✅ 拖拽组队任务栏 - 任务卡拖拽组队与任务单导出；已验证：session.create/session.prompt 实测打通，任务卡可一键发起 OpenCode 会话（队长调度队员）
 
 ## 🔧 技术栈
 
