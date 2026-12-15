@@ -120,6 +120,20 @@ describe("saveTaskCard：新建与更新", () => {
     const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
     expect(onDisk.cards.find((c) => c.id === "with-dir")?.directory).toBe("/tmp/origin")
   })
+  it("新建不传 directory：返回卡与落盘卡 directory 归一为空串（RPC 编码器不接受 undefined 值键，实测 2026-12-15）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const input = makeInput()
+    expect("directory" in input).toBe(false)
+    const card = await saveTaskCard(taskboardPath, input)
+    expect(card.directory).toBe("")
+    const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
+    expect(onDisk.cards[0].directory).toBe("")
+  })
+  it("directory 显式传 null 视同未传：归一为空串（编码器要求键存在且为 string）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const card = await saveTaskCard(taskboardPath, makeInput({ directory: undefined }))
+    expect(card.directory).toBe("")
+  })
   it("members 重复项去重落盘只保留一份", async () => {
     const taskboardPath = makeTempTaskboardPath()
     const card = await saveTaskCard(taskboardPath, makeInput({ leader: "甲", members: ["甲", "乙", "甲", "乙"] }))
@@ -183,8 +197,7 @@ describe("listTaskCards：缺失与损坏按空数组处理", () => {
   it("文件缺失返回 []", async () => {
     expect(await listTaskCards(makeTempTaskboardPath())).toEqual([])
   })
-  it("读到坏 JSON 返回 []，且原文件被备份为 .bak 后缀、内容等于损坏原文", async () => {
-    const taskboardPath = makeTempTaskboardPath()
+  it("读到坏 JSON 返回 []，且原文件被备份为 .bak 后缀、内容等于损坏原文", async () => {    const taskboardPath = makeTempTaskboardPath()
     const corrupt = "{ 不是 JSON"
     writeFileSync(taskboardPath, corrupt, "utf8")
     expect(await listTaskCards(taskboardPath)).toEqual([])
@@ -199,6 +212,14 @@ describe("listTaskCards：缺失与损坏按空数组处理", () => {
     const cards = await listTaskCards(taskboardPath)
     expect(cards).toHaveLength(2)
     expect(cards.map((c) => c.id)).toEqual(["a", "b"])
+  })
+  it("缺 directory 键的历史卡归一补空串（旧数据兼容：undefined 值键会炸 RPC 编码，实测 2026-12-15）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    // 夹具卡不带 directory 键（makeCard 工厂默认形态，历史落盘数据即此形态）
+    writeFixture(taskboardPath, [{ id: "old", title: "旧卡", description: "", leader: "甲", members: ["甲"], createdAt: 1, updatedAt: 1 }])
+    const cards = await listTaskCards(taskboardPath)
+    expect(cards).toHaveLength(1)
+    expect(cards[0].directory).toBe("")
   })
 })
 describe("removeTaskCard：删除", () => {

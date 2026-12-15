@@ -84,7 +84,9 @@ export function parseTaskboardFile(raw: string): TaskboardFile {
  * 而不是抛错（list 不因此炸页）；id 补为空串，前端对空 id 卡不提供编辑/删除。
  * 关键约束：展开保留 raw 上的全部未知字段——外部可能写入本插件 schema 之外
  * 的键（sessionId、扩展元数据等），读-改-写回链路必须原样保真，绝不能剥离。
- * members 只保留字符串项；directory 非字符串归一为 undefined（可选字段缺省）。
+ * members 只保留字符串项；directory 非字符串归一为空串——RPC 响应编码器
+ * 不接受 undefined 值键（实测 2026-12-15：缺键或 undefined 值触发
+ * 「Server failed to encode its response」，空串是类型允许的最小缺省）。
  */
 function normalizeCard(raw: unknown): TaskCard {
   const obj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
@@ -99,7 +101,7 @@ function normalizeCard(raw: unknown): TaskCard {
     description: typeof obj.description === "string" ? obj.description : "",
     leader: typeof obj.leader === "string" ? obj.leader : "",
     members,
-    directory: typeof obj.directory === "string" ? obj.directory : undefined,
+    directory: typeof obj.directory === "string" ? obj.directory : "",
     createdAt: num(obj.createdAt),
     updatedAt: num(obj.updatedAt),
   } as TaskCard
@@ -217,7 +219,8 @@ export async function saveTaskCard(
     description,
     leader,
     members,
-    directory: input.directory,
+    // 空串而非 undefined：RPC 编码器不接受 undefined 值键（实测 2026-12-15 拖拽入队失败根因）
+    directory: input.directory ?? "",
     createdAt: now,
     updatedAt: now,
   }
