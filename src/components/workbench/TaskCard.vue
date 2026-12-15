@@ -284,7 +284,7 @@ const leaderOptions = computed(() => {
 })
 
 // agent id → name 映射：任务卡存的是工位 agent id（mergeAgentView 的 id），
-// 发消息附件 agents 用 name；文件 agent 的 id 与 name 相同，清单里找不到时用 id 兜底
+// 发消息附件 agents 用 name；文件 agent 的 id 为文件名，name 优先运行时值，清单里找不到时用 id 兜底
 function agentNameOf(id) {
   const row = props.agents.find((a) => a.id === id)
   return row?.name || id

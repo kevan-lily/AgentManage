@@ -80,10 +80,10 @@ if (/loadProjects|rememberedProjects|store\.projects/.test(setupText)) {
 } else {
   fail('未复用 store 项目清单（缺 loadProjects / rememberedProjects / projects 任一）')
 }
-if (/(directory.*默认|默认.*directory|draftDirectory\.value = props\.card\.directory|selectedDirectory\.value = )/.test(setupText)) {
+if (/selectedDirectory\.value\s*=\s*props\.card\.directory/.test(setupText)) {
   pass('卡上 directory 已填时作为默认选中')
 } else {
-  fail('未实现「卡上 directory 已填则默认选中」')
+  fail('未实现「卡上 directory 已填则默认选中」（缺 selectedDirectory.value = props.card.directory）')
 }
 
 // ---------- 4. 选队长交互：默认当前卡 leader ----------
@@ -113,10 +113,16 @@ if (/session\.create/.test(setupText) && /location\s*:\s*\{\s*directory/.test(se
 } else {
   fail('session.create 未以 location.directory 传会话目标目录')
 }
-if (/session\.prompt/.test(setupText) && /agents\s*:/.test(setupText)) {
+if (/agentNameOf/.test(setupText)) {
+  pass('存在 agentNameOf 映射函数（id → name，附件 agents 需 name）')
+} else {
+  fail('缺 agentNameOf 映射函数（附件 agents 需以 name 传递）')
+}
+if (/session\.prompt/.test(setupText) && /sessionID/.test(setupText) && /text:/.test(setupText)
+  && /agents\s*:\s*\[\s*\{\s*name/.test(setupText)) {
   pass('session.prompt 带 sessionID/text/agents（agent 附件）')
 } else {
-  fail('session.prompt 缺 sessionID/text/agents 链路')
+  fail('session.prompt 缺 sessionID/text/agents（agents 形状须为 [{ name }]）')
 }
 
 // ---------- 7. 结果路径 ----------
