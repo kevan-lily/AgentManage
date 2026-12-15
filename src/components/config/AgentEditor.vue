@@ -6,8 +6,8 @@
           <span>🤖 Agent 配置</span>
           <div class="header-actions">
             <el-button @click="refreshAll" :loading="loading">刷新</el-button>
-            <!-- 新建按钮占位 emit create：向导抽屉由 Task 8（AgentWizard）接手挂载 -->
-            <el-button type="primary" @click="emit('create')">新建 Agent</el-button>
+            <!-- 新建按钮：打开 AgentWizard 三步向导；emit create 保留为契约信号（照 clone/remove 模式） -->
+            <el-button type="primary" @click="onCreate">新建 Agent</el-button>
           </div>
         </div>
       </template>
@@ -143,6 +143,10 @@
         </div>
       </div>
     </el-card>
+
+    <!-- 新建 Agent 三步向导（Task 8）：独立抽屉，不与上方编辑抽屉混用；
+         落盘成功 emit created（store.saveAgentFile 内部已刷新文件清单，卡片墙自动更新） -->
+    <AgentWizard v-model="wizardVisible" />
   </div>
 </template>
 
@@ -205,8 +209,8 @@ export function mergeAgentView(fileAgents, builtinAgents) {
 // 保存经插件 agents.write 整文件写回（新文件落 agents/ 目录，旧 agent/ 目录文件原位写回）。
 // permissions 表格编辑的是 agent 定义文件 frontmatter 的 permissions 数组
 // （Permission.Ruleset 形状，实测 openapi Config.AgentEncoded 支持，见 task-7-report）。
-// 卡片四动作 emit 契约：edit(name) / clone(name) / remove(name) / create——edit/create 由 Task 8
-// （AgentWizard 向导抽屉）消费，clone/remove 在本组件内部执行落盘的同时 emit 作为契约信号。
+// 卡片四动作 emit 契约：edit(name) / clone(name) / remove(name) / create——create 已由本组件消费
+// （Task 8 接入 AgentWizard 向导抽屉），edit/clone/remove 在本组件内部执行动作的同时 emit 作为契约信号。
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
@@ -214,6 +218,7 @@ import { parseAgentFile, serializeAgentFile } from '../../utils/agentfile.js'
 import { matchRole } from '../../constants/agentRoles.js'
 import AvatarIcon, { crownVisible } from '../workbench/AvatarIcon.vue'
 import PermissionRulesTable from '../tools/PermissionRulesTable.vue'
+import AgentWizard from './AgentWizard.vue'
 
 const emit = defineEmits(['edit', 'clone', 'remove', 'create'])
 
@@ -304,10 +309,17 @@ async function onSelectAgent(row) {
   await loadIntoEditor(row)
 }
 
-// 编辑快捷动作：emit edit(name) 契约（Task 8 消费）+ 现有编辑抽屉打开逻辑
+// 编辑快捷动作：emit edit(name) 契约信号 + 现有编辑抽屉打开逻辑（Task 8 后 edit 仍走既有抽屉不变）
 function onEdit(row) {
   emit('edit', row.id)
   onSelectAgent(row)
+}
+
+// 新建快捷动作：打开 AgentWizard 三步向导；emit create 保留为契约信号（照 clone/remove 模式）
+const wizardVisible = ref(false)
+function onCreate() {
+  emit('create')
+  wizardVisible.value = true
 }
 
 // 读文件 agent 原文并解析进编辑表单
