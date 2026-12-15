@@ -39,6 +39,7 @@
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getOpencodeClient } from '../../api/client.js'
+import { extractMessages } from '../../utils/sessionmessage.js'
 
 const props = defineProps({
   // 要查看的会话 id（弹开时拉取消息）
@@ -53,17 +54,8 @@ const messages = ref([])
 const toolsOpen = ref({}) // 消息 id → 工具折叠展开态
 
 // 解析消息：text 段为正文，tool 段聚合成折叠行，reasoning（思考过程）忽略——文本为主口径
-const parsedMessages = computed(() => {
-  return messages.value.map((m) => {
-    const texts = []
-    const tools = []
-    for (const seg of m.content || []) {
-      if (seg.type === 'text' && seg.text) texts.push(seg.text)
-      else if (seg.type === 'tool') tools.push(seg)
-    }
-    return { id: m.id, role: m.type, created: m.time?.created, texts, tools }
-  })
-})
+// 映射逻辑抽到 utils/sessionmessage.js 的 extractMessages（与后续会话抽屉共用，保证口径不漂移）
+const parsedMessages = computed(() => extractMessages(messages.value))
 
 // 弹开（且拿到 sessionId）时拉取消息
 watch(
