@@ -31,6 +31,24 @@
             </transition>
           </div>
 
+          <!-- 工作台 -->
+          <div
+            class="dock-item"
+            :class="{ active: activeMenu === 'workbench' }"
+            @click="navigateTo('workbench')"
+            @mouseenter="showTooltip('workbench')"
+            @mouseleave="hideTooltip"
+          >
+            <div class="dock-icon">
+              <el-icon><Promotion /></el-icon>
+            </div>
+            <transition name="fade">
+              <div v-if="tooltipTarget === 'workbench'" class="dock-tooltip">
+                工作台
+              </div>
+            </transition>
+          </div>
+
           <!-- 身份管理 -->
           <div
             class="dock-item has-children"
@@ -405,7 +423,7 @@ import {
   FolderOpened, Download, DocumentChecked, Refresh,
   Avatar, UserFilled, Notebook, Calendar,
   MagicStick, DocumentCopy, Lock, Operation,
-  Cpu, Connection, Loading
+  Cpu, Connection, Loading, Promotion
 } from '@element-plus/icons-vue'
 
 const router = useRouter()
@@ -497,6 +515,7 @@ const cancelHideBubble = () => {
 
 const pageConfigs = {
   'dashboard': { title: '仪表盘', icon: '🏠' },
+  'workbench': { title: '工作台', icon: '🚀' },
   'agents-md': { title: '全局指令', icon: '📝' },
   'profile': { title: '用户画像', icon: '👤' },
   'memory-long': { title: '长期记忆', icon: '📚' },

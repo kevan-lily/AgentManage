@@ -13,6 +13,12 @@ const routes = [
     component: Dashboard
   },
   {
+    // 工作台页：简报 + 工位卡片墙 + 任务栏三区（懒加载与既有路由风格一致）
+    path: '/workbench',
+    name: 'Workbench',
+    component: () => import('../components/workbench/WorkbenchPage.vue')
+  },
+  {
     path: '/agents-md',
     name: 'AgentsMd',
     component: () => import('../components/identity/SoulEditor.vue')

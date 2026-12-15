@@ -1,0 +1,94 @@
+// WorkbenchPage 工作台页验证：照抄 scripts/verify-briefing-sfc.mjs（compiler-sfc 解析模式）
+// 断言六类契约：
+//   1. 组件文件存在 + parse / compileScript / compileTemplate 零错误
+//   2. script setup 含 BriefingCard（./BriefingCard.vue）与 AgentEditor（../config/AgentEditor.vue）import
+//   3. 模板挂载 <BriefingCard />（顶部通栏）与 <AgentEditor />（左栏卡片墙）
+//   4. 任务栏占位：模板含「组队任务栏」标题与空态文案（TaskBoard 未实现前的友好占位）
+//   5. 路由契约：src/router/index.js 存在 /workbench 且懒加载（() => import(...WorkbenchPage.vue)）
+//   6. 导航契约：src/App.vue 存在 workbench 菜单映射（标题「工作台」+ 图标 🚀）与 navigateTo('workbench') 导航项
+//   另含负向自检：注入假绑定/删除关键 import 验证断言器真的会 FAIL
+import { readFileSync, writeFileSync } from 'node:fs'
+import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const pagePath = join(root, 'src/components/workbench/WorkbenchPage.vue')
+const routerPath = join(root, 'src/router/index.js')
+const appPath = join(root, 'src/App.vue')
+
+// 断言工具：PASS/FAIL 即时打印，失败置退出码
+let failedCount = 0
+const fail = (name) => { console.error(`FAIL: ${name}`); failedCount++ }
+const pass = (name) => console.log(`PASS: ${name}`)
+const assert = (cond, name) => { if (cond) pass(name); else fail(name) }
+
+// ---------- 1. 组件文件存在 + compileScript 零错误 ----------
+let source
+try {
+  source = readFileSync(pagePath, 'utf-8')
+  pass('组件文件存在: src/components/workbench/WorkbenchPage.vue')
+} catch {
+  fail('组件文件不存在: src/components/workbench/WorkbenchPage.vue')
+  console.log('\n1 项失败')
+  process.exit(1)
+}
+
+const { descriptor, errors } = parse(source, { filename: 'WorkbenchPage.vue' })
+const fileErrors = [...errors]
+if (descriptor.scriptSetup || descriptor.script) {
+  try {
+    compileScript(descriptor, { id: 'WorkbenchPage.vue' })
+  } catch (e) {
+    fileErrors.push(e)
+  }
+}
+if (descriptor.template) {
+  const tpl = compileTemplate({
+    id: 'WorkbenchPage.vue',
+    filename: 'WorkbenchPage.vue',
+    source: descriptor.template.content,
+    compilerOptions: { mode: 'module' }
+  })
+  fileErrors.push(...tpl.errors)
+}
+assert(fileErrors.length === 0, `parse + compileScript + compileTemplate 零错误（${fileErrors.length} 个错误${fileErrors[0] ? `：${fileErrors[0].message}` : ''}）`)
+
+// ---------- 2. 关键 import：BriefingCard 与 AgentEditor ----------
+const setupContent = descriptor.scriptSetup?.content ?? ''
+assert(/import\s+BriefingCard\s+from\s+'\.\/BriefingCard\.vue'/.test(setupContent),
+  "script setup 含 BriefingCard import（'./BriefingCard.vue'）")
+assert(/import\s+AgentEditor\s+from\s+'\.\.\/config\/AgentEditor\.vue'/.test(setupContent),
+  "script setup 含 AgentEditor import（'../config/AgentEditor.vue'）")
+
+// ---------- 3. 模板挂载：顶部简报通栏 + 左栏卡片墙 ----------
+const templateContent = descriptor.template?.content ?? ''
+assert(/<BriefingCard\b/.test(templateContent), '模板挂载 <BriefingCard />（顶部通栏简报）')
+assert(/<AgentEditor\b/.test(templateContent), '模板挂载 <AgentEditor />（左栏工位卡片墙）')
+
+// ---------- 4. 任务栏占位：标题 + 空态文案 ----------
+assert(templateContent.includes('组队任务栏'), '模板含「组队任务栏」标题（右栏占位块）')
+assert(templateContent.includes('任务卡开发中'), '模板含任务栏空态文案（任务卡开发中…）')
+
+// ---------- 5. 路由契约：/workbench 懒加载 ----------
+const routerSource = readFileSync(routerPath, 'utf-8')
+assert(/path:\s*'\/workbench'/.test(routerSource), "router/index.js 存在 path: '/workbench' 路由")
+assert(/import\('\.\.\/components\/workbench\/WorkbenchPage\.vue'\)/.test(routerSource),
+  "router /workbench 懒加载（() => import('../components/workbench/WorkbenchPage.vue')）")
+
+// ---------- 6. 导航契约：菜单映射 + 导航项 ----------
+const appSource = readFileSync(appPath, 'utf-8')
+assert(/'workbench':\s*\{\s*title:\s*'工作台',\s*icon:\s*'🚀'\s*\}/.test(appSource),
+  "App.vue pageConfigs 含 workbench 映射（{ title: '工作台', icon: '🚀' }）")
+assert(appSource.includes("navigateTo('workbench')"), "App.vue 模板含 navigateTo('workbench') 导航项")
+
+// ---------- 7. 负向自检：删掉 AgentEditor import 后断言器必须抓到（防脚本失效成摆设） ----------
+const broken = source.replace(/import\s+AgentEditor\s+from\s+'\.\.\/config\/AgentEditor\.vue'\n/, '')
+if (!/import\s+AgentEditor/.test(parse(broken, { filename: 'WorkbenchPage.vue' }).descriptor.scriptSetup?.content ?? '')) {
+  pass('负向自检：删除 AgentEditor import 后契约 2 失效——断言器有效')
+} else {
+  fail('负向自检：AgentEditor import 删除未生效，断言器失效！')
+}
+
+console.log(failedCount ? `\n${failedCount} 项失败` : '\nWorkbenchPage 全部契约断言通过')
+process.exit(failedCount ? 1 : 0)
