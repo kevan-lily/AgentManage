@@ -40,6 +40,7 @@ import {
   saveInsight,
 } from "./services/insights.ts"
 import { defaultEdgesPath, listEdges, saveEdges } from "./services/edges.ts"
+import { defaultTaskboardPath, listTaskCards, removeTaskCard, saveTaskCard } from "./services/taskboard.ts"
 import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
@@ -54,6 +55,8 @@ export interface HandlerDeps {
   readonly insightsPath?: string
   /** 语义边存储文件路径（默认 ~/.config/opencode/amui/insights/edges.json） */
   readonly edgesPath?: string
+  /** 任务板存储文件路径（默认 ~/.config/opencode/amui/taskboard/taskboard.json） */
+  readonly taskboardPath?: string
 }
 
 /**
@@ -238,6 +241,18 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "backup.import": async (input) => {
       // 导入配置备份：zip 条目过白名单逐条恢复，凭据占位条目计入 skipped
       return importBackup(deps.configHome, input.archiveBase64)
+    },
+    "taskboard.list": async () => {
+      // 列任务卡（组队任务栏）；文件缺失/损坏返回空态（损坏时服务层先留 .bak）
+      return { cards: await listTaskCards(deps.taskboardPath ?? defaultTaskboardPath()) }
+    },
+    "taskboard.save": async (input) => {
+      // 保存任务卡（uuid 新建 / id 更新）；标题、成员与组长校验由服务层把关，原子写
+      return { card: await saveTaskCard(deps.taskboardPath ?? defaultTaskboardPath(), input) }
+    },
+    "taskboard.remove": async (input) => {
+      // 删除任务卡；目标不存在抛错（与 insight 的幂等删除语义不同），损坏文件写前先留备份
+      return removeTaskCard(deps.taskboardPath ?? defaultTaskboardPath(), input.id)
     },
   }
 }

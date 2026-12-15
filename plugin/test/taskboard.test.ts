@@ -3,6 +3,9 @@ import { tmpdir } from "node:os"
 import nodeOs from "node:os"
 import nodePath from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import type { RpcCallContext } from "@opencode/plugin/promise/rpc"
+import { Amui } from "../src/rpc.ts"
+import { createHandlers } from "../src/handlers.ts"
 import {
   type TaskCard,
   defaultTaskboardPath,
@@ -17,6 +20,27 @@ function makeTempTaskboardPath(): string {
   tempDirs.push(dir)
   mkdirSync(dir, { recursive: true })
   return nodePath.join(dir, "taskboard.json")
+}
+/** createHandlers 需要一个 configHome（taskboard 链路不读它，给独立临时目录即可） */
+function makeTempConfigHome(): string {
+  const dir = nodePath.join(tmpdir(), `amui-taskboard-confighome-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+  tempDirs.push(dir)
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+/**
+ * taskboard 方法的 RPC 调用上下文：从 Amui 契约推导。
+ * 链路测试直接调 handler，不会走到 error 工厂；signal 用一次性 AbortController。
+ */
+function makeCallContext<M extends "taskboard.list" | "taskboard.save" | "taskboard.remove">(): RpcCallContext<
+  typeof Amui["methods"][M]
+> {
+  return {
+    signal: new AbortController().signal,
+    error: () => {
+      throw new Error("taskboard 链路测试不会走到 error 工厂")
+    },
+  } as unknown as RpcCallContext<typeof Amui["methods"][M]>
 }
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -88,6 +112,13 @@ describe("saveTaskCard：新建与更新", () => {
     expect(edited?.createdAt).toBe(500)
     expect(kept?.title).toBe("不动的卡")
     expect(kept?.updatedAt).toBe(1000)
+  })
+  it("更新不传 directory 字段：落盘卡 directory 保留原值（显式传入才覆盖，前端表单缺省不清空工作目录）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    writeFixture(taskboardPath, [makeCard({ id: "with-dir", directory: "/tmp/origin" })])
+    await saveTaskCard(taskboardPath, { id: "with-dir", title: "改题", description: "d", leader: "甲", members: ["甲"] })
+    const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
+    expect(onDisk.cards.find((c) => c.id === "with-dir")?.directory).toBe("/tmp/origin")
   })
   it("members 重复项去重落盘只保留一份", async () => {
     const taskboardPath = makeTempTaskboardPath()
@@ -195,5 +226,36 @@ describe("路径越界：resolveIn 之外路径不可写", () => {
   it("list 传同形态路径同样抛错（读路径同一道防线）", async () => {
     const evil = `${tmpdir()}/xxx/../../etc/passwd`
     await expect(listTaskCards(evil)).rejects.toThrow("路径越界")
+  })
+})
+describe("taskboard RPC 链路（createHandlers）", () => {
+  it("taskboard.save → taskboard.list → taskboard.remove：往返数据一致，list 返回 { cards } 形状", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const handlers = createHandlers({ configHome: makeTempConfigHome(), taskboardPath })
+    // save：经 RPC 入口新建，返回 { card } 形状且带 uuid
+    const saved = await handlers["taskboard.save"](
+      { title: "链路卡", description: "走 RPC 入口的组队卡", leader: "甲", members: ["甲", "乙"], directory: "/tmp/chain" },
+      makeCallContext<"taskboard.save">(),
+    )
+    expect(saved.card.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+    expect(saved.card).toMatchObject({
+      title: "链路卡",
+      description: "走 RPC 入口的组队卡",
+      leader: "甲",
+      members: ["甲", "乙"],
+      directory: "/tmp/chain",
+    })
+    // save 写的是注入的 taskboardPath（而非默认 ~/.config 路径），临时文件应已产生
+    expect(existsSync(taskboardPath)).toBe(true)
+    // list：返回 { cards } 形状，读到的卡与 save 返回值全等（往返一致）
+    const listed = await handlers["taskboard.list"]({}, makeCallContext<"taskboard.list">())
+    expect(Array.isArray(listed.cards)).toBe(true)
+    expect(listed.cards).toHaveLength(1)
+    expect(listed.cards[0]).toEqual(saved.card)
+    // remove：返回 { ok: true }，再 list 确认已删空
+    const removed = await handlers["taskboard.remove"]({ id: saved.card.id }, makeCallContext<"taskboard.remove">())
+    expect(removed).toEqual({ ok: true })
+    const listedAfter = await handlers["taskboard.list"]({}, makeCallContext<"taskboard.list">())
+    expect(listedAfter.cards).toHaveLength(0)
   })
 })

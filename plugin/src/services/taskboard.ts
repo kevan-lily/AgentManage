@@ -34,10 +34,11 @@ export function defaultTaskboardPath(): string {
 /**
  * 任务板路径校验：任何读写入口的第一道防线。
  * 本服务直接收完整路径（saveTaskCard/listTaskCards/removeTaskCard 的 path 参数），
- * 没有独立根可挂，穿越防护按 resolveIn 的同一语义推广——
- * resolveIn(configHome, relative) 拦的是 relative 里的 ".." 段把定位推出根；
- * 等价判定：原样 path 剔除 "." / ".." 段后重新解析，若与直接解析结果不同，
- * 说明 path 发生过真实回退（如 ~/xxx/../../etc/passwd 形态），一律抛「路径越界」。
+ * 没有独立根可挂，穿越防护比 resolveIn 更严——
+ * resolveIn(configHome, relative) 只拦把定位推出根的 ".." 段，此处任何产生实际
+ * 回退效果的 ".."（含根内回退）一律拒；判定方式：原样 path 剔除 "." / ".." 段后
+ * 重新解析，若与直接解析结果不同，说明 path 发生过真实回退（如
+ * ~/xxx/../../etc/passwd 形态），即抛「路径越界」。
  * 另以 resolveIn(目录根, 文件名) 做形式兜底，保持与 files.ts 同一纪律。
  * 返回规范化后的路径，后续读写统一用它。
  */
