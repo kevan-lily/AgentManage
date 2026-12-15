@@ -12,6 +12,19 @@ import { resolveIn } from "./guard.ts"
  * 不与其他进程共写，沿用 insights 的整套磁盘纪律（磁盘无小事）：
  * version 1 严格解析、字段宽容归一、损坏留底、原子写、resolveIn 防穿越。
  */
+/**
+ * 任务卡会话记录：该卡已发起的一次 OpenCode 会话（发起时的队长快照随卡落盘，
+ * 之后会话内成员变化不影响卡上记录）。六字段全部为 JSON 值（无 undefined），
+ * 供 RPC 响应编码器直接序列化。
+ */
+export interface TaskCardSession {
+  sessionID: string
+  title: string
+  directory: string
+  leaderName: string
+  createdAt: number
+  lastMessageAt: number
+}
 export interface TaskCard {
   id: string
   title: string
@@ -19,6 +32,8 @@ export interface TaskCard {
   leader: string
   members: string[]
   directory?: string
+  /** 该卡已发起的 OpenCode 会话（可选：normalizeCard 对旧文件缺键归一为 []） */
+  sessions?: TaskCardSession[]
   createdAt: number
   updatedAt: number
 }
@@ -88,6 +103,28 @@ export function parseTaskboardFile(raw: string): TaskboardFile {
  * 不接受 undefined 值键（实测 2026-12-15：缺键或 undefined 值触发
  * 「Server failed to encode its response」，空串是类型允许的最小缺省）。
  */
+/**
+ * sessions 字段归一：该卡已发起会话列表。非数组归一为 []（旧文件无此键、外部写坏类型）；
+ * 每项六字段按类型归一 JSON 缺省（sessionID/title/directory/leaderName → ""，
+ * createdAt/lastMessageAt → 0，非对象项视同全缺省）——RPC 响应编码器不接受
+ * undefined 值键（与 directory 同一铁律，实测 2026-12-15：缺键或 undefined 值
+ * 触发「Server failed to encode its response」）。
+ */
+function normalizeSessions(raw: unknown): TaskCardSession[] {
+  if (!Array.isArray(raw)) return []
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+  return raw.map((item): TaskCardSession => {
+    const s = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {}
+    return {
+      sessionID: typeof s.sessionID === "string" ? s.sessionID : "",
+      title: typeof s.title === "string" ? s.title : "",
+      directory: typeof s.directory === "string" ? s.directory : "",
+      leaderName: typeof s.leaderName === "string" ? s.leaderName : "",
+      createdAt: num(s.createdAt),
+      lastMessageAt: num(s.lastMessageAt),
+    }
+  })
+}
 function normalizeCard(raw: unknown): TaskCard {
   const obj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
@@ -102,6 +139,9 @@ function normalizeCard(raw: unknown): TaskCard {
     leader: typeof obj.leader === "string" ? obj.leader : "",
     members,
     directory: typeof obj.directory === "string" ? obj.directory : "",
+    // sessions 归一在 ...obj 展开之后：未知字段先由展开保真落位，sessions 以归一值
+    // 覆盖展开透传的原始值（脏数据透传会炸 RPC 编码，且不破坏未知字段保真语义）
+    sessions: normalizeSessions(obj.sessions),
     createdAt: num(obj.createdAt),
     updatedAt: num(obj.updatedAt),
   } as TaskCard
@@ -188,7 +228,16 @@ async function writeCards(taskboardPath: string, cards: TaskCard[]): Promise<voi
  */
 export async function saveTaskCard(
   taskboardPath: string,
-  input: { id?: string; title: string; description: string; leader: string; members: string[]; directory?: string },
+  input: {
+    id?: string
+    title: string
+    description: string
+    leader: string
+    members: string[]
+    directory?: string
+    /** 已发起会话列表；可选——显式传入才覆盖（前端不传时不清掉已记录的会话） */
+    sessions?: TaskCardSession[]
+  },
 ): Promise<TaskCard> {
   const path = assertTaskboardPath(taskboardPath)
   const title = typeof input.title === "string" ? input.title.trim() : ""
@@ -209,6 +258,8 @@ export async function saveTaskCard(
     target.leader = leader
     target.members = members
     if (input.directory !== undefined) target.directory = input.directory
+    // sessions 与 directory 同一覆盖语义：仅显式传入时覆盖，传入值先归一（脏数据不落盘）
+    if (input.sessions !== undefined) target.sessions = normalizeSessions(input.sessions)
     target.updatedAt = now
     await writeCards(path, cards)
     return target
@@ -221,6 +272,8 @@ export async function saveTaskCard(
     members,
     // 空串而非 undefined：RPC 编码器不接受 undefined 值键（实测 2026-12-15 拖拽入队失败根因）
     directory: input.directory ?? "",
+    // 未传归一 []（JSON 缺省），传入值先归一，脏数据不落盘
+    sessions: input.sessions === undefined ? [] : normalizeSessions(input.sessions),
     createdAt: now,
     updatedAt: now,
   }

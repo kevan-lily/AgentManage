@@ -1,6 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { TaskCard } from "./services/taskboard.ts"
+import type { TaskCard, TaskCardSession } from "./services/taskboard.ts"
 
 /** 字段类型表：key -> 期望类型名；"array" 映射 Array.isArray 判定（typeof 不返回 "array"） */
 type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" | "array" }
@@ -485,15 +485,17 @@ export const Amui = Rpc.define({
           leader: string
           members: string[]
           directory?: string
+          /** 该卡已发起的 OpenCode 会话（normalizeCard 对旧文件缺键归一 []） */
+          sessions?: TaskCardSession[]
           createdAt: number
           updatedAt: number
         }>
       }>({ cards: "array" }),
     },
     /**
-     * 保存任务卡：{ id?, title, description, leader, members, directory? } → { card }。
-     * 无 id 新建（uuid），有则更新（保留 createdAt；directory 仅显式传入时覆盖——
-     * 前端表单缺省该字段时不清空既有工作目录）；title 非空、leader 必须在 members 内、
+     * 保存任务卡：{ id?, title, description, leader, members, directory?, sessions? } → { card }。
+     * 无 id 新建（uuid），有则更新（保留 createdAt；directory 与 sessions 均仅显式传入时覆盖——
+     * 前端表单缺省该字段时不清空既有工作目录/已记录会话）；title 非空、leader 必须在 members 内、
      * members 去重由服务层校验；原子写，损坏文件写前先留 .bak-<时间戳> 备份。
      * card 为完整任务卡对象（字段类型由服务层返回值保证，objectShape 无 object 形态故不逐字段校验）。
      */
@@ -505,6 +507,8 @@ export const Amui = Rpc.define({
         leader: string
         members: string[]
         directory?: string
+        /** 已发起会话列表；可选——显式传入才覆盖，前端不传时不清掉已记录的会话 */
+        sessions?: TaskCardSession[]
       }>({ title: "string", members: "array" }),
       output: objectShape<{ card: TaskCard }>({}),
     },

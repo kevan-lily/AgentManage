@@ -280,3 +280,51 @@ describe("taskboard RPC 链路（createHandlers）", () => {
     expect(listedAfter.cards).toHaveLength(0)
   })
 })
+describe("sessions：任务卡会话记录字段（发起时队长随卡落盘）", () => {
+  /** 两项合法会话记录的夹具（含发起时队长 leaderName） */
+  const twoSessions = [
+    { sessionID: "ses-a", title: "会话甲", directory: "/tmp/a", leaderName: "甲", createdAt: 1000, lastMessageAt: 2000 },
+    { sessionID: "ses-b", title: "会话乙", directory: "/tmp/b", leaderName: "乙", createdAt: 3000, lastMessageAt: 4000 },
+  ]
+  it("save 带 sessions 两项：list 回读长度 2 且字段值一致（含 leaderName）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const saved = await saveTaskCard(taskboardPath, makeInput({ sessions: twoSessions }))
+    expect(saved.sessions).toEqual(twoSessions)
+    const cards = await listTaskCards(taskboardPath)
+    expect(cards[0].sessions).toHaveLength(2)
+    expect(cards[0].sessions).toEqual(twoSessions)
+  })
+  it("旧文件手写 JSON 无 sessions 键（含扩展字段 customNote）：list 不炸且 customNote 保真；save 更新不带 sessions 回读 sessions 归一 [] 且 customNote 仍保真", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    writeFixture(taskboardPath, [
+      { id: "legacy", title: "旧卡", description: "", leader: "甲", members: ["甲"], createdAt: 1, updatedAt: 1, customNote: "x" },
+    ])
+    const cards = await listTaskCards(taskboardPath)
+    expect(cards).toHaveLength(1)
+    // customNote 是 schema 外扩展字段：TaskCard 类型不含它，经 unknown 断言读取保真值
+    expect((cards[0] as unknown as Record<string, unknown>).customNote).toBe("x")
+    await saveTaskCard(taskboardPath, { id: "legacy", title: "改题", description: "d", leader: "甲", members: ["甲"] })
+    const after = await listTaskCards(taskboardPath)
+    expect(after[0].sessions).toEqual([])
+    expect((after[0] as unknown as Record<string, unknown>).customNote).toBe("x")
+  })
+  it("save 第二次不带 sessions：回读保持第一次的两项（显式不传不清空，照 directory 覆盖语义）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const first = await saveTaskCard(taskboardPath, makeInput({ sessions: twoSessions }))
+    await saveTaskCard(taskboardPath, { id: first.id, title: "改题", description: "d", leader: "甲", members: ["甲"] })
+    const cards = await listTaskCards(taskboardPath)
+    expect(cards[0].sessions).toEqual(twoSessions)
+  })
+  it("sessions 项含 undefined 值键（sessionID: undefined）：normalizeCard 归一为六字段 JSON 缺省（RPC 编码器不接受 undefined 值键）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    // JS 对象层面写入 undefined 值键：writeFixture 落盘时 JSON.stringify 丢弃该键（键缺失形态），
+    // normalizeCard 对「键缺失」与「undefined 值」走同一 typeof 归一分支，结果一致
+    writeFixture(taskboardPath, [
+      { id: "dirty", title: "脏卡", description: "", leader: "甲", members: ["甲"], createdAt: 1, updatedAt: 1, sessions: [{ sessionID: undefined, title: "t" }] },
+    ])
+    const cards = await listTaskCards(taskboardPath)
+    expect(cards[0].sessions).toEqual([
+      { sessionID: "", title: "t", directory: "", leaderName: "", createdAt: 0, lastMessageAt: 0 },
+    ])
+  })
+})
