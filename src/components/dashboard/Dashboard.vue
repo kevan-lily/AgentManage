@@ -3,6 +3,11 @@
     <!-- 顶部细状态条：健康检测全在这里（服务状态/版本/主机/延迟/活跃会话数） -->
     <StatusBar />
 
+    <!-- 简报卡行：每日简报独占整行（容器复用 insight-row 的网格独占模式，单卡自然占满） -->
+    <div class="briefing-row">
+      <BriefingCard ref="briefingCardRef" />
+    </div>
+
     <!-- 第一行：Agent 思维片段（独占整行；原顶部欢迎栏已删，今日三数并入 TokenStats 卡头） -->
     <div class="insight-row">
       <InsightStream ref="insightStreamRef" />
@@ -38,6 +43,7 @@ import InsightStream from './InsightStream.vue'
 import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import TokenStats from './TokenStats.vue'
+import BriefingCard from '../workbench/BriefingCard.vue'
 
 const usageStore = useUsageStore()
 
@@ -48,6 +54,7 @@ const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
 const tokenStatsRef = ref(null)
+const briefingCardRef = ref(null) // 每日简报卡（自带首拉，refresh 供统一刷新回调调用）
 const countdown = ref(30)
 let refreshTimer = null
 
@@ -91,6 +98,10 @@ async function refreshAllComponents() {
   if (quickActionsRef.value?.loadRecentItems) {
     quickActionsRef.value.loadRecentItems()
   }
+  // 7. 刷新每日简报卡（并入既有 30 秒定时器，未新建定时器）
+  if (briefingCardRef.value?.refresh) {
+    briefingCardRef.value.refresh()
+  }
 }
 
 // 停止自动刷新
@@ -125,6 +136,15 @@ onUnmounted(() => {
 
 /* 第一行：思维片段独占整行（auto-fit 单卡自然占满，保留以兼容窄容器回落） */
 .insight-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* 简报卡行：每日简报独占整行（样式与 insight-row 既有模式一致，auto-fit 单卡自然占满） */
+.briefing-row {
   width: 100%;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
