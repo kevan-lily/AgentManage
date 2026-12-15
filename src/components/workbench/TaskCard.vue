@@ -363,6 +363,20 @@ function openConversation(record) {
   conversationVisible.value = true
 }
 
+// 续聊活跃回传（SessionConversationDrawer emit 'session-activity'）：抽屉发送成功且消息流重拉成功后，
+// 把最新一条消息的服务端时间同步到对应会话记录的 lastMessageAt（设计要求：发送成功后 lastMessageAt
+// 刷新到任务卡）。找不到对应记录（sessionID 不匹配）或时间非数值则静默忽略
+function onSessionActivity(payload) {
+  const record = (props.card.sessions || []).find((s) => s.sessionID === payload?.sessionID)
+  if (!record || typeof payload.lastMessageAt !== 'number') return
+  // 本地即时生效：record 与 store.taskCards 同源（容器以 store 响应式对象传 props），直改字段即可
+  // 触发会话行 relativeTime 重渲染；持久化走下方 emit('save')
+  record.lastMessageAt = payload.lastMessageAt
+  // sessions 是「显式传入才覆盖」语义：emit save 必须带合并完整列表（同 onConfirmLaunch 落卡），
+  // 只传单条会清掉其余记录
+  emit('save', buildInput({ sessions: [...(props.card.sessions || [])] }), props.card)
+}
+
 // 相对时间（会话行展示，照 ProjectStats 口径）：刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 年前
 function relativeTime(ms) {
   if (!ms || ms <= 0) return ''
@@ -392,6 +406,10 @@ async function onConfirmLaunch() {
     ElMessage.warning('请选择队长')
     return
   }
+  // 标题非空闸：空标题卡发起时 session.create/prompt 都会成功（会话标题有兜底），但落卡
+  // emit('save') 会被插件「任务卡标题不能为空」拒绝——出现假成功 + 会话记录丢失。
+  // 与保存/入队/转移队长/移出等所有触发持久化的动作统一过这道闸
+  if (!ensureTitle()) return
   launching.value = true
   try {
     const client = await getOpencodeClient()
@@ -420,7 +438,9 @@ async function onConfirmLaunch() {
       lastMessageAt: Date.now()
     }
     const sessions = [...(props.card.sessions || []), record]
-    ElMessage.success('会话已发起，会话记录已登记到任务卡')
+    // toast 只说「会话已发起」：emit('save') 是 fire-and-forget，登记结果要等 RPC 链路返回才知道，
+    // 成败由 save 链路自己的 toast 反映，这里不得超前承诺「已登记到任务卡」
+    ElMessage.success('会话已发起')
     dialogVisible.value = false
     openConversation(record)
     emit('save', buildInput({ sessions }), props.card)
@@ -448,8 +468,8 @@ async function onConfirmLaunch() {
     <!-- 会话记录行（Task 5）：card.sessions 非空渲染，标题 + 相对时间 + 目录小字，点击整行开抽屉 -->
     <div v-if="card.sessions && card.sessions.length" class="session-lines">
       <div
-        v-for="s in card.sessions"
-        :key="s.sessionID"
+        v-for="(s, si) in card.sessions"
+        :key="s.sessionID || `empty-${si}`"
         class="session-line"
         title="点击查看会话记录"
         @click="openConversation(s)"
@@ -595,7 +615,8 @@ async function onConfirmLaunch() {
     </el-dialog>
 
     <!-- 会话抽屉（Task 5 真组件）：发起成功或点击会话行打开，内部自拉消息流、支持续聊与刷新；
-         leaderName 走 agentNameOf 映射为 agent 名（落卡存的是工位 agent id） -->
+         leaderName 走 agentNameOf 映射为 agent 名（落卡存的是工位 agent id）；
+         session-activity：续聊发送成功且重拉成功后回传最新消息时间，同步刷新任务卡 lastMessageAt -->
     <SessionConversationDrawer
       v-if="conversationSession"
       v-model="conversationVisible"
@@ -604,6 +625,7 @@ async function onConfirmLaunch() {
       :directory="conversationSession.directory"
       :leader-name="agentNameOf(conversationSession.leaderName)"
       :session-time="conversationSession.createdAt"
+      @session-activity="onSessionActivity"
     />
   </div>
 </template>

@@ -386,7 +386,8 @@ if (/conversationSession/.test(cardSetup) && /v-if="conversationSession"/.test(c
 }
 // ---------- 10. 会话记录行 + 会话抽屉真组件（Task 5） ----------
 // 10.1 会话行：模板 v-for card.sessions 渲染（sessions 非空才出），点击 openConversation 打开抽屉
-if (/v-for="s in card\.sessions"/.test(cardTpl) && /openConversation/.test(cardTpl) && /function openConversation/.test(cardSetup)) {
+//     （正则兼容带 index 的 v-for 写法：会话行 key 用 sessionID || `empty-${index}` 兜底防脏数据重复 key）
+if (/v-for="\(?s(?:,\s*\w+)?\)? in card\.sessions"/.test(cardTpl) && /openConversation/.test(cardTpl) && /function openConversation/.test(cardSetup)) {
   pass('会话记录行：v-for card.sessions 渲染 + 点击 openConversation 打开抽屉')
 } else {
   fail('缺会话记录行（模板需 v-for="s in card.sessions" + openConversation 接线）')
@@ -398,6 +399,27 @@ if (/SessionConversationDrawer/.test(cardTpl)
   pass('会话抽屉真组件挂载：SessionConversationDrawer + sessionID/sessionTitle/directory/leaderName 四 props')
 } else {
   fail('会话抽屉未挂真组件（需 SessionConversationDrawer + 四 props 绑定）')
+}
+// ---------- 11. 终审修复断言（发起面板闸门 + toast 文案） ----------
+// 11.1 发起闸门（review 终审 Important 1）：onConfirmLaunch 函数体内必须先过 ensureTitle 标题闸、
+//     再置 launching（空标题卡发起：会话标题有兜底会创建成功「假成功」，落卡 emit('save') 被插件
+//     「任务卡标题不能为空」拒绝 → 用户看到成功 toast 后紧接保存失败，刷新后会话行丢失）
+const onConfirmLaunchBody = (cardSetup.match(/async function onConfirmLaunch\(\) \{[\s\S]*?\n\}/) || [''])[0]
+const ensureIdx = onConfirmLaunchBody.indexOf('ensureTitle()')
+const launchingIdx = onConfirmLaunchBody.indexOf('launching.value = true')
+if (ensureIdx !== -1 && launchingIdx !== -1 && ensureIdx < launchingIdx) {
+  pass('发起闸门：onConfirmLaunch 先过 ensureTitle 标题闸再置 launching（防假成功+会话记录丢失）')
+} else {
+  fail('onConfirmLaunch 缺 ensureTitle 闸（须在 launching.value = true 置位之前调用 ensureTitle()）')
+}
+// 11.2 发起成功 toast 文案（review 终审 Minor 1）：只说「会话已发起」——emit('save') 是
+//     fire-and-forget，登记结果要等 RPC 链路返回才知道，文案不得超前承诺登记完成
+//     （剥掉行注释后检查，注释提及不构成行为）
+const cardSetupCode = cardSetup.replace(/\/\/[^\n]*/g, '')
+if (cardSetup.includes("ElMessage.success('会话已发起')") && !cardSetupCode.includes('已登记到任务卡')) {
+  pass('发起成功 toast 文案为「会话已发起」（不超前承诺登记结果，登记结果由 save 链路 toast 反映）')
+} else {
+  fail('发起成功 toast 文案需为「会话已发起」（emit save 是 fire-and-forget，不得承诺已登记）')
 }
 
 console.log(failed ? `\n${failed} 项失败` : '\nTaskBoard 拖拽任务栏全部契约断言通过')

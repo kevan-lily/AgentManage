@@ -1,7 +1,7 @@
 <!--
   SessionConversationDrawer：任务卡会话抽屉（Task 5，平台内闭环）
   - 结构：620px el-drawer（风格照 AgentEditor 换版详情抽屉）+ #header 信息区（标题 / 队长 / 目录 / 刷新按钮）
-    + 消息流固定高度内部滚动（extractMessages 映射渲染，user/assistant 气泡区分样式，tools 段折叠行
+    + 消息流 flex 自撑剩余高度内部滚动（extractMessages 映射渲染，user/assistant 气泡区分样式，tools 段折叠行
     「工具调用 N 次」，空态 el-empty「暂无消息」）+ #footer 输入区置底（textarea + 发送按钮）
   - 数据：抽屉打开（或切换会话）时经 client.message.list({ sessionID, limit: '200' }) 自拉消息
     （接口形状照 SessionMessagesDialog.vue 实测口径：→ { data: [消息], cursor }）；刷新按钮手动重拉；
@@ -31,7 +31,7 @@
       </div>
     </template>
 
-    <!-- 消息流：固定高度内部滚动；空态「暂无消息」 -->
+    <!-- 消息流：flex 自撑剩余高度内部滚动；空态「暂无消息」 -->
     <div ref="msgsBox" v-loading="loading" class="drawer-msgs">
       <template v-if="messages.length > 0">
         <div v-for="m in messages" :key="m.id" class="msg-item" :class="m.role">
@@ -93,7 +93,7 @@ const props = defineProps({
   // 会话发起时间（毫秒时间戳，TaskCard 会话记录的 createdAt）：头部展示；0 时不展示该段
   sessionTime: { type: Number, default: 0 }
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'session-activity'])
 
 const loading = ref(false)
 const sending = ref(false)
@@ -107,15 +107,17 @@ const msgsBox = ref(null) // 消息流容器：重拉后滚到底部
 let msgReqSeq = 0
 
 // 拉消息流：client.message.list（limit '200'，照现役口径）→ created 升序兜底排序
-// → extractMessages 映射 → 成功后滚底；写回 / 报错降级 / 复位 loading 三出口全按请求序号守卫
+// → extractMessages 映射 → 成功后滚底；写回 / 报错降级 / 复位 loading 三出口全按请求序号守卫。
+// 返回布尔值：成功拉到并写回 messages 返回 true；sessionID 缺失、stale 丢弃（seq 不匹配）、
+// catch 失败均返回 false（watch 调用处不消费返回值；onSend 靠它判断是否回传 session-activity）
 async function loadMessages() {
-  if (!props.sessionID) return
+  if (!props.sessionID) return false
   const seq = ++msgReqSeq
   loading.value = true
   try {
     const client = await getOpencodeClient()
     const r = await client.message.list({ sessionID: props.sessionID, limit: '200' })
-    if (seq !== msgReqSeq) return // 响应回来时已有更新的请求在途，丢弃本次结果
+    if (seq !== msgReqSeq) return false // 响应回来时已有更新的请求在途，丢弃本次结果
     const rows = Array.isArray(r?.data) ? r.data : []
     // created 升序兜底排序：滚底行为隐含假定服务端按时间升序返回，此处显式排序消除静默依赖；
     // created 缺失（非数值）排最后；比较函数不得返回 NaN（Infinity - Infinity），故双缺失时返回 0
@@ -128,9 +130,11 @@ async function loadMessages() {
     messages.value = extractMessages(rows)
     await nextTick()
     if (msgsBox.value) msgsBox.value.scrollTop = msgsBox.value.scrollHeight
+    return true
   } catch (e) {
-    if (seq !== msgReqSeq) return
+    if (seq !== msgReqSeq) return false
     ElMessage.error('拉取会话消息失败: ' + (e.message || e))
+    return false
   } finally {
     if (seq === msgReqSeq) loading.value = false // stale 响应不复位新请求的 loading
   }
@@ -148,7 +152,8 @@ watch(
   }
 )
 
-// 发送续聊：session.prompt（agents 带队长附件）→ 成功清空输入并自动重拉消息流；
+// 发送续聊：session.prompt（agents 带队长附件）→ 成功清空输入并自动重拉消息流 → 重拉成功才
+// emit session-activity（最新消息服务端时间回传任务卡刷新 lastMessageAt，失败不回传不伪造）；
 // sending 防重复：入口直接 return，finally 复位
 async function onSend() {
   const text = draft.value.trim()
@@ -163,7 +168,15 @@ async function onSend() {
     })
     draft.value = ''
     ElMessage.success('消息已发送')
-    await loadMessages()
+    // 发送成功后自动重拉消息流；重拉成功（ok 为 true）且消息列表非空、末条时间为数值时，
+    // 才把最新一条消息的服务端时间回传任务卡（emit session-activity，由 TaskCard 刷新
+    // 会话记录的 lastMessageAt）。重拉失败不回传——时间不更新好过更新错，
+    // 禁止用 Date.now() 兜底伪造服务端时间；消息已按 created 升序排序，最后一条即最新
+    const ok = await loadMessages()
+    const last = messages.value[messages.value.length - 1]
+    if (ok && last && typeof last.created === 'number') {
+      emit('session-activity', { sessionID: props.sessionID, lastMessageAt: last.created })
+    }
   } catch (e) {
     ElMessage.error('发送失败: ' + (e.message || e))
   } finally {
@@ -218,9 +231,19 @@ function directoryName(directory) {
   color: var(--el-text-color-secondary);
 }
 
-/* 消息流：固定高度内部滚动（头部/输入区由 el-drawer header/footer 承载） */
+/* el-drawer body 改 flex column：消息流以 flex 自撑剩余高度，替代 100vh 减魔法数的硬编码
+   （标题换行或小屏下不再遮挡、不出现双滚动条）；头部/输入区在 el-drawer header/footer 插槽，
+   不受 body 布局影响。body 自身不再滚动（overflow hidden），滚动收口到 .drawer-msgs */
+:deep(.el-drawer__body) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 消息流：flex 自撑剩余高度内部滚动 */
 .drawer-msgs {
-  height: calc(100vh - 230px);
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px 2px;
 }

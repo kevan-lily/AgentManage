@@ -156,5 +156,71 @@ assert(
   '抽屉 loadMessages 含 time.created 升序兜底排序'
 )
 
+// ===== 终审修复断言（round 2）：lastMessageAt 回传 + 高度布局 =====
+// 提取 loadMessages / onSend 函数体（函数结尾为顶格 }，内部嵌套块均有缩进，非贪婪匹配安全）
+const loadBody = (drawerSrc.match(/async function loadMessages\(\) \{[\s\S]*?\n\}/) || [''])[0]
+const onSendBody = (drawerSrc.match(/async function onSend\(\) \{[\s\S]*?\n\}/) || [''])[0]
+
+// 契约 8（终审修复）：loadMessages 返回布尔——sessionID 缺失 / stale 丢弃 / catch 失败三出口
+// return false，成功写回 messages 后 return true（watch 调用处不消费返回值，签名变化无害）
+assert(
+  (loadBody.match(/return false/g) || []).length >= 3 && loadBody.includes('return true'),
+  'loadMessages 返回布尔：失败三出口 return false + 成功写回 return true'
+)
+
+// 契约 9（终审修复）：onSend 消费 loadMessages 返回值——发送成功且重拉成功（ok 为 true）才
+// emit session-activity；emit 调用必须在 await loadMessages() 取值之后
+const okIdx = onSendBody.indexOf('await loadMessages()')
+const emitIdx = onSendBody.indexOf("emit('session-activity'")
+assert(
+  /const ok = await loadMessages\(\)/.test(onSendBody)
+    && okIdx !== -1 && emitIdx !== -1 && emitIdx > okIdx
+    && /if \(ok\b/.test(onSendBody),
+  'onSend 消费 loadMessages 返回值：重拉成功（ok）才 emit session-activity'
+)
+
+// 契约 10（终审修复）：lastMessageAt 取消息列表最后一条的 created（服务端时间，已按升序排序
+// 最后一条即最新），禁止用 Date.now() 兜底伪造服务端时间（剥掉行注释后检查，注释提及不构成行为）
+const onSendCode = onSendBody.replace(/\/\/[^\n]*/g, '')
+assert(
+  /messages\.value\[messages\.value\.length - 1\]/.test(onSendBody)
+    && /lastMessageAt:\s*last\.created/.test(onSendBody)
+    && !onSendCode.includes('Date.now()'),
+  'session-activity 的 lastMessageAt 取最后一条消息 created（无 Date.now() 兜底）'
+)
+
+// 契约 11（终审修复）：defineEmits 声明 session-activity（保留既有 update:modelValue）
+assert(
+  /defineEmits\(\[\s*'update:modelValue',\s*'session-activity'\s*\]\)/.test(drawerSrc),
+  '抽屉 defineEmits 声明 update:modelValue + session-activity'
+)
+
+// 契约 12（终审修复）：.drawer-msgs 用 flex 自撑剩余高度（flex: 1 + min-height: 0），
+// 不含 calc(100vh 魔法数——标题换行或小屏下不再遮挡/双滚动条
+const msgsStyle = (drawerSrc.match(/\.drawer-msgs\s*\{[^}]*\}/) || [''])[0]
+assert(
+  /flex:\s*1/.test(msgsStyle) && /min-height:\s*0/.test(msgsStyle) && !msgsStyle.includes('calc(100vh'),
+  '.drawer-msgs 样式 flex:1 + min-height:0 自撑高度（无 calc(100vh 魔法数）'
+)
+
+// 契约 13（终审修复）：TaskCard 绑定 @session-activity，且 handler emit save 时带完整 sessions
+// 合并列表（sessions 是「显式传入才覆盖」语义，只传单条会清掉其余记录）
+const taskCardFullPath = join(here, '../src/components/workbench/TaskCard.vue')
+let taskCardSrc = ''
+try {
+  taskCardSrc = readFileSync(taskCardFullPath, 'utf-8')
+} catch {
+  console.error('TaskCard.vue 读取失败（终审断言契约 13 无法执行）')
+  process.exitCode = 1
+}
+const activityHandler = (taskCardSrc.match(/function onSessionActivity\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0]
+assert(
+  taskCardSrc.includes('@session-activity=')
+    && activityHandler.includes("emit('save'")
+    && activityHandler.includes('buildInput({ sessions')
+    && /\[\.\.\.\(props\.card\.sessions \|\| \[\]\)\]/.test(activityHandler),
+  'TaskCard 绑定 @session-activity，handler emit save 带完整 sessions 合并列表'
+)
+
 console.log(`\nFAIL 条数: ${failCount}，PASS 条数: ${passCount}`)
 console.log(process.exitCode ? '存在失败断言' : 'extractMessages 与会话抽屉全部断言通过')
