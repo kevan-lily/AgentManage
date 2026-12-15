@@ -170,8 +170,10 @@ if (/launching\s*\?\s*|:disabled="launching|:loading="launching/.test(templateTe
   fail('按钮未绑定 launching 禁用态')
 }
 
+// 跳转封堵断言：正则组合判断（router.push / router.replace 任一 + 指向 /project/detail），
+// 防 router.replace 或单参写法 router.push('/project/detail') 绕过旧的精确串匹配
 function routerPushText(text) {
-  return /\/project\/detail/.test(text) && /directory/.test(text)
+  return /router\.(push|replace)/.test(text) && /\/project\/detail/.test(text)
 }
 
 // 粗提取目标函数体：从「async function 名 / function 名」起，到下一个顶层 function 声明或文末

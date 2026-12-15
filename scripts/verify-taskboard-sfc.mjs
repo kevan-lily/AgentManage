@@ -19,9 +19,12 @@
 //      占位卡 key 用稳定本地 uid（unsaved-${card.uid}），不得依赖列表索引（unsaved-${idx}）——
 //      列表长度变化时索引后移会使 key 变更、组件销毁重建、未保存草稿丢失
 //   9. 发起会话面板（Task 4）：setup 调 gitBranches 读分支且模板含分支信息区；发起成功不再 router.push
-//      跳项目页（改 toast + 会话抽屉占位）；sessions 落卡合并既有 props.card.sessions 全量列表且
-//      leaderName 取面板选定队长；分支读取失败降级灰字「分支信息不可用」不阻塞发起；
-//      面板含任务单预览折叠（el-collapse）与队员阵容只读区
+//      跳项目页（改 toast + 会话抽屉占位；Task 5 起跳转封堵断言放宽为 router.push/replace 与
+//      /project/detail 的正则组合，防 router.replace 或单参写法绕过精确匹配）；sessions 落卡合并既有
+//      props.card.sessions 全量列表且 leaderName 取面板选定队长；分支读取失败降级灰字「分支信息不可用」
+//      不阻塞发起；面板含任务单预览折叠（el-collapse）与队员阵容只读区
+//  10. 会话记录行 + 会话抽屉（Task 5）：模板 v-for card.sessions 渲染会话行（点击 openConversation 开抽屉）、
+//      真组件 SessionConversationDrawer 挂载且绑定 sessionID/sessionTitle/directory/leaderName 四 props
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -354,11 +357,13 @@ if (/gitBranches\s*\(/.test(cardSetup) && cardTpl.includes('分支')) {
 } else {
   fail('发起面板缺分支信息（setup 需调 gitBranches，模板需有分支信息区）')
 }
-// 9.2 发起成功不再跳项目页：router.push('/project/detail') 移除，改 toast + 会话抽屉
-if (cardSetup.includes("router.push({ path: '/project/detail'") || /router\.push/.test(cardTpl)) {
-  fail('发起成功仍含跳项目页（router.push /project/detail 必须移除，改 toast + 打开会话抽屉）')
+// 9.2 发起成功不再跳项目页：router.push / router.replace 指向 /project/detail 移除，改 toast + 会话抽屉
+//     （正则组合判断，防 router.replace 或单参写法 router.push('/project/detail') 绕过旧的精确串匹配）
+const navJump = /router\.(push|replace)/
+if ((navJump.test(cardSetup) && /project\/detail/.test(cardSetup)) || (navJump.test(cardTpl) && /project\/detail/.test(cardTpl))) {
+  fail('发起成功仍含跳项目页（router.push/replace /project/detail 必须移除，改 toast + 打开会话抽屉）')
 } else {
-  pass('发起成功不再跳项目页（无 router.push /project/detail）')
+  pass('发起成功不再跳项目页（无 router.push/replace /project/detail 跳转）')
 }
 // 9.3 sessions 落卡：合并既有 props.card.sessions 全量列表 + 新记录（只传新一条会清掉既有记录），
 // leaderName 取发起面板选定的队长（selectedLeader），不是卡片当前 leader
@@ -375,9 +380,24 @@ if (/el-collapse/.test(cardTpl) && cardTpl.includes('队员阵容')) pass('发�
 else fail('发起面板缺任务单预览折叠（el-collapse）或队员阵容区')
 // 9.6 会话抽屉占位：conversationSession ref 状态 + 模板 v-if 占位（Task 5 换真组件）
 if (/conversationSession/.test(cardSetup) && /v-if="conversationSession"/.test(cardTpl)) {
-  pass('会话抽屉占位：conversationSession ref 状态 + v-if 占位（Task 5 换真组件）')
+  pass('会话抽屉挂载：conversationSession ref 状态 + v-if 守卫（Task 5 真组件沿用）')
 } else {
-  fail('缺会话抽屉占位（conversationSession ref + 模板 v-if）')
+  fail('缺会话抽屉挂载（conversationSession ref + 模板 v-if）')
+}
+// ---------- 10. 会话记录行 + 会话抽屉真组件（Task 5） ----------
+// 10.1 会话行：模板 v-for card.sessions 渲染（sessions 非空才出），点击 openConversation 打开抽屉
+if (/v-for="s in card\.sessions"/.test(cardTpl) && /openConversation/.test(cardTpl) && /function openConversation/.test(cardSetup)) {
+  pass('会话记录行：v-for card.sessions 渲染 + 点击 openConversation 打开抽屉')
+} else {
+  fail('缺会话记录行（模板需 v-for="s in card.sessions" + openConversation 接线）')
+}
+// 10.2 真抽屉挂载：SessionConversationDrawer 组件 + 四 props 绑定（sessionID/sessionTitle/directory/leaderName）
+if (/SessionConversationDrawer/.test(cardTpl)
+  && /:session-id=/.test(cardTpl) && /:session-title=/.test(cardTpl)
+  && /:directory=/.test(cardTpl) && /:leader-name=/.test(cardTpl)) {
+  pass('会话抽屉真组件挂载：SessionConversationDrawer + sessionID/sessionTitle/directory/leaderName 四 props')
+} else {
+  fail('会话抽屉未挂真组件（需 SessionConversationDrawer + 四 props 绑定）')
 }
 
 console.log(failed ? `\n${failed} 项失败` : '\nTaskBoard 拖拽任务栏全部契约断言通过')

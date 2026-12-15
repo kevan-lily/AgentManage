@@ -1,7 +1,13 @@
 // 会话消息映射纯函数断言：Node 直跑（无测试框架，与 verify-secret-mask.mjs 同方式）
 // 运行方式：node scripts/verify-session-conversation-sfc.mjs（纯 Node，不依赖服务）
 // 覆盖：extractMessages 映射规则——text 段收 texts / tool 段收 tools / reasoning 忽略 / role 取 m.type
-// 注：本脚本名含 sfc，是给 Task 5 预留的会话抽屉契约校验入口；抽屉断言由 Task 5 追加到文末占位段
+//       + Task 5 会话抽屉契约（SessionConversationDrawer.vue，模式照 verify-agentboard-sfc.mjs）：
+//       文件存在 + compileScript/compileTemplate 零错误、message.list(limit '200')、session.prompt 续聊
+//       （agents: [{ name }] 附件）、刷新按钮 :loading 与发送中 :disabled、import extractMessages 复用
+import { readFileSync } from 'node:fs'
+import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { extractMessages } from '../src/utils/sessionmessage.js'
 
 let passCount = 0
@@ -75,7 +81,60 @@ assert(r3[0].texts.length === 1 && r3[0].texts[0] === '这是答案', 'reasoning
 assert(r3[0].tools.length === 0, 'reasoning 段不进 tools')
 assert(JSON.stringify(r3[0]).includes('思考过程') === false, 'reasoning 内容完全不出现在映射结果里')
 
-// ===== Task 5 占位：会话抽屉契约断言（后续任务追加于此）=====
+// ===== Task 5：会话抽屉契约断言（SessionConversationDrawer.vue）=====
+// 模式照 verify-agentboard-sfc.mjs：compiler-sfc 解析编译校验 + 源码 grep
+
+const here = dirname(fileURLToPath(import.meta.url))
+const drawerPath = join(here, '../src/components/workbench/SessionConversationDrawer.vue')
+let drawerSrc
+try {
+  drawerSrc = readFileSync(drawerPath, 'utf-8')
+} catch {
+  assert(false, '会话抽屉文件不存在（应新建 src/components/workbench/SessionConversationDrawer.vue）')
+  console.log(`\nFAIL 条数: ${failCount}，PASS 条数: ${passCount}`)
+  process.exit(1)
+}
+assert(true, '会话抽屉文件存在')
+
+// 编译零错误：parse + compileScript + compileTemplate
+const drawerDescriptor = parse(drawerSrc, { filename: 'SessionConversationDrawer.vue' }).descriptor
+const drawerErrors = []
+try {
+  compileScript(drawerDescriptor, { id: 'SessionConversationDrawer.vue' })
+} catch (e) {
+  drawerErrors.push(e)
+}
+if (drawerDescriptor.template) {
+  const t = compileTemplate({
+    id: 'SessionConversationDrawer.vue',
+    filename: 'SessionConversationDrawer.vue',
+    source: drawerDescriptor.template.content
+  })
+  for (const err of t.errors || []) drawerErrors.push(err)
+}
+assert(drawerErrors.length === 0, '会话抽屉 parse + compileScript + compileTemplate 零错误')
+
+// 契约 1：内部自拉消息——client.message.list 调用且 limit 传字符串 '200'（现役接口形状）
+assert(
+  /client\.message\.list\(/.test(drawerSrc) && /limit:\s*'200'/.test(drawerSrc),
+  '抽屉含 client.message.list 调用且 limit 传字符串 200'
+)
+
+// 契约 2：续聊走 client.session.prompt 且带 agents: [{ name }] 附件（照 TaskCard.vue 现役调用形状）
+assert(
+  /client\.session\.prompt\(/.test(drawerSrc) && /agents:\s*\[\{\s*name/.test(drawerSrc),
+  '抽屉含 client.session.prompt 续聊调用与 agents: [{ name }] 附件'
+)
+
+// 契约 3：刷新按钮 :loading + 发送中禁用态 :disabled（防重复发送硬要求）
+assert(/:loading=/.test(drawerSrc), '抽屉含刷新/发送按钮 :loading 态')
+assert(/:disabled=/.test(drawerSrc), '抽屉含发送中 :disabled 禁用态')
+
+// 契约 4：import extractMessages（Task 3 公共函数复用，不在抽屉内重复实现映射）
+assert(
+  /import\s*\{[^}]*extractMessages[^}]*\}\s*from\s*['"][^'"]*sessionmessage\.js['"]/.test(drawerSrc),
+  '抽屉 import extractMessages（sessionmessage.js 公共函数复用）'
+)
 
 console.log(`\nFAIL 条数: ${failCount}，PASS 条数: ${passCount}`)
-console.log(process.exitCode ? '存在失败断言' : 'extractMessages 全部断言通过')
+console.log(process.exitCode ? '存在失败断言' : 'extractMessages 与会话抽屉全部断言通过')

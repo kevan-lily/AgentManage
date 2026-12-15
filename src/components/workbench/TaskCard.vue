@@ -11,8 +11,11 @@
     展示当前分支与分支清单，非 git 仓库 / git 不可用降级灰字不阻塞发起）与队长（默认当前 leader，下拉项带头像
     与岗位 tag）+ 队员阵容只读区 + 任务单预览折叠（实时反映草稿组装产出）→ prompt = 调度指令 + buildTaskMd
     任务单 → client.session.create（location.directory）→ client.session.prompt（agents 带队长名附件）→
-    成功 toast + 会话记录落卡（sessions = 既有列表 + 新一条，leaderName 记发起时选定队长）+ 打开会话抽屉占位
-    （Task 5 换真组件）；失败 toast 含原因；发起中按钮 loading 防重复点击
+    成功 toast + 会话记录落卡（sessions = 既有列表 + 新一条，leaderName 记发起时选定队长）+ 打开会话抽屉；
+    失败 toast 含原因；发起中按钮 loading 防重复点击
+  - 会话记录行（Task 5）：card.sessions 非空在描述下方渲染（标题 + 相对时间 + 目录小字 + 队长），
+    点击整行或发起成功打开 SessionConversationDrawer 真抽屉（内部自拉消息流、续聊、刷新，leaderName
+    经 agentNameOf 映射为 agent 名后传入）
   - directory 字段：目标项目（建卡可不填，发起会话时在面板选定）
 -->
 <script>
@@ -84,6 +87,7 @@ export function buildTaskMd(card) {
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AvatarIcon from './AvatarIcon.vue'
+import SessionConversationDrawer from './SessionConversationDrawer.vue'
 import { getOpencodeClient, getAmuiRpc } from '../../api/client.js'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 // matchRole 已在普通块 import（双 script 块共享同一模块作用域，setup 直接复用）
@@ -248,18 +252,27 @@ const branchesLoading = ref(false)
 const branchInfo = ref(null) // { directory, current, branches }；current 为空串即 detached HEAD
 const branchesFailed = ref(false)
 
-// 拉分支：RPC 失败不抛出，静默降级（面板其余功能照常可用）
+// 分支加载请求序号：快速切换项目 A→B 时丢弃 A 的慢响应（stale-response 防护），
+// 防止旧请求晚到覆盖 B 的分支显示
+let branchReqSeq = 0
+
+// 拉分支：RPC 失败不抛出，静默降级（面板其余功能照常可用），console.warn 留痕便于排查
 async function loadBranches(directory) {
+  const seq = ++branchReqSeq
   branchesLoading.value = true
   branchesFailed.value = false
   try {
     const rpc = await getAmuiRpc()
-    branchInfo.value = await rpc.gitBranches(directory)
-  } catch {
+    const info = await rpc.gitBranches(directory)
+    if (seq !== branchReqSeq) return // 响应回来时已有更新的请求在途，丢弃本次结果
+    branchInfo.value = info
+  } catch (e) {
+    if (seq !== branchReqSeq) return
     branchInfo.value = null
     branchesFailed.value = true
+    console.warn('[TaskCard] gitBranches 读取失败，已降级不阻塞发起:', e?.message || e)
   } finally {
-    branchesLoading.value = false
+    if (seq === branchReqSeq) branchesLoading.value = false // stale 响应不复位新请求的 loading
   }
 }
 
@@ -340,9 +353,31 @@ const promptText = computed(() => {
   return `请按下方任务单执行，队长负责拆解调度，队员按各自岗位职责承接子任务。\n\n${md}`
 })
 
-// 会话抽屉（Task 5 换真组件）：发起成功后置 conversationSession 并打开，本任务先留 v-if 占位骨架
+// 会话抽屉（Task 5 真组件）：发起成功后置 conversationSession 并打开；会话行点击同样走 openConversation
 const conversationSession = ref(null)
 const conversationVisible = ref(false)
+
+// 打开会话抽屉：置 conversationSession（抽屉按其 sessionID 拉消息流）并置 v-model 开
+function openConversation(record) {
+  conversationSession.value = record
+  conversationVisible.value = true
+}
+
+// 相对时间（会话行展示，照 ProjectStats 口径）：刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 年前
+function relativeTime(ms) {
+  if (!ms || ms <= 0) return ''
+  const diff = Date.now() - ms
+  const min = Math.floor(diff / 60000)
+  if (min < 1) return '刚刚'
+  if (min < 60) return `${min} 分钟前`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return `${hour} 小时前`
+  const day = Math.floor(hour / 24)
+  if (day < 30) return `${day} 天前`
+  const month = Math.floor(day / 30)
+  if (month < 12) return `${month} 个月前`
+  return `${Math.floor(month / 12)} 年前`
+}
 
 // 确认发起：组 prompt（promptText computed）→ 创建会话（directory 为目标项目）→ 发消息
 // （agents 带队长名）→ 成功 toast + 会话记录落卡（sessions 合并既有全量列表，leaderName 记发起时
@@ -387,8 +422,7 @@ async function onConfirmLaunch() {
     const sessions = [...(props.card.sessions || []), record]
     ElMessage.success('会话已发起，会话记录已登记到任务卡')
     dialogVisible.value = false
-    conversationSession.value = record
-    conversationVisible.value = true
+    openConversation(record)
     emit('save', buildInput({ sessions }), props.card)
   } catch (e) {
     ElMessage.error('发起会话失败: ' + (e.message || e))
@@ -410,6 +444,23 @@ async function onConfirmLaunch() {
       class="desc-input"
       placeholder="任务描述（要做什么、验收标准）"
     />
+
+    <!-- 会话记录行（Task 5）：card.sessions 非空渲染，标题 + 相对时间 + 目录小字，点击整行开抽屉 -->
+    <div v-if="card.sessions && card.sessions.length" class="session-lines">
+      <div
+        v-for="s in card.sessions"
+        :key="s.sessionID"
+        class="session-line"
+        title="点击查看会话记录"
+        @click="openConversation(s)"
+      >
+        <div class="session-line-main">
+          <span class="session-line-title">{{ s.title || '（无标题会话）' }}</span>
+          <span class="session-line-meta">{{ relativeTime(s.lastMessageAt || s.createdAt) }} · {{ directoryName(s.directory) }}</span>
+        </div>
+        <span class="session-line-leader">队长：{{ agentNameOf(s.leaderName) }}</span>
+      </div>
+    </div>
 
     <!-- 队员槽位区：拖拽接收区（dragover 高亮虚线框） -->
     <div
@@ -543,16 +594,16 @@ async function onConfirmLaunch() {
       </template>
     </el-dialog>
 
-    <!-- 会话抽屉占位（Task 5 换真组件）：发起成功后打开，先展示落卡的会话记录摘要 -->
-    <el-dialog v-model="conversationVisible" title="会话记录" width="560px">
-      <div v-if="conversationSession" class="conversation-placeholder">
-        <p class="conversation-title">{{ conversationSession.title }}</p>
-        <p class="conversation-meta">
-          队长：{{ conversationSession.leaderName }} · 项目：{{ directoryName(conversationSession.directory) }}
-        </p>
-        <p class="conversation-hint">会话详情抽屉将在后续版本提供</p>
-      </div>
-    </el-dialog>
+    <!-- 会话抽屉（Task 5 真组件）：发起成功或点击会话行打开，内部自拉消息流、支持续聊与刷新；
+         leaderName 走 agentNameOf 映射为 agent 名（落卡存的是工位 agent id） -->
+    <SessionConversationDrawer
+      v-if="conversationSession"
+      v-model="conversationVisible"
+      :session-id="conversationSession.sessionID"
+      :session-title="conversationSession.title"
+      :directory="conversationSession.directory"
+      :leader-name="agentNameOf(conversationSession.leaderName)"
+    />
   </div>
 </template>
 
@@ -760,32 +811,49 @@ async function onConfirmLaunch() {
   border-radius: 6px;
 }
 
-/* 会话抽屉占位（Task 5 换真组件）：居中摘要信息 */
-.conversation-placeholder {
+/* 会话记录行（Task 5）：sessions 非空渲染，默认低调、hover 高亮提示可点击 */
+.session-lines {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 12px;
-  text-align: center;
+  gap: 6px;
 }
-
-.conversation-title {
-  margin: 0;
-  font-size: 14px;
+.session-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.session-line:hover {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+}
+.session-line-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.session-line-title {
+  font-size: 13px;
   font-weight: 600;
   color: var(--el-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-.conversation-meta {
-  margin: 0;
-  font-size: 13px;
+.session-line-meta {
+  font-size: 12px;
   color: var(--el-text-color-secondary);
 }
-
-.conversation-hint {
-  margin: 0;
+.session-line-leader {
+  flex-shrink: 0;
   font-size: 12px;
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-secondary);
 }
 </style>
