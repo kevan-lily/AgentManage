@@ -513,6 +513,19 @@ export const Amui = Rpc.define({
       input: objectShape<{ id: string }>({ id: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
     },
+    /**
+     * 列项目分支：{ directory } → { directory, current, branches }。
+     * 只读操作：仅执行 git branch --list / --show-current 两条查询命令，无任何写操作；
+     * 非 git 仓库 / 目录不存在时抛错（错误消息含 stderr 摘要）；detached HEAD 时 current 为空串
+     * （三字段全为 JSON 值，无 undefined）。branches 按字典序排序，供任务卡会话面板展示（只读）。
+     */
+    "git.branches": {
+      input: objectShape<{ directory: string }>({ directory: "string" }),
+      output: objectShape<{ directory: string; current: string; branches: string[] }>({
+        directory: "string",
+        branches: "array",
+      }),
+    },
   },
   events: {},
 })

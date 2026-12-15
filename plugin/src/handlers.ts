@@ -26,6 +26,7 @@ import {
   writeProjectConfig,
 } from "./services/projects.ts"
 import { exportBackup, importBackup } from "./services/backup.ts"
+import { listBranches } from "./services/git.ts"
 import { buildDocTree, listWorkspaceProjects, openDocInEditor, readDocFile } from "./services/docs.ts"
 import {
   defaultMemoryPath,
@@ -253,6 +254,10 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "taskboard.remove": async (input) => {
       // 删除任务卡；目标不存在抛错（与 insight 的幂等删除语义不同），损坏文件写前先留备份
       return removeTaskCard(deps.taskboardPath ?? defaultTaskboardPath(), input.id)
+    },
+    "git.branches": async (input) => {
+      // 列项目分支（只读查询命令，无写操作）；非 git 仓库/目录不存在由服务层抛错
+      return listBranches(input.directory)
     },
   }
 }
