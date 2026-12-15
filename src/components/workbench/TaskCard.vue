@@ -603,6 +603,7 @@ async function onConfirmLaunch() {
       :session-title="conversationSession.title"
       :directory="conversationSession.directory"
       :leader-name="agentNameOf(conversationSession.leaderName)"
+      :session-time="conversationSession.createdAt"
     />
   </div>
 </template>

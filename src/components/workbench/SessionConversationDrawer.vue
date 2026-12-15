@@ -4,7 +4,8 @@
     + 消息流固定高度内部滚动（extractMessages 映射渲染，user/assistant 气泡区分样式，tools 段折叠行
     「工具调用 N 次」，空态 el-empty「暂无消息」）+ #footer 输入区置底（textarea + 发送按钮）
   - 数据：抽屉打开（或切换会话）时经 client.message.list({ sessionID, limit: '200' }) 自拉消息
-    （接口形状照 SessionMessagesDialog.vue 实测口径：→ { data: [消息], cursor }）；刷新按钮手动重拉
+    （接口形状照 SessionMessagesDialog.vue 实测口径：→ { data: [消息], cursor }）；刷新按钮手动重拉；
+    快速切换会话时旧响应按请求序号丢弃（stale-response 防护），消息按 time.created 升序兜底排序
   - 续聊：client.session.prompt({ sessionID, text, agents: [{ name }] })（照 TaskCard 发起链路现役形状，
     leaderName 由 TaskCard 侧 agentNameOf 映射为 agent 名后传入）；发送中按钮 :loading + 输入 :disabled
     防重复提交，成功后清空输入并自动重拉消息流
@@ -23,6 +24,7 @@
           <span class="drawer-title">{{ props.sessionTitle || '（无标题会话）' }}</span>
           <span class="drawer-meta">
             队长：{{ props.leaderName || '未知' }} · {{ directoryName(props.directory) }}
+            <template v-if="props.sessionTime"> · 发起：{{ formatClock(props.sessionTime) }}</template>
           </span>
         </div>
         <el-button size="small" :loading="loading" :disabled="sending" @click="loadMessages">刷新</el-button>
@@ -84,10 +86,12 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   // 会话 id：抽屉据此拉消息流 / 发续聊消息
   sessionID: { type: String, default: '' },
-  // 头部展示：会话标题 / 项目目录 / 队长 agent 名（TaskCard 侧已完成 id→name 映射）
+  // 头部展示：会话标题 / 项目目录 / 队长 agent 名（TaskCard 侧已完成 id→name 映射）/ 发起时间
   sessionTitle: { type: String, default: '' },
   directory: { type: String, default: '' },
-  leaderName: { type: String, default: '' }
+  leaderName: { type: String, default: '' },
+  // 会话发起时间（毫秒时间戳，TaskCard 会话记录的 createdAt）：头部展示；0 时不展示该段
+  sessionTime: { type: Number, default: 0 }
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -98,20 +102,37 @@ const toolsOpen = ref({}) // tools 折叠行展开状态（key 为消息 id）
 const draft = ref('')
 const msgsBox = ref(null) // 消息流容器：重拉后滚到底部
 
-// 拉消息流：client.message.list（limit '200'，照现役口径）→ extractMessages 映射 → 成功后滚底
+// 消息拉取请求序号：抽屉打开期间快速切换会话（A→B）时，A 的慢响应晚到不得覆盖 B 的消息流，
+// 也不得复位 B 请求的 loading（照 TaskCard.vue branchReqSeq 的 stale-response 防护模式）
+let msgReqSeq = 0
+
+// 拉消息流：client.message.list（limit '200'，照现役口径）→ created 升序兜底排序
+// → extractMessages 映射 → 成功后滚底；写回 / 报错降级 / 复位 loading 三出口全按请求序号守卫
 async function loadMessages() {
   if (!props.sessionID) return
+  const seq = ++msgReqSeq
   loading.value = true
   try {
     const client = await getOpencodeClient()
     const r = await client.message.list({ sessionID: props.sessionID, limit: '200' })
-    messages.value = extractMessages(Array.isArray(r?.data) ? r.data : [])
+    if (seq !== msgReqSeq) return // 响应回来时已有更新的请求在途，丢弃本次结果
+    const rows = Array.isArray(r?.data) ? r.data : []
+    // created 升序兜底排序：滚底行为隐含假定服务端按时间升序返回，此处显式排序消除静默依赖；
+    // created 缺失（非数值）排最后；比较函数不得返回 NaN（Infinity - Infinity），故双缺失时返回 0
+    rows.sort((a, b) => {
+      const va = typeof a?.time?.created === 'number' ? a.time.created : Infinity
+      const vb = typeof b?.time?.created === 'number' ? b.time.created : Infinity
+      if (va === Infinity && vb === Infinity) return 0
+      return va - vb
+    })
+    messages.value = extractMessages(rows)
     await nextTick()
     if (msgsBox.value) msgsBox.value.scrollTop = msgsBox.value.scrollHeight
   } catch (e) {
+    if (seq !== msgReqSeq) return
     ElMessage.error('拉取会话消息失败: ' + (e.message || e))
   } finally {
-    loading.value = false
+    if (seq === msgReqSeq) loading.value = false // stale 响应不复位新请求的 loading
   }
 }
 

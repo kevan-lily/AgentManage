@@ -4,6 +4,8 @@
 //       + Task 5 会话抽屉契约（SessionConversationDrawer.vue，模式照 verify-agentboard-sfc.mjs）：
 //       文件存在 + compileScript/compileTemplate 零错误、message.list(limit '200')、session.prompt 续聊
 //       （agents: [{ name }] 附件）、刷新按钮 :loading 与发送中 :disabled、import extractMessages 复用
+//       + review 修复断言：props 含 sessionTime、模板头部消费 sessionTime、loadMessages 含
+//       time.created 升序兜底排序
 import { readFileSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath } from 'node:url'
@@ -134,6 +136,24 @@ assert(/:disabled=/.test(drawerSrc), '抽屉含发送中 :disabled 禁用态')
 assert(
   /import\s*\{[^}]*extractMessages[^}]*\}\s*from\s*['"][^'"]*sessionmessage\.js['"]/.test(drawerSrc),
   '抽屉 import extractMessages（sessionmessage.js 公共函数复用）'
+)
+
+// 契约 5（review 修复）：props 含 sessionTime（头部发起时间，Number，默认 0）
+assert(
+  /sessionTime:\s*\{\s*type:\s*Number/.test(drawerSrc),
+  '抽屉 props 含 sessionTime（Number，默认 0）'
+)
+
+// 契约 6（review 修复）：模板头部消费 sessionTime 展示发起时间（compileTemplate 已零错误，此处再查消费点）
+assert(
+  drawerDescriptor.template ? drawerDescriptor.template.content.includes('sessionTime') : false,
+  '抽屉模板头部消费 sessionTime 展示发起时间'
+)
+
+// 契约 7（review 修复）：loadMessages 含 time.created 升序兜底排序（sort + time.created 减法比较）
+assert(
+  /\.sort\(/.test(drawerSrc) && /time\?\.created/.test(drawerSrc),
+  '抽屉 loadMessages 含 time.created 升序兜底排序'
 )
 
 console.log(`\nFAIL 条数: ${failCount}，PASS 条数: ${passCount}`)
