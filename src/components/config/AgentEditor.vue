@@ -6,7 +6,8 @@
           <span>🤖 Agent 配置</span>
           <div class="header-actions">
             <el-button @click="refreshAll" :loading="loading">刷新</el-button>
-            <el-button type="primary" @click="showCreateDialog">新建 Agent</el-button>
+            <!-- 新建按钮占位 emit create：向导抽屉由 Task 8（AgentWizard）接手挂载 -->
+            <el-button type="primary" @click="emit('create')">新建 Agent</el-button>
           </div>
         </div>
       </template>
@@ -16,45 +17,54 @@
       </el-empty>
 
       <div v-else class="layout">
-        <!-- 左列表：内置 agent（client.agent.list）+ 文件 agent（agents.list.files），内置项标「内置」不可删 -->
-        <div class="left-list">
-          <el-table
-            :data="agentRows"
-            highlight-current-row
-            @current-change="onSelectAgent"
-            empty-text="暂无 Agent"
-            style="width: 100%"
-          >
-            <el-table-column prop="id" label="Agent" min-width="130">
-              <template #default="{ row }">
-                <span>{{ row.id }}</span>
-                <el-tag v-if="row.hidden" size="small" type="info" style="margin-left: 6px">隐藏</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="mode" label="模式" width="90" />
-            <el-table-column label="来源" width="90">
-              <template #default="{ row }">
-                <!-- 不在文件列表中的即内置 agent：定义由服务端提供，不可编辑/删除 -->
-                <el-tag v-if="!row.isFile" size="small" type="warning">内置</el-tag>
-                <el-tag v-else size="small" type="success">文件</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="70" align="center">
-              <template #default="{ row }">
-                <el-button
-                  v-if="row.isFile"
-                  size="small"
-                  text
-                  type="danger"
-                  @click.stop="confirmRemoveAgent(row)"
-                >删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <p class="list-hint">内置 Agent 由服务端提供；文件 Agent 存放于 ~/.config/opencode/agents/（兼容 agent/ 旧目录名）</p>
+        <!-- 左列表：工位卡片墙（mergeAgentView 合并文件事实 agents.list.files 与运行时视图 GET /api/agent）；
+             文件 agent 的快捷动作 hover 显现，内置 agent 标「内置」角标且不渲染动作区 -->
+        <div class="left-board">
+          <div class="board-grid">
+            <div
+              v-for="row in agentView"
+              :key="row.id"
+              class="agent-card"
+              :class="{ 'is-builtin': row.source === 'builtin', 'is-selected': selected && selected.id === row.id }"
+              @click="onSelectAgent(row)"
+            >
+              <!-- 角标：内置（服务端提供）/ 最高管理员（lizhengkai_skill，判定复用 crownVisible） -->
+              <span v-if="row.source === 'builtin'" class="corner-badge">内置</span>
+              <span v-else-if="crownVisible(row.id)" class="corner-badge crown">👑 最高管理员</span>
+
+              <div class="card-top">
+                <AvatarIcon :role-key="roleKeyOf(row)" :agent-name="row.id" :size="52" />
+                <div class="card-name-line">
+                  <span class="card-name">{{ row.id }}</span>
+                  <el-tag v-if="row.hidden" size="small" type="info">隐藏</el-tag>
+                </div>
+              </div>
+
+              <div class="card-tags">
+                <el-tag size="small" :type="row.source === 'builtin' ? 'warning' : 'success'">{{ row.mode || '未加载' }}</el-tag>
+                <el-tag size="small" effect="plain">{{ roleNameOf(row) }}</el-tag>
+                <el-tag v-if="row.model" size="small" type="info">{{ row.model }}</el-tag>
+              </div>
+
+              <div class="card-desc" :title="row.description || ''">{{ row.description || '（无描述）' }}</div>
+
+              <!-- 启停开关降级说明：实测 frontmatter enabled 字段不被 OpenCode 认账（2026-12-15 写入
+                   enabled:false 后 GET /api/agent 照常收录、hidden 仍 false、无任何禁用标记，
+                   enabled 仅透传进 request.body），按设计文档 5.2 砍掉开关、降级为只读运行态展示 -->
+              <div class="card-runtime">运行态：{{ runtimeLabel(row) }}</div>
+
+              <!-- 快捷动作：hover 显现；仅文件 agent（source=file）渲染，内置 agent 禁用编辑/克隆/删除 -->
+              <div v-if="row.source === 'file'" class="card-actions">
+                <el-button size="small" text type="primary" @click.stop="onEdit(row)">编辑</el-button>
+                <el-button size="small" text @click.stop="cloneAgent(row.id)">克隆</el-button>
+                <el-button size="small" text type="danger" @click.stop="confirmRemoveAgent(row)">删除</el-button>
+              </div>
+            </div>
+          </div>
+          <p class="list-hint">内置 Agent 由服务端提供（不可编辑/克隆/删除）；文件 Agent 存放于 ~/.config/opencode/agents/（兼容 agent/ 旧目录名）</p>
         </div>
 
-        <!-- 右侧：内置只读对照 / 文件 agent 编辑器 -->
+        <!-- 右侧：内置只读对照 / 文件 agent 编辑器（编辑抽屉原样保留） -->
         <div class="right-editor">
           <el-empty v-if="!selected" description="左侧选择一个 Agent 查看" :image-size="70" />
 
@@ -133,44 +143,86 @@
         </div>
       </div>
     </el-card>
-
-    <!-- 新建 agent 对话框 -->
-    <el-dialog v-model="createDialogVisible" title="新建 Agent" width="480px">
-      <el-form label-width="100px">
-        <el-form-item label="Agent 名称" required>
-          <el-input v-model="createForm.name" placeholder="如 reviewer-test（字母、数字、下划线、连字符）" />
-        </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="createForm.description" type="textarea" :rows="2" placeholder="用途描述" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="createDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="createAgent">创建</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
+<script>
+// ===== 卡片墙数据纯函数（零依赖，从非 setup 块导出：校验脚本把本块源码写入临时 mjs 直接 import，
+// 因此本块禁止 import 任何模块，置顶判定在此自包含实现）=====
+// mergeAgentView(fileAgents, builtinAgents)：文件事实（agents.list.files 的 [{ name, path }]）
+// 与运行时视图（GET /api/agent 的 [{ id, name, mode, description, model?, hidden, permissions }]）合并：
+// - 同名（文件 name === 运行时 id）只保留一行且 source 标 'file'（文件事实优先：可编辑/克隆/删除）
+// - 仅运行时视图有的标 'builtin'（服务端内置，禁用三个快捷动作）
+// - 仅文件列表有的（内置加载失败/热加载延迟）兜底标 'file'，展示字段置空、带 path
+// - lizhengkai_skill（最高管理员）恒排首位
+const TOP_AGENT_ID = 'lizhengkai_skill'
+
+export function mergeAgentView(fileAgents, builtinAgents) {
+  const files = Array.isArray(fileAgents) ? fileAgents : []
+  const builtins = Array.isArray(builtinAgents) ? builtinAgents : []
+  const runtimeById = new Map(builtins.map((a) => [a.id, a]))
+  const rows = files.map((f) => {
+    const rt = runtimeById.get(f.name)
+    return {
+      id: f.name,
+      name: rt?.name ?? f.name,
+      mode: rt?.mode ?? '',
+      description: rt?.description ?? '',
+      model: rt?.model ?? '',
+      hidden: rt?.hidden ?? false,
+      permissions: rt?.permissions ?? [],
+      path: f.path,
+      isFile: true,
+      source: 'file'
+    }
+  })
+  const seen = new Set(rows.map((r) => r.id))
+  for (const a of builtins) {
+    if (seen.has(a.id)) continue
+    rows.push({
+      id: a.id,
+      name: a.name,
+      mode: a.mode,
+      description: a.description,
+      model: a.model ?? '',
+      hidden: a.hidden ?? false,
+      permissions: a.permissions ?? [],
+      path: '',
+      isFile: false,
+      source: 'builtin'
+    })
+  }
+  // 最高管理员置顶：其余保持「运行时视图优先、文件兜底补充」的既有顺序
+  const topIndex = rows.findIndex((r) => r.id === TOP_AGENT_ID)
+  if (topIndex > 0) rows.unshift(...rows.splice(topIndex, 1))
+  return rows
+}
+</script>
+
 <script setup>
-// Agent 配置页：左列表 = 内置 agent（client.agent.list 的运行时视图）+ 文件 agent（agents.list.files）；
-// 内置项标「内置」不可删，文件 agent 在右侧结构化编辑（mode/description/model/permissions/正文），
+// Agent 配置页：左列表 = 工位卡片墙（mergeAgentView 合并文件事实与运行时视图），右编辑抽屉保留：
+// 内置项标「内置」不可编辑/克隆/删除，文件 agent 在右侧结构化编辑（mode/description/model/permissions/正文），
 // 保存经插件 agents.write 整文件写回（新文件落 agents/ 目录，旧 agent/ 目录文件原位写回）。
 // permissions 表格编辑的是 agent 定义文件 frontmatter 的 permissions 数组
 // （Permission.Ruleset 形状，实测 openapi Config.AgentEncoded 支持，见 task-7-report）。
+// 卡片四动作 emit 契约：edit(name) / clone(name) / remove(name) / create——edit/create 由 Task 8
+// （AgentWizard 向导抽屉）消费，clone/remove 在本组件内部执行落盘的同时 emit 作为契约信号。
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
-import { AGENT_NAME_RE, parseAgentFile, serializeAgentFile, newAgentTemplate } from '../../utils/agentfile.js'
+import { parseAgentFile, serializeAgentFile } from '../../utils/agentfile.js'
+import { matchRole } from '../../constants/agentRoles.js'
+import AvatarIcon, { crownVisible } from '../workbench/AvatarIcon.vue'
 import PermissionRulesTable from '../tools/PermissionRulesTable.vue'
+
+const emit = defineEmits(['edit', 'clone', 'remove', 'create'])
 
 const opencodeStore = useOpenCodeStore()
 
 const loading = ref(false)
 const saving = ref(false)
-const creating = ref(false)
 
-// 当前选中 agent：{ id, isFile, path?, permissions?, name?, mode?, description? }
+// 当前选中 agent：mergeAgentView 的行 { id, name, mode, description, model, hidden, permissions, path, isFile, source }
 const selected = ref(null)
 
 // 文件 agent 的编辑表单状态（parseAgentFile 的结构化结果）
@@ -179,38 +231,42 @@ const editRulesTable = ref(null)
 // 原文快照（保存时与解析结果一起序列化，extraRaw 保真写回）
 const originalText = ref('')
 
-// 文件 agent 名集合（判定内置/文件来源）
+// 该文件的 frontmatter 含不受支持结构（模板 alert 提示用）
+const fileParseFailed = computed(() => editForm.value.unsupportedKeys.length > 0)
+
+// 文件 agent 名集合（克隆重名判定用）
 const fileNames = computed(() => new Set(opencodeStore.agentFiles.map((f) => f.name)))
 
-// 本会话内已删除的文件 agent 名：删除后立即从列表剔除。
+// 本会话内已删除的文件 agent 名：删除后立即从卡片墙剔除。
 // 服务端热加载有延迟，删除后 builtinAgents 短暂仍含该 agent，若不剔除会被
-// 误标成「内置」（isFile 翻转误导）；手动刷新时清空，重新对齐服务端真实状态。
+// 误标成「内置」（source 翻转误导）；手动刷新时清空，重新对齐服务端真实状态。
 const removedNames = ref([])
 
-// 左列表行：内置运行时视图为主（client.agent.list 含文件 agent），文件列表兜底补充。
-// 补充条件是「运行时视图里没有该 name」（而非文件集合自检——那恒真，是死代码），
-// 覆盖两个场景：builtinAgents 加载失败/为空时文件 agent 仍可见；新建文件后
-// 服务端尚未热加载时，新 agent 立即出现在列表并可进入编辑器。
-const agentRows = computed(() => {
-  const rows = opencodeStore.builtinAgents
-    .filter((a) => !removedNames.value.includes(a.id))
-    .map((a) => ({
-      id: a.id,
-      name: a.name,
-      mode: a.mode,
-      hidden: a.hidden,
-      description: a.description,
-      permissions: a.permissions || [],
-      isFile: fileNames.value.has(a.id),
-      path: (opencodeStore.agentFiles.find((f) => f.name === a.id) || {}).path
-    }))
-  for (const f of opencodeStore.agentFiles) {
-    if (removedNames.value.includes(f.name)) continue
-    if (rows.some((r) => r.id === f.name)) continue
-    rows.push({ id: f.name, name: f.name, mode: '-', hidden: false, description: '', permissions: [], isFile: true, path: f.path })
-  }
-  return rows
-})
+// 卡片墙行：mergeAgentView 纯函数产出（同名文件优先、source 标记、最高管理员置顶），
+// 先滤掉本会话已删除的名字再合并。
+const agentView = computed(() =>
+  mergeAgentView(
+    opencodeStore.agentFiles.filter((f) => !removedNames.value.includes(f.name)),
+    opencodeStore.builtinAgents.filter((a) => !removedNames.value.includes(a.id))
+  )
+)
+
+// 岗位徽章：description 命中内置岗位名返回岗位，未命中回退「未设岗」
+function roleKeyOf(row) {
+  return matchRole(row.description)?.key ?? ''
+}
+
+function roleNameOf(row) {
+  return matchRole(row.description)?.name ?? '未设岗'
+}
+
+// 只读运行态文案（启停开关降级后的展示位）：
+// 实测 frontmatter enabled 字段不被 OpenCode 认账（写入 enabled:false 后 GET /api/agent 照常收录、
+// 无禁用标记，enabled 仅透传进 request.body），按设计文档 5.2 砍掉 el-switch，降级为本只读展示。
+function runtimeLabel(row) {
+  const base = row.source === 'builtin' ? '服务端内置定义' : '文件定义，热加载生效'
+  return row.hidden ? `${base} · 已隐藏` : base
+}
 
 // 结构化字段是否被禁编辑（unsupportedKeys：多行块标量/嵌套对象等降级 raw 的键）
 function editUnsupported(key) {
@@ -224,7 +280,7 @@ async function refreshAll() {
   try {
     await Promise.all([opencodeStore.loadBuiltinAgents(), opencodeStore.loadAgentFiles()])
     if (selected.value) {
-      const stillThere = agentRows.value.find((r) => r.id === selected.value.id)
+      const stillThere = agentView.value.find((r) => r.id === selected.value.id)
       if (stillThere) await loadIntoEditor(stillThere)
       else selected.value = null
     }
@@ -246,6 +302,12 @@ async function onSelectAgent(row) {
     return
   }
   await loadIntoEditor(row)
+}
+
+// 编辑快捷动作：emit edit(name) 契约（Task 8 消费）+ 现有编辑抽屉打开逻辑
+function onEdit(row) {
+  emit('edit', row.id)
+  onSelectAgent(row)
 }
 
 // 读文件 agent 原文并解析进编辑表单
@@ -315,42 +377,29 @@ async function saveAgentFile() {
   }
 }
 
-// 新建 agent 对话框
-const createDialogVisible = ref(false)
-const createForm = ref({ name: '', description: '' })
-
-function showCreateDialog() {
-  createForm.value = { name: '', description: '' }
-  createDialogVisible.value = true
-}
-
-// 创建：name 白名单校验 + 与现有文件/内置 agent 重名检查 → 模板落盘 → 打开编辑
-async function createAgent() {
-  const name = createForm.value.name.trim()
-  if (!AGENT_NAME_RE.test(name)) {
-    ElMessage.warning('名称仅允许字母、数字、下划线、连字符（不允许路径分隔符与点号）')
-    return
-  }
-  if (fileNames.value.has(name) || opencodeStore.builtinAgents.some((a) => a.id === name)) {
-    ElMessage.warning(`名称 ${name} 已存在（内置或文件 agent 同名）`)
-    return
-  }
-  creating.value = true
+// 克隆文件 agent：读原文 → 生成 -copy 系列新名 → 整文件落盘（agents.write）。
+// 重名递增序号：-copy、-copy2、-copy3…；同时 emit clone(name) 作为契约信号。
+async function cloneAgent(id) {
   try {
-    await opencodeStore.saveAgentFile(name, newAgentTemplate(name, createForm.value.description.trim()))
-    createDialogVisible.value = false
-    ElMessage.success(`Agent ${name} 已创建`)
-    // 选中新创建的 agent 进入编辑器
-    const row = agentRows.value.find((r) => r.id === name)
-    if (row) await loadIntoEditor(row)
+    const res = await opencodeStore.readAgentFile(id)
+    if (!res.exists) {
+      ElMessage.warning(`文件 ${id}.md 不存在（可能已被删除）`)
+      await opencodeStore.loadAgentFiles()
+      return
+    }
+    const taken = (n) => fileNames.value.has(n) || opencodeStore.builtinAgents.some((a) => a.id === n)
+    let name = `${id}-copy`
+    let seq = 2
+    while (taken(name)) name = `${id}-copy${seq++}`
+    await opencodeStore.saveAgentFile(name, res.text)
+    emit('clone', name)
+    ElMessage.success(`已克隆为 ${name}，服务端热加载后生效`)
   } catch (e) {
-    ElMessage.error('创建失败: ' + e.message)
-  } finally {
-    creating.value = false
+    ElMessage.error('克隆失败: ' + e.message)
   }
 }
 
-// 删除文件 agent（内置 agent 无删除按钮，进入不到这里）
+// 删除文件 agent（内置 agent 不渲染删除按钮，进入不到这里）
 async function confirmRemoveAgent(row) {
   try {
     await ElMessageBox.confirm(`确定删除文件 Agent「${row.id}」？该操作删除 agents/${row.id}.md，不可恢复。`, '确认删除', { type: 'warning' })
@@ -360,8 +409,9 @@ async function confirmRemoveAgent(row) {
   try {
     await opencodeStore.removeAgentFile(row.id)
     // 记入本会话删除标记：热加载延迟期间 builtinAgents 仍含该 id，
-    // 不剔除会被 isFile 判定误标成「内置」（文件已删，标记翻转误导）
+    // 不剔除会被 source 判定误标成「内置」（文件已删，标记翻转误导）
     removedNames.value.push(row.id)
+    emit('remove', row.id)
     ElMessage.success(`Agent ${row.id} 已删除`)
     if (selected.value && selected.value.id === row.id) selected.value = null
   } catch (e) {
@@ -392,8 +442,119 @@ async function confirmRemoveAgent(row) {
   align-items: flex-start;
 }
 
-.left-list {
-  flex: 0 0 420px;
+/* 左侧卡片墙：两列网格，宽度给足卡片可读性 */
+.left-board {
+  flex: 0 0 640px;
+  min-width: 0;
+}
+
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.agent-card {
+  position: relative;
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  padding: 12px 12px 10px;
+  background: #fff;
+  cursor: pointer;
+  transition: box-shadow 0.2s, border-color 0.2s;
+}
+
+.agent-card:hover {
+  border-color: #c0c4cc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+}
+
+.agent-card.is-builtin {
+  background: #fafbfc;
+}
+
+.agent-card.is-selected {
+  border-color: var(--el-color-primary);
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
+}
+
+.corner-badge {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  font-size: 11px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: #b8823c;
+  background: #fdf3e3;
+  border: 1px solid #f3ddb4;
+}
+
+.corner-badge.crown {
+  color: #a67c00;
+  background: #fff8e0;
+  border-color: #ecd988;
+}
+
+.card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.card-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.card-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.card-desc {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 18px;
+}
+
+.card-runtime {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #909399;
+}
+
+/* 快捷动作：hover（或选中）显现；内置卡不渲染本区 */
+.card-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.agent-card:hover .card-actions,
+.agent-card.is-selected .card-actions {
+  opacity: 1;
 }
 
 .list-hint {
