@@ -134,6 +134,28 @@ export function buildAgentMd(role, { name, mode, model }) {
   ]
   return `---\n${fmLines.join('\n')}\n---\n\n${role.promptBody}\n`
 }
+
+/**
+ * 从 .md 全文的 frontmatter 段（`---` 包裹部分）提取 name 行的值，供 confirmCreate 落盘前校验
+ * 「预览 name 与文件名是否脱节」。只取 frontmatter 段内的 name 行，正文中的 `name: ` 冒充行不误取。
+ * 与 buildAgentMd 的 quoteIfNeeded 对称：双引号包裹的值去引号并反转义（\" 还原为 "、\n 还原为换行等）。
+ * @param {string} md 完整 .md 文件内容
+ * @returns {string | null} name 值；无 frontmatter 或无 name 行返回 null（视为一致，不拦截落盘）
+ */
+export function extractFrontmatterName(md) {
+  const fmMatch = /^---\n([\s\S]*?)\n---\n/.exec(md)
+  if (!fmMatch) return null
+  const nameLine = fmMatch[1].split('\n').find((line) => /^name:[ \t]*/.test(line))
+  if (!nameLine) return null
+  let value = nameLine.replace(/^name:[ \t]*/, '').trim()
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    // 单趟正则反转义：\\n → 换行、\\t → 制表、\\" → "、\\\\ → \，其余 \c 还原为 c
+    value = value
+      .slice(1, -1)
+      .replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : c))
+  }
+  return value
+}
 </script>
 
 <script setup>
@@ -141,7 +163,7 @@ export function buildAgentMd(role, { name, mode, model }) {
 // 落盘走 store.saveAgentFile（agents.write 写链，内部自带 loadAgentFiles 刷新卡片墙），
 // 成功后 emit created 完成信号并关闭向导；失败 ElMessage.error toast，向导保持打开可重试。
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { AGENT_ROLES, DEFAULT_ROLE } from '../../constants/agentRoles.js'
 import AvatarIcon from '../workbench/AvatarIcon.vue'
@@ -166,6 +188,9 @@ const model = ref(DEFAULT_ROLE.frontmatter.model)
 const touched = ref(false)
 // 第 3 步：预览全文（可编辑，用户改动原样落盘）
 const previewMd = ref('')
+// 上次生成的模板值：进入第 3 步重建前与 previewMd 比对，二者不一致说明用户手改过预览，
+// 重建前需弹确认，防止「上一步 → 下一步」来回切时手改内容被静默覆盖
+const lastGeneratedMd = ref('')
 // 落盘进行中标记（按钮 loading + 防重复提交）
 const saving = ref(false)
 // modelList 懒加载进行中标记
@@ -219,6 +244,7 @@ watch(
     model.value = DEFAULT_ROLE.frontmatter.model
     touched.value = false
     previewMd.value = ''
+    lastGeneratedMd.value = ''
     saving.value = false
     if (!opencodeStore.modelListLoaded && !modelLoading.value) {
       modelLoading.value = true
@@ -232,24 +258,41 @@ watch(
   }
 )
 
-// 进入第 3 步前：name 复核 + 用 buildAgentMd 生成预览全文（此后以用户编辑的 previewMd 为准）
-function next() {
+// 进入第 3 步前：name 复核 + 用 buildAgentMd 生成预览全文（此后以用户编辑的 previewMd 为准）。
+// 回改防护：previewMd 与 lastGeneratedMd（上次生成值）不一致 = 用户手改过预览，
+// 重建前弹中文确认，取消则留在第 2 步不覆盖；一致（含首次进入）直接静默重建无感。
+async function next() {
   if (step.value === 1) {
     touched.value = true
     if (nameError.value) {
       ElMessage.warning(nameError.value)
       return
     }
-    previewMd.value = buildAgentMd(currentRole.value, {
+    const regenerated = buildAgentMd(currentRole.value, {
       name: name.value.trim(),
       mode: mode.value,
       model: model.value
     })
+    if (previewMd.value !== lastGeneratedMd.value) {
+      try {
+        await ElMessageBox.confirm(
+          '检测到你手动修改过预览内容，重新生成将覆盖这些修改，是否继续？',
+          '重新生成确认',
+          { confirmButtonText: '重新生成', cancelButtonText: '取消', type: 'warning' }
+        )
+      } catch {
+        return // 用户取消：留在第 2 步，手改内容原样保留
+      }
+    }
+    previewMd.value = regenerated
+    lastGeneratedMd.value = regenerated
   }
   step.value++
 }
 
-// 确认落盘：走既有 agents 写链（store.saveAgentFile），成功 emit created 并关闭
+// 确认落盘：走既有 agents 写链（store.saveAgentFile），成功 emit created 并关闭。
+// 落盘前校验 frontmatter name 行与文件名一致性：用户手改过 name 行时文件名仍取输入框值，
+// 弹中文确认防止「文件名 Y / 内容 name X」脱节，取消则留在第 3 步回去修改。
 async function confirmCreate() {
   touched.value = true
   if (nameError.value) {
@@ -259,6 +302,18 @@ async function confirmCreate() {
   if (!previewMd.value.trim()) {
     ElMessage.warning('预览内容为空，无法落盘')
     return
+  }
+  const fmName = extractFrontmatterName(previewMd.value)
+  if (fmName !== null && fmName !== name.value.trim()) {
+    try {
+      await ElMessageBox.confirm(
+        `预览内容中的 agent 名称（${fmName}）与文件名（${name.value.trim()}）不一致，是否仍按文件名 ${name.value.trim()} 落盘？`,
+        '名称一致性确认',
+        { confirmButtonText: '仍按文件名落盘', cancelButtonText: '取消，回去修改', type: 'warning' }
+      )
+    } catch {
+      return // 用户取消：留在第 3 步，回去改 name 行或名称输入框
+    }
   }
   saving.value = true
   try {

@@ -14,6 +14,8 @@
 //   7. 第 3 步预览落盘：buildAgentMd 产文进入可编辑 textarea、确认走 store.saveAgentFile 落盘、
 //      落盘成功 emit created 并关闭、失败 ElMessage.error toast
 //   8. AgentEditor 接入：挂 AgentWizard、create 事件打开向导、edit 走既有抽屉不变（loadIntoEditor 保留）
+//   9. 微修复契约：进入第 3 步重建前比对 previewMd 与 lastGeneratedMd（手改后重建需中文确认）、
+//      confirmCreate 落盘前用 extractFrontmatterName 校验 frontmatter name 与文件名一致性
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -71,7 +73,7 @@ if (!plainScript) {
 }
 let mod = null
 if (plainScript) {
-  for (const fn of ['validateAgentName', 'buildAgentMd']) {
+  for (const fn of ['validateAgentName', 'buildAgentMd', 'extractFrontmatterName']) {
     if (new RegExp(`export\\s+function\\s+${fn}`).test(plainScript)) pass(`普通 <script> 块导出 ${fn}`)
     else fail(`普通 <script> 块未导出 ${fn}`)
   }
@@ -162,6 +164,23 @@ if (mod) {
     if (md2.includes(tester.promptBody)) pass('换岗位后正文切换为对应岗位 promptBody')
     else fail('换岗位后正文未跟随 promptBody')
   }
+
+  // ---- extractFrontmatterName：frontmatter name 行提取（落盘一致性校验数据源） ----
+  const ex = mod.extractFrontmatterName
+  if (typeof ex !== 'function') {
+    fail('extractFrontmatterName 不是函数')
+  } else {
+    if (ex('---\nname: my_pm\nmode: all\n---\n\n正文') === 'my_pm') pass("extractFrontmatterName 取普通 name 行 'my_pm'")
+    else fail("extractFrontmatterName 应取 'my_pm'")
+    if (ex('---\nname: "q_name"\nmode: all\n---\n\n正文') === 'q_name') pass('extractFrontmatterName 还原双引号包裹的 name')
+    else fail('extractFrontmatterName 未还原双引号包裹的 name')
+    if (ex('---\nmode: all\n---\n\n正文') === null) pass('frontmatter 无 name 行返回 null')
+    else fail('frontmatter 无 name 行应返回 null')
+    if (ex('没有 frontmatter 的纯文本') === null) pass('无 frontmatter 返回 null')
+    else fail('无 frontmatter 应返回 null')
+    if (ex('---\nname: real_one\nmode: all\n---\n\n正文\nname: fake_one') === 'real_one') pass('仅取 frontmatter 段内 name（正文 name: 行不误取）')
+    else fail('正文 name: 行被误取')
+  }
 }
 
 // ---------- 4/5/6/7. 组件结构契约 ----------
@@ -226,6 +245,25 @@ if (/saveAgentFile\s*\(/.test(setupSrc)) pass('落盘走 store.saveAgentFile（a
 else fail('落盘未走 store.saveAgentFile')
 if (/ElMessage\.error/.test(setupSrc)) pass('落盘失败 ElMessage.error toast')
 else fail('落盘失败缺少 ElMessage.error toast')
+
+// 微修复契约：回改预览确认（lastGeneratedMd 比对）+ 落盘名称一致性校验
+if (/import\s*\{[^}]*ElMessageBox[^}]*\}\s*from\s*'element-plus'/.test(setupSrc)) pass('ElMessageBox 已从 element-plus 引入')
+else fail('未引入 ElMessageBox（回改确认与名称一致性弹窗依赖）')
+if (/lastGeneratedMd\.value\s*=\s*regenerated/.test(setupSrc)) pass('回改防护：重建后同步 lastGeneratedMd 上次生成值')
+else fail('缺少 lastGeneratedMd 赋值（上次生成值未保存）')
+if (/previewMd\.value\s*!==\s*lastGeneratedMd\.value/.test(setupSrc)) pass('回改防护：进入第 3 步前比对 previewMd 与上次生成值')
+else fail('缺少 previewMd 与 lastGeneratedMd 的一致性比对')
+if (/检测到你手动修改过预览内容/.test(setupSrc)) pass('回改防护：手改后重建走中文确认弹窗')
+else fail('手改预览后重建缺少中文确认弹窗')
+if (/extractFrontmatterName\s*\(\s*previewMd/.test(setupSrc)) pass('落盘一致性：confirmCreate 用 extractFrontmatterName 提取预览 name')
+else fail('confirmCreate 未用 extractFrontmatterName 校验名称一致性')
+if (/fmName\s*!==\s*name\.value/.test(setupSrc)) pass('落盘一致性：frontmatter name 与文件名不一致时拦截确认')
+else fail('缺少 frontmatter name 与文件名的比对')
+if (/是否仍按文件名/.test(setupSrc)) pass('落盘一致性：名称不一致走中文确认（是否仍按文件名落盘）')
+else fail('名称不一致缺少中文确认弹窗')
+const confirmCount = (setupSrc.match(/ElMessageBox\.confirm/g) || []).length
+if (confirmCount >= 2) pass(`ElMessageBox.confirm 两个交互点齐备（回改确认 + 名称一致性，共 ${confirmCount} 处）`)
+else fail(`ElMessageBox.confirm 交互点不足：仅 ${confirmCount} 处（需两处）`)
 
 // emit 契约：v-model 显隐 + created 完成信号
 const emitsStart = setupSrc.indexOf('defineEmits(')
