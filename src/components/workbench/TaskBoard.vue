@@ -34,9 +34,14 @@ const agentDescMap = computed(() => Object.fromEntries(props.agents.map((a) => [
 // 本地未保存占位卡（无 id）：保存成功落盘后从占位列表移除（正式卡已进 store.taskCards）
 const unsavedCards = ref([])
 
+// 本地未保存占位卡的稳定递增 uid：v-for key 用它生成（unsaved-${uid}），
+// 不依赖列表索引——新建保存成功或删除正式卡使 store.taskCards 长度变化时，
+// 占位卡 key 稳定不变，组件不销毁重建，未保存草稿不丢失（uid 为纯前端标识，不进 save RPC 入参）
+let unsavedUidSeq = 0
+
 // 新建任务卡：空卡标题默认「新任务」、队长与队员为空，尚未落盘（保存时校验 title 非空）
 function onCreate() {
-  unsavedCards.value.push({ id: null, title: '新任务', description: '', leader: '', members: [] })
+  unsavedCards.value.push({ id: null, uid: ++unsavedUidSeq, title: '新任务', description: '', leader: '', members: [] })
 }
 
 // 保存任务卡中转：无 id 新建 / 有 id 更新；成功后清掉对应本地占位卡
@@ -88,8 +93,8 @@ async function onRemoveCard(id, localCard) {
     <!-- 任务卡列表：正式卡（store）在前、本地未保存占位卡在后 -->
     <div v-else class="board-list">
       <TaskCard
-        v-for="(card, idx) in [...store.taskCards, ...unsavedCards]"
-        :key="card.id ?? `unsaved-${idx}`"
+        v-for="card in [...store.taskCards, ...unsavedCards]"
+        :key="card.id ?? `unsaved-${card.uid}`"
         :card="card"
         :agent-desc-map="agentDescMap"
         @save="(input, local) => onSaveCard(input, local)"

@@ -48,15 +48,21 @@ export function buildTaskMd(card) {
   if (!card || typeof card !== 'object') throw new Error('任务卡数据无效')
   if (!card.leader) throw new Error('请先设置队长')
   const members = Array.isArray(card.members) ? card.members : []
+  // 段落之间以空行分隔（对齐设计文档 5.4 任务单模板）：标题段 / 元信息段 / 任务描述段 / 执行建议段
   const lines = []
   lines.push(`# 任务单：${card.title || '未命名任务'}`)
+  lines.push('')
   lines.push(`- 创建时间：${formatTime(card.createdAt)}`)
   // 队长行：最高管理员（crownVisible 命中）括号注明
   lines.push(`- 队长：${card.leader}${crownVisible(card.leader) ? '（最高管理员）' : ''}`)
   lines.push(`- 队员：${members.length ? members.join('、') : '（暂无）'}`)
+  lines.push('')
   lines.push('## 任务描述')
+  lines.push('')
   lines.push(card.description && card.description.trim() ? card.description.trim() : '（无）')
+  lines.push('')
   lines.push('## 执行建议')
+  lines.push('')
   lines.push('- 队长负责拆解与调度，队员按各自岗位职责承接子任务。')
   // 每个队员一行职责：设岗用岗位 duty，未设岗用通用文案——行数恒等于队员数
   for (const name of members) {
@@ -82,12 +88,19 @@ const props = defineProps({
 // 动作：save(input, card) 整卡保存（无 id 新建 / 有 id 更新，容器走 saveTaskboard）；remove(id, card) 删除
 const emit = defineEmits(['save', 'remove'])
 
-// 行内编辑草稿：外部卡对象刷新（保存后容器重拉列表换新引用）时同步重置
+// 行内编辑草稿：外部卡对象刷新（保存/删除后容器重拉列表换新引用）时按需同步。
+// 仅当本卡无未保存输入（草稿为空串，或草稿等于旧服务端值=用户没动过）才跟随新服务端值；
+// 用户正在编辑（草稿非空且异于服务端值）则保留草稿——任何其他卡保存/删除触发重拉，
+// 都不会把本卡未保存的行内编辑覆盖成服务端旧值
 const draftTitle = ref(props.card.title || '')
 const draftDesc = ref(props.card.description || '')
-watch(() => props.card, () => {
-  draftTitle.value = props.card.title || ''
-  draftDesc.value = props.card.description || ''
+watch(() => props.card, (next, prev) => {
+  if (draftTitle.value === '' || draftTitle.value === (prev?.title ?? '')) {
+    draftTitle.value = next.title || ''
+  }
+  if (draftDesc.value === '' || draftDesc.value === (prev?.description ?? '')) {
+    draftDesc.value = next.description || ''
+  }
 })
 
 // 槽位区拖拽高亮态（dragover 置真、dragleave/drop 复位，虚线框样式跟随切换）
@@ -175,7 +188,9 @@ async function onExport() {
   a.href = url
   a.download = `任务单-${props.card.title || '未命名'}.md`
   a.click()
-  URL.revokeObjectURL(url)
+  // 延迟 1s 再释放 Blob URL：a.click() 后浏览器仍可能异步消费该 URL（大文档/弹窗拦截后恢复下载），
+  // 同步 revoke 会使下载内容取不到；窗口期 1s 足够触发下载且内存占用可忽略
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
   try {
     await navigator.clipboard.writeText(md)
     ElMessage.success('任务单已下载并复制到剪贴板')

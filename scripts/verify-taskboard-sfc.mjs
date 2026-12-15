@@ -4,6 +4,7 @@
 //   2. TaskCard 普通 <script> 块导出 addMember / buildTaskMd 纯函数，行为断言：
 //      addMember 新增成功（新数组含 name、error 空串）、重复返回 error 非空且 members 不变（引用级）；
 //      buildTaskMd 无队长抛「请先设置队长」、产出含「队长」「队员」「任务描述」「执行建议」四段、
+//      段间以空行分隔（照设计文档 5.4 模板）、
 //      队员职责行数等于队员数、未设岗队员用通用文案、设岗队员输出岗位 duty、最高管理员括号注明
 //   3. 纯函数依赖纪律：普通块 import 仅限 agentRoles.js 与 AvatarIcon.vue（白名单）；
 //      crownVisible 保持单一事实源（验证端从 AvatarIcon.vue 提取注入，不在 TaskCard 复制实现）
@@ -14,7 +15,9 @@
 //   6. 队长转移：点击队员行换 leader 且校验目标仍在 members 内；首位入队者默认队长
 //   7. 持久化链路：TaskBoard setup 调 store.loadTaskboard / saveTaskboard / removeTaskboard 且挂载即拉取；
 //      TaskCard 删除走 ElMessageBox.confirm 二次确认；TaskBoard 删除失败 catch 后 toast 含原因（remove 非幂等）
-//   8. 空态与新建：TaskBoard 模板含空态文案「拖一个 agent 开始组队」与「新建任务卡」按钮，新卡默认标题「新任务」
+//   8. 空态与新建：TaskBoard 模板含空态文案「拖一个 agent 开始组队」与「新建任务卡」按钮，新卡默认标题「新任务」；
+//      占位卡 key 用稳定本地 uid（unsaved-${card.uid}），不得依赖列表索引（unsaved-${idx}）——
+//      列表长度变化时索引后移会使 key 变更、组件销毁重建、未保存草稿丢失
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -209,6 +212,23 @@ if (mod) {
     if (md.includes('把登录页拆成组件并对接接口')) pass('buildTaskMd 任务描述段含描述原文')
     else fail('buildTaskMd 任务描述段缺描述原文')
 
+    // 段间空行：照设计文档 5.4 任务单模板，段落之间以空行分隔
+    const mdLines = md.split('\n')
+    const segBlankBefore = (seg) => mdLines.indexOf(seg) > 0 && mdLines[mdLines.indexOf(seg) - 1] === ''
+    if (mdLines[0].startsWith('# 任务单：') && mdLines[1] === '') pass('buildTaskMd 标题行后跟空行（段间空行分隔）')
+    else fail('buildTaskMd 标题行后缺空行（须照 5.4 模板段间空行分隔）')
+    if (segBlankBefore('## 任务描述') && segBlankBefore('## 执行建议')) {
+      pass('buildTaskMd 「## 任务描述」「## 执行建议」段标题前有空行（四段结构逐段对齐）')
+    } else {
+      fail('buildTaskMd 段标题前缺空行（须照 5.4 模板段间空行分隔）')
+    }
+    const descLineIdx = mdLines.indexOf('## 任务描述')
+    if (descLineIdx !== -1 && mdLines[descLineIdx + 1] === '' && mdLines[descLineIdx + 2] === '把登录页拆成组件并对接接口') {
+      pass('buildTaskMd 「## 任务描述」空行后跟描述原文')
+    } else {
+      fail('buildTaskMd 任务描述段缺「空行 + 描述原文」结构')
+    }
+
     // 队员职责行数 = 队员数（「## 执行建议」之后、排除固定首行的逐人职责行）
     const advIdx = md.indexOf('## 执行建议')
     const dutyLines = advIdx === -1
@@ -313,6 +333,15 @@ if (boardSetup.includes("'新任务'") || boardSetup.includes('"新任务"')) pa
 else fail('新建卡缺默认标题「新任务」')
 if (/保存时|title.*非空|请输入任务标题/.test(cardSetup)) pass('保存校验 title 非空')
 else fail('保存缺 title 非空校验')
+
+// 占位卡 key 稳定 uid：key 用 unsaved-${card.uid}（onCreate 生成递增本地 uid），
+// 不得用列表索引 unsaved-${idx}——store.taskCards 长度变化时索引后移、key 变更导致组件销毁重建草稿丢失
+if (/unsaved-\$\{card\.uid\}/.test(boardTpl)) pass('占位卡 key 用稳定本地 uid（unsaved-${card.uid}）')
+else fail('占位卡 key 未用本地 uid（unsaved-${card.uid}），列表长度变化会丢占位卡草稿')
+if (/unsaved-\$\{idx\}/.test(boardTpl)) fail('占位卡 key 仍用列表索引 unsaved-${idx}（重拉后索引后移丢草稿）')
+else pass('占位卡 key 不再依赖列表索引（无 unsaved-${idx} 模式）')
+if (/\+\+\s*unsavedUidSeq|unsavedUidSeq\s*\+\+/.test(boardSetup)) pass('onCreate 生成本地递增 uid（uidSeq 自增）')
+else fail('onCreate 缺本地递增 uid 生成（uidSeq）')
 
 console.log(failed ? `\n${failed} 项失败` : '\nTaskBoard 拖拽任务栏全部契约断言通过')
 process.exit(failed ? 1 : 0)
