@@ -167,6 +167,32 @@ if (mod && typeof mod.aggregateByAgent === 'function') {
 
   // 3i. 空数组输入 → 空输出
   assert(aggregateByAgent([], 1).length === 0 && aggregateByAgent([], 7).length === 0, '空数组输入输出空数组')
+
+  // 3j. isWorkingAgent 状态灯判定（Task 5 紧凑化：全部会话最新 time.updated 距 now < thresholdMs（默认 90s）→ 工作中）
+  if (typeof mod.isWorkingAgent === 'function') {
+    pass('isWorkingAgent 可从普通 <script> 块独立导入')
+    const { isWorkingAgent } = mod
+    const baseNow = 1_700_000_000_000 // 固定 now 全部注入，结果可复现
+    // ① 10 秒前活跃 → true（工作中）
+    assert(isWorkingAgent([{ time: { updated: baseNow - 10_000 } }], baseNow) === true,
+      'isWorkingAgent：10 秒前活跃 → true（工作中）')
+    // ② 120 秒前活跃 → false（空闲，超默认 90s 阈值）
+    assert(isWorkingAgent([{ time: { updated: baseNow - 120_000 } }], baseNow) === false,
+      'isWorkingAgent：120 秒前活跃 → false（空闲）')
+    // ③ 空数组 → false
+    assert(isWorkingAgent([], baseNow) === false, 'isWorkingAgent：空数组 → false')
+    // ④ 自定义 thresholdMs 生效：阈值 200s 时 120s 前算工作中；阈值 5s 时 10s 前算空闲
+    assert(isWorkingAgent([{ time: { updated: baseNow - 120_000 } }], baseNow, 200_000) === true,
+      'isWorkingAgent：thresholdMs=200000 时 120 秒前 → true')
+    assert(isWorkingAgent([{ time: { updated: baseNow - 10_000 } }], baseNow, 5_000) === false,
+      'isWorkingAgent：thresholdMs=5000 时 10 秒前 → false')
+    // ⑤ now 可注入：同一会话（50 秒前更新）随 now 推进 100 秒后状态翻转
+    const halfMin = [{ time: { updated: baseNow - 50_000 } }]
+    assert(isWorkingAgent(halfMin, baseNow) === true && isWorkingAgent(halfMin, baseNow + 100_000) === false,
+      'isWorkingAgent：now 可注入（同一会话 now 推进 100 秒后 true → false）')
+  } else if (mod) {
+    fail(`isWorkingAgent 不是函数（实际 ${typeof mod.isWorkingAgent}）`)
+  }
 } else if (mod) {
   fail(`aggregateByAgent 不是函数（实际 ${typeof mod.aggregateByAgent}）`)
 }
@@ -224,6 +250,12 @@ assert(/loadProjectSessions/.test(setupSrc), '组件复用 store 的 loadProject
 // 态势行已下线「总花费」「总 token」两个 stat（2026-12 简报瘦身），防文案与消费方回潮
 assert(!templateSrc.includes('总花费') && !templateSrc.includes('总 token'), '态势行不含「总花费」「总 token」文案（防回归）')
 assert(!/\bshortTokens\b/.test(setupSrc) && !/stats\.(cost|tokens)\b/.test(setupSrc), 'setup 不再有 stats.cost/stats.tokens/shortTokens 消费（防回归）')
+
+// ---------- 6b. Task 5 紧凑化契约：明细抽屉 + 工作/空闲状态灯 ----------
+assert(templateSrc.includes('el-drawer'), '模板含 el-drawer（员工明细抽屉）')
+assert(templateSrc.includes('status-dot'), '模板含状态灯 class：status-dot')
+assert(/\bworking\b/.test(templateSrc), '模板含状态灯 class：working（工作中·绿）')
+assert(/\bidle\b/.test(templateSrc), '模板含状态灯 class：idle（空闲·灰）')
 
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）

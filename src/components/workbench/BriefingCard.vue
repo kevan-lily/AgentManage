@@ -1,9 +1,10 @@
 <!--
-  BriefingCard：每日 Agent 简报卡（设计文档 5.1）
+  BriefingCard：每日 Agent 简报卡（设计文档 5.1，Task 5 紧凑化改造）
   - 态势行：任务总数 / 运行中 / 完成 / 失败（失败 > 0 显示红色）
   - 时间范围切换：今日 / 近 7 天（el-radio-group，默认今日）
-  - 员工明细行：卡通头像 + 名字 + 岗位徽章 + 任务数 + 一句话总结 + 失败标记，行点击展开
-  - 展开任务清单：复用 SessionTimeline 的会话卡片样式，点击卡片开 SessionMessagesDialog
+  - 员工小工位卡：横向 flex wrap 紧凑排布（约 150×64px），卡通头像 32 + 工作/空闲状态灯 8px + 名字 + 任务数 + 失败红徽章
+  - 状态灯判定：isWorkingAgent（全部会话最新 time.updated 距今 < 90 秒 → 工作中绿点呼吸动画，否则灰点）
+  - 明细抽屉 el-drawer：点击小卡打开，任务清单复用 SessionTimeline 的会话卡片样式，点击卡片开 SessionMessagesDialog
   - 数据链（复用既有 store，不另起炉灶）：
       会话列表 ← opencode store 的 loadProjectSessions（directory 为空 = 全局视角，看全队）
       运行中   ← usage store 的 activeSessionCount（session.active 现成链路）
@@ -71,12 +72,29 @@ export function aggregateByAgent(sessions, rangeDays) {
   })
   return out
 }
+
+/**
+ * 状态灯判定（Task 5 紧凑化）：该员工全部会话最新 time.updated 距 now 不足 thresholdMs → true（工作中）。
+ * @param {Array} sessions 该员工的会话数组（aggregateByAgent 输出的 g.sessions）
+ * @param {number} now 当前毫秒时间戳（默认 Date.now()，可注入便于测试）
+ * @param {number} thresholdMs 工作中判定阈值毫秒数（默认 90_000 = 90 秒）
+ * @returns {boolean} true=工作中（绿点呼吸）/ false=空闲（灰点）
+ */
+export function isWorkingAgent(sessions, now = Date.now(), thresholdMs = 90_000) {
+  let latest = 0
+  for (const s of sessions || []) {
+    const u = s?.time?.updated
+    if (typeof u === 'number' && Number.isFinite(u) && u > latest) latest = u
+  }
+  // 无任何有效 time.updated → 空闲；未来时间（now - latest 为负）视为活跃，与「刚刚」文案口径一致
+  return latest > 0 && now - latest < thresholdMs
+}
 </script>
 
 <script setup>
 // 界面与数据链：rangeDays 切换重新聚合（computed），refresh() 供 Dashboard 定时器与工作台页调用
 import { computed, onMounted, ref } from 'vue'
-import { ArrowRight, Clock } from '@element-plus/icons-vue'
+import { Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { useUsageStore } from '../../stores/usage.js'
 import { matchRole } from '../../constants/agentRoles.js'
@@ -94,7 +112,7 @@ const usageStore = useUsageStore()
 const loading = ref(false)
 const allSessions = ref([]) // 最近会话原始列表（refresh 时拉取）
 const rangeDays = ref(1) // 1=今日 / 7=近 7 天
-const expandedAgent = ref('') // 当前展开的员工组（空串=全收起）
+const drawerAgent = ref('') // 明细抽屉当前展示的员工名（空串=抽屉关闭，Task 5 由行内展开改为抽屉）
 const msgDialog = ref(false) // 会话详情对话框显隐
 const dialogSession = ref(null) // 对话框对应的会话
 const loadError = ref('') // 加载失败提示（失败时展示旧值清空后的空态，不崩溃）
@@ -137,10 +155,13 @@ onMounted(refresh)
 // 对外暴露 refresh：Dashboard 刷新定时器（briefingCardRef.value?.refresh()）与工作台页调用
 defineExpose({ refresh })
 
-// 展开/收起某个员工的任务清单（同组再点收起）
-function toggle(agent) {
-  expandedAgent.value = expandedAgent.value === agent ? '' : agent
+// 点击小工位卡打开该员工的明细抽屉（关闭由 el-drawer @closed 事件清空 drawerAgent）
+function openDrawer(agent) {
+  drawerAgent.value = agent
 }
+
+// 明细抽屉内容：当前员工对应的聚合组（已关闭或名字不存在时为 null）
+const drawerGroup = computed(() => grouped.value.find((g) => g.agent === drawerAgent.value) ?? null)
 
 // 点击任务卡打开会话详情对话框
 function openSession(s) {
@@ -263,25 +284,53 @@ function outcomeTag(s) {
         </div>
       </div>
 
-      <!-- 员工明细行：头像 + 名字 + 岗位徽章 + 一句话总结 + 失败标记，点击展开任务清单 -->
-      <div v-for="g in grouped" :key="g.agent" class="agent-section">
-        <div class="agent-row" title="点击展开任务清单" @click="toggle(g.agent)">
-          <AvatarIcon :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="40" />
-          <span class="agent-name">{{ g.agent }}</span>
-          <el-tag size="small" type="info">{{ roleNameOf(g.agent) }}</el-tag>
-          <el-tag v-if="g.failed > 0" size="small" type="danger">失败 {{ g.failed }}</el-tag>
-          <span class="agent-summary">{{ summaryOf(g) }}</span>
-          <el-icon class="expand-arrow" :class="{ open: expandedAgent === g.agent }"><ArrowRight /></el-icon>
+      <!-- 员工小工位卡：横向 flex wrap 紧凑排布（Task 5），点击开明细抽屉；
+           状态灯 = isWorkingAgent（全部会话最新 time.updated 距今 < 90 秒 → 工作中绿点呼吸，否则灰点） -->
+      <div class="agent-grid">
+        <div
+          v-for="g in grouped"
+          :key="g.agent"
+          class="agent-card"
+          title="点击查看任务明细"
+          @click="openDrawer(g.agent)"
+        >
+          <div class="agent-card-top">
+            <AvatarIcon :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="32" />
+            <span
+              class="status-dot"
+              :class="isWorkingAgent(g.sessions) ? 'working' : 'idle'"
+              :title="isWorkingAgent(g.sessions) ? '工作中' : '空闲'"
+            />
+          </div>
+          <div class="agent-card-meta">
+            <span class="agent-name" :title="g.agent">{{ g.agent }}</span>
+            <span class="agent-count">{{ g.count }} 个任务</span>
+          </div>
+          <el-tag v-if="g.failed > 0" class="agent-failed" size="small" type="danger">失败 {{ g.failed }}</el-tag>
         </div>
+      </div>
+    </template>
 
-        <!-- 展开区：任务清单（SessionTimeline 同款卡片样式），点卡片看对话上下文 -->
-        <div v-show="expandedAgent === g.agent" class="task-list">
+    <!-- 员工明细抽屉（Task 5：原行内展开的任务清单整体迁入，保留时间/标题/outcome/model） -->
+    <el-drawer :model-value="drawerAgent !== ''" @closed="drawerAgent = ''" size="440px">
+      <template #header>
+        <div v-if="drawerGroup" class="drawer-header">
+          <AvatarIcon :role-key="roleKeyOf(drawerAgent)" :agent-name="drawerAgent" :size="32" />
+          <span class="drawer-name">{{ drawerAgent }}</span>
+          <el-tag size="small" type="info">{{ roleNameOf(drawerAgent) }}</el-tag>
+          <el-tag v-if="drawerGroup.failed > 0" size="small" type="danger">失败 {{ drawerGroup.failed }}</el-tag>
+        </div>
+      </template>
+      <div v-if="drawerGroup">
+        <div class="drawer-summary">{{ summaryOf(drawerGroup) }}</div>
+        <!-- 任务清单（SessionTimeline 同款卡片样式），点卡片看对话上下文 -->
+        <div class="task-list">
           <div
-            v-for="s in g.sessions"
+            v-for="s in drawerGroup.sessions"
             :key="s.id"
             class="session-card"
             title="点击查看对话上下文"
-            @click.stop="openSession(s)"
+            @click="openSession(s)"
           >
             <div class="session-header">
               <span class="session-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
@@ -301,7 +350,7 @@ function outcomeTag(s) {
           </div>
         </div>
       </div>
-    </template>
+    </el-drawer>
 
     <!-- 会话详情对话框（与项目页会话时间线同款共享组件） -->
     <SessionMessagesDialog v-model="msgDialog" :session-id="dialogSession?.id" :title="dialogSession?.title" />
@@ -339,22 +388,22 @@ function outcomeTag(s) {
   font-size: 13px;
 }
 
-/* 态势行：数字大、标签小（设计文档 5.1） */
+/* 态势行：数字大、标签小（设计文档 5.1；Task 5 紧凑化整体收窄，给工位卡让空间） */
 .stats-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 28px;
-  padding: 16px 20px;
+  gap: 16px;
+  padding: 12px 20px;
   border-bottom: 1px solid #f3f4f6;
 }
 .stat {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  min-width: 72px;
+  min-width: 60px;
 }
 .stat-num {
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 700;
   color: #1f2937;
   font-family: 'SF Mono', Monaco, monospace;
@@ -375,50 +424,107 @@ function outcomeTag(s) {
   margin-top: 2px;
 }
 
-/* 员工明细行 */
-.agent-section {
-  border-bottom: 1px solid #f3f4f6;
+/* 员工小工位卡：横向 flex wrap 紧凑排布（Task 5，约 150×64px） */
+.agent-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 20px;
 }
-.agent-section:last-child {
-  border-bottom: none;
-}
-.agent-row {
+.agent-card {
+  position: relative;
+  width: 150px;
+  height: 64px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 20px;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: all 0.15s;
 }
-.agent-row:hover {
-  background: #f9fafb;
+.agent-card:hover {
+  border-color: #3b82f6;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
+}
+.agent-card-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+/* 状态灯：working=绿点呼吸（工作中）/ idle=灰点（空闲）；颜色取自既有色板（success 绿 / 标签灰） */
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.status-dot.working {
+  background: #16a34a;
+  animation: dot-pulse 2s infinite;
+}
+.status-dot.idle {
+  background: #9ca3af;
+}
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.35);
+  }
+}
+.agent-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0; /* 名字超长时省略号截断 */
 }
 .agent-name {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: #1f2937;
-}
-.agent-summary {
-  flex: 1;
-  font-size: 12px;
-  color: #6b7280;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 88px;
 }
-.expand-arrow {
+.agent-count {
+  font-size: 11px;
   color: #9ca3af;
-  font-size: 14px;
-  transition: transform 0.2s;
-  flex-shrink: 0;
 }
-.expand-arrow.open {
-  transform: rotate(90deg);
+.agent-failed {
+  position: absolute;
+  top: 6px;
+  right: 6px;
 }
 
-/* 展开任务清单：复用 SessionTimeline 会话卡片样式 */
+/* 明细抽屉头部与一句话总结 */
+.drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.drawer-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.drawer-summary {
+  font-size: 12px;
+  color: #6b7280;
+  margin-bottom: 12px;
+}
+
+/* 任务清单（Task 5 起展示在 el-drawer 内，抽屉自带内边距，不再做行内缩进） */
 .task-list {
-  padding: 4px 20px 14px 70px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -493,13 +599,17 @@ function outcomeTag(s) {
   .stat-num {
     color: #e5e7eb;
   }
-  .agent-section {
+  .agent-card {
+    background: #111827;
     border-color: #374151;
   }
-  .agent-row:hover {
+  .agent-card:hover {
     background: #111827;
   }
   .agent-name {
+    color: #e5e7eb;
+  }
+  .drawer-name {
     color: #e5e7eb;
   }
   .session-card {
