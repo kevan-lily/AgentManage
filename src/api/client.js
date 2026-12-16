@@ -66,6 +66,8 @@ export async function getAmuiRpc() {
     insightSave: (input) => amuiCall('insight.save', input),
     // 删除思维片段：{ id } → { ok }；目标不存在时插件侧幂等成功
     insightDelete: (id) => amuiCall('insight.delete', { id }),
+    // 列 DDL 审计条目：{ limit?, agent? } → { version, entries }；createdAt 倒序，command 已在服务层做密码遮蔽
+    ddlList: (input = {}) => amuiCall('ddl.list', input),
     // 读图谱语义边：{} → { version, generatedAt, model, edges }；文件缺失时 generatedAt=0、edges=[]
     edgeList: () => amuiCall('edge.list', {}),
     // 读文档树：{} → { groups }；白名单根分组（全局配置 / 接口文档 / 项目文档）

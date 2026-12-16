@@ -1,0 +1,272 @@
+// DdlAuditCard 组件验证：照 scripts/verify-briefing-sfc.mjs 模式（compiler-sfc 解析 + 临时 mjs 动态导入纯函数）
+// 断言七类契约：
+//   1. resolveTaskTitle 纯函数（非 setup 块导出）：直接命中 sessionID / 经 parentID 间接命中 /
+//      均未命中返回「未关联任务」+ indirect 标记 + 边界（空 sessionID / 空输入）
+//   2. compileScript / compileTemplate 零错误 + 模板绑定对照（引用标识符均有定义）
+//   3. defineExpose({ refresh })
+//   4. 模板含 el-drawer / el-empty / el-alert / v-loading（三分支 + 抽屉）
+//   5. props 全有 default
+//   6. Dashboard.vue 模板含 DdlAuditCard 挂载（TaskTimeline 之后）且 import 路径正确
+//   7. 负向自检：移除关键字后断言器判 FAIL——断言器有效，模板不含假关键字
+import { readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+const target = join(dirname(fileURLToPath(import.meta.url)), '../src/components/dashboard/DdlAuditCard.vue')
+const dashboardPath = join(dirname(fileURLToPath(import.meta.url)), '../src/components/dashboard/Dashboard.vue')
+
+// 断言工具：PASS/FAIL 即时打印，失败置退出码
+let failedCount = 0
+const fail = (name) => { console.error(`FAIL: ${name}`); failedCount++ }
+const pass = (name) => console.log(`PASS: ${name}`)
+const assert = (cond, name) => { if (cond) pass(name); else fail(name) }
+
+// ---------- 1. 组件文件存在 ----------
+let source
+try {
+  source = readFileSync(target, 'utf-8')
+  pass('组件文件存在: src/components/dashboard/DdlAuditCard.vue')
+} catch {
+  fail(`组件文件不存在: src/components/dashboard/DdlAuditCard.vue`)
+  console.log('\n1 项失败')
+  process.exit(1)
+}
+
+// ---------- 2. parse + compileScript + compileTemplate 零错误 ----------
+const { descriptor, errors } = parse(source, { filename: 'DdlAuditCard.vue' })
+const fileErrors = [...errors]
+if (descriptor.scriptSetup || descriptor.script) {
+  try {
+    compileScript(descriptor, { id: 'DdlAuditCard.vue' })
+  } catch (e) {
+    fileErrors.push(e)
+  }
+}
+if (descriptor.template) {
+  const tpl = compileTemplate({
+    id: 'DdlAuditCard.vue',
+    filename: 'DdlAuditCard.vue',
+    source: descriptor.template.content,
+    compilerOptions: { mode: 'module' }
+  })
+  fileErrors.push(...tpl.errors)
+}
+assert(fileErrors.length === 0, `parse + compileScript + compileTemplate 零错误（${fileErrors.length} 个错误${fileErrors[0] ? `：${fileErrors[0].message}` : ''}）`)
+
+// ---------- 3. resolveTaskTitle 纯函数：普通 <script> 块导出 + 三分支行为断言 ----------
+const plainScript = descriptor.script?.content ?? ''
+if (!plainScript) {
+  fail('缺少普通 <script> 块（resolveTaskTitle 必须从非 setup 块导出，供校验脚本直接 import）')
+}
+let mod = null
+if (plainScript) {
+  if (!/export\s+function\s+resolveTaskTitle/.test(plainScript)) {
+    fail('普通 <script> 块未导出 resolveTaskTitle')
+  }
+  // 普通块必须零依赖（写入临时文件后相对 import 会失效），含 import 即 FAIL
+  if (/^\s*import\s/m.test(plainScript)) {
+    fail('普通 <script> 块含 import（临时文件动态导入会因相对路径失效，纯函数必须零依赖自包含）')
+  }
+  // 把 script 块源码写入临时 mjs 动态导入，验证行为（临时文件用后即删）
+  const tmpFile = join(tmpdir(), `verify-ddlaudit-${Date.now()}.mjs`)
+  try {
+    writeFileSync(tmpFile, plainScript)
+    mod = await import(pathToFileURL(tmpFile).href)
+  } catch (e) {
+    fail(`resolveTaskTitle 动态导入失败: ${e.message}`)
+  } finally {
+    rmSync(tmpFile, { force: true })
+  }
+}
+
+if (mod && typeof mod.resolveTaskTitle === 'function') {
+  pass('resolveTaskTitle 可从普通 <script> 块独立导入')
+  const { resolveTaskTitle } = mod
+  // 样本：两张任务卡（卡内 sessions 含 sessionID），会话列表含 parentID 反查链
+  const cards = [
+    { id: 'card-1', title: 'DDL 审计与简报', sessions: [{ sessionID: 'ses-direct', title: '直接会话' }] },
+    { id: 'card-2', title: '任务卡附件', sessions: [{ sessionID: 'ses-parent', title: '父会话' }] }
+  ]
+  const sessions = [
+    { id: 'ses-direct', parentID: undefined },
+    { id: 'ses-child', parentID: 'ses-parent' }, // 子会话：sessionID 不在卡上，经 parentID 命中卡
+    { id: 'ses-orphan', parentID: undefined } // 孤儿会话：无任务卡关联
+  ]
+  // 分支一：直接命中 sessionID → { title: 卡标题, indirect: false }
+  const direct = resolveTaskTitle({ sessionID: 'ses-direct' }, cards, sessions)
+  assert(direct && direct.title === 'DDL 审计与简报' && direct.indirect === false,
+    `resolveTaskTitle 直接命中：期望 { title: 'DDL 审计与简报', indirect: false }，实际 ${JSON.stringify(direct)}`)
+  // 分支二：经 parentID 间接命中 → { title: 卡标题, indirect: true }
+  const indirect = resolveTaskTitle({ sessionID: 'ses-child' }, cards, sessions)
+  assert(indirect && indirect.title === '任务卡附件' && indirect.indirect === true,
+    `resolveTaskTitle parentID 间接命中：期望 { title: '任务卡附件', indirect: true }，实际 ${JSON.stringify(indirect)}`)
+  // 分支三：均未命中 → { title: '未关联任务', indirect: false }
+  const miss = resolveTaskTitle({ sessionID: 'ses-orphan' }, cards, sessions)
+  assert(miss && miss.title === '未关联任务' && miss.indirect === false,
+    `resolveTaskTitle 未命中：期望 { title: '未关联任务', indirect: false }，实际 ${JSON.stringify(miss)}`)
+  // 边界：空 sessionID / 空 entry → 未关联任务，不炸
+  const emptySid = resolveTaskTitle({ sessionID: '' }, cards, sessions)
+  assert(emptySid && emptySid.title === '未关联任务' && emptySid.indirect === false,
+    `resolveTaskTitle 空 sessionID：期望 { title: '未关联任务', indirect: false }，实际 ${JSON.stringify(emptySid)}`)
+  const nullEntry = resolveTaskTitle(null, cards, sessions)
+  assert(nullEntry && nullEntry.title === '未关联任务',
+    `resolveTaskTitle null entry 不炸且返回未关联，实际 ${JSON.stringify(nullEntry)}`)
+  // 边界：cards / sessions 缺失（尚未加载完）→ 未关联任务，不炸
+  const emptyArgs = resolveTaskTitle({ sessionID: 'ses-direct' }, [], [])
+  assert(emptyArgs && emptyArgs.title === '未关联任务' && emptyArgs.indirect === false,
+    `resolveTaskTitle 空输入：期望未关联任务，实际 ${JSON.stringify(emptyArgs)}`)
+} else {
+  fail('resolveTaskTitle 不可导入或不是函数')
+}
+
+// ---------- 4. defineExpose({ refresh }) ----------
+assert(/defineExpose\(\s*\{\s*refresh\s*\}\s*\)/.test(source), 'defineExpose({ refresh }) 暴露刷新方法')
+
+// ---------- 5. 模板含 el-drawer / el-empty / el-alert / v-loading ----------
+const templateText = descriptor.template?.content ?? ''
+const hasDrawer = templateText.includes('el-drawer')
+const hasEmpty = templateText.includes('el-empty')
+const hasAlert = templateText.includes('el-alert')
+const hasLoading = templateText.includes('v-loading')
+assert(hasDrawer, '模板含 el-drawer（抽屉详情）')
+assert(hasEmpty, '模板含 el-empty（空态）')
+assert(hasAlert, '模板含 el-alert（错误态）')
+assert(hasLoading, '模板含 v-loading（首载分支）')
+assert(templateText.includes('暂无 DDL 记录'), '空态文案为「暂无 DDL 记录」')
+
+// ---------- 6. props 全有 default ----------
+// 从 setup 块提取 defineProps({...}) 段，逐 prop 检查 default（组件数据自拉，prop 应全部可选）
+const setupContent = descriptor.scriptSetup?.content ?? ''
+const propsMatch = setupContent.match(/defineProps\(\s*\{([\s\S]*?)\}\s*\)/)
+if (!propsMatch) {
+  fail('setup 块未找到 defineProps（组件须声明可选 props 且全带 default）')
+} else {
+  const propsBlock = propsMatch[1]
+  // 逐 prop 提取：形如 key: { type: ..., default: ... } 的对象字面量
+  const propNames = [...propsBlock.matchAll(/([A-Za-z_$][\w$]*)\s*:\s*\{/g)].map((m) => m[1])
+  const missingDefault = propNames.filter((name) => {
+    const seg = propsBlock.match(new RegExp(`${name}\\s*:\\s*\\{[\\s\\S]*?\\}`))
+    return !seg || !seg[0].includes('default')
+  })
+  assert(
+    propNames.length > 0 && missingDefault.length === 0,
+    `props 全有 default（${propNames.length} 个 prop${missingDefault.length ? `，缺 default: ${missingDefault.join(', ')}` : ''}）`
+  )
+}
+
+// ---------- 7. Dashboard.vue 挂载：模板含 DdlAuditCard（TaskTimeline 之后）且 import 路径正确 ----------
+let dashboardSource = ''
+try {
+  dashboardSource = readFileSync(dashboardPath, 'utf-8')
+} catch (e) {
+  fail(`Dashboard.vue 读取失败: ${e.message}`)
+}
+if (dashboardSource) {
+  const dashTpl = dashboardSource.slice(0, dashboardSource.indexOf('<script'))
+  const dashScript = dashboardSource.slice(dashboardSource.indexOf('<script'))
+  assert(dashTpl.includes('<DdlAuditCard'), 'Dashboard 模板含 <DdlAuditCard> 挂载')
+  assert(dashTpl.includes('ref="ddlAuditRef"'), 'Dashboard 模板 DdlAuditCard 带 ref="ddlAuditRef"')
+  assert(
+    dashTpl.indexOf('<DdlAuditCard') > dashTpl.indexOf('<TaskTimeline'),
+    'DdlAuditCard 挂载在 TaskTimeline 之后（side-col 顺序）'
+  )
+  assert(
+    dashScript.includes("import DdlAuditCard from './DdlAuditCard.vue'"),
+    "Dashboard script 含 import DdlAuditCard from './DdlAuditCard.vue'"
+  )
+  assert(dashScript.includes('ddlAuditRef'), 'Dashboard script 含 ddlAuditRef 声明')
+  assert(
+    /ddlAuditRef\.value\?\.refresh/.test(dashboardSource),
+    'Dashboard 统一刷新回调接入 ddlAuditRef.value?.refresh()'
+  )
+}
+
+// ---------- 8. 模板绑定对照：引用标识符均有定义（照 verify-briefing-sfc.mjs 模式） ----------
+function collectTemplateRefs(templateAst) {
+  const refs = new Set()
+  const locals = new Set()
+  const KEYWORDS = new Set(['in', 'of', 'typeof', 'instanceof', 'new', 'true', 'false', 'null', 'undefined', '$'])
+  // 表达式提取：先去字符串字面量（含模板串），再剥对象字面量键名（:class="{ active: x }" 的
+  // active 是 CSS 类名不是变量），再做箭头函数参数收集（:ref="el => ..." 的 el 是模板局部），
+  // 然后去属性访问 tail（a.b.c 只留 a），最后抓标识符
+  const collectFromExp = (exp) => {
+    let src = exp?.loc?.source || exp?.content || ''
+    src = src.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, '')
+    // 箭头函数参数加入 locals（单参数 el => 与多参数 (a, b) => 两种形态）
+    const arrow = src.match(/^\(?\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)\s*\)?\s*=>/)
+    if (arrow) {
+      for (const m of arrow[1].matchAll(/[A-Za-z_$][\w$]*/g)) locals.add(m[0])
+    }
+    // 剥对象字面量键名：{ 或 , 后跟 标识符: 的键部分删掉（值表达式保留）
+    src = src.replace(/[{,]\s*[A-Za-z_$][\w$]*\s*:/g, '{')
+    src = src.replace(/\.[A-Za-z_$][\w$]*/g, '')
+    for (const m of src.matchAll(/[A-Za-z_$][\w$]*/g)) {
+      if (!KEYWORDS.has(m[0])) refs.add(m[0])
+    }
+  }
+  const walk = (node) => {
+    if (!node) return
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (typeof node !== 'object') return
+    if (node.type === 5) { // INTERPOLATION
+      collectFromExp(node.content)
+    } else if (node.type === 0 || node.type === 1 || node.type === 11) { // ROOT / ELEMENT / FOR
+      for (const prop of node.props || []) {
+        if (prop.type === 6 && /^[:@]/.test(prop.name)) collectFromExp(prop.value) // :foo="exp" / @foo="exp" 静态属性形态
+        if (prop.type === 7) { // DIRECTIVE
+          if (prop.name === 'for' && prop.exp) {
+            const src2 = prop.exp.loc?.source || prop.exp.content || ''
+            const left = src2.split(/\s+(?:in|of)\s+/)[0] || ''
+            for (const m of left.matchAll(/[A-Za-z_$][\w$]*/g)) locals.add(m[0])
+          }
+          if (prop.name === 'slot' && prop.exp) {
+            const src2 = prop.exp.loc?.source || prop.exp.content || ''
+            for (const m of src2.matchAll(/[A-Za-z_$][\w$]*/g)) locals.add(m[0])
+          }
+          if (prop.exp) collectFromExp(prop.exp)
+          if (prop.arg && prop.arg.isStatic === false) collectFromExp(prop.arg)
+        }
+      }
+    }
+    for (const child of node.children || []) walk(child)
+    if (node.branches) node.branches.forEach(walk)
+  }
+  walk(templateAst)
+  return { refs, locals }
+}
+const GLOBAL_ALLOW = new Set([
+  'Date', 'Math', 'JSON', 'URL', 'Blob', 'window', 'document', 'console',
+  'String', 'Number', 'Boolean', 'Array', 'Object', 'undefined', 'null', 'true', 'false',
+  'parseInt', 'parseFloat', 'isNaN', 'Infinity', 'NaN', 'navigator',
+  '$event', '$emit', '$slots', '$props', '$attrs'
+])
+if (descriptor.template) {
+  const bindings = (() => {
+    try {
+      return compileScript(descriptor, { id: 'ddlaudit-bindings' }).bindings ?? {}
+    } catch {
+      return {}
+    }
+  })()
+  const { refs, locals } = collectTemplateRefs(descriptor.template.ast)
+  const missing = [...refs].filter((name) => !bindings[name] && !locals.has(name) && !GLOBAL_ALLOW.has(name))
+  assert(missing.length === 0, `模板绑定对照：引用标识符均有定义（缺: ${missing.join(', ') || '无'}）`)
+}
+
+// ---------- 9. 负向自检：移除关键字后断言器判 FAIL（防断言恒真成摆设） ----------
+// 模板不含假关键字（正向：源码干净）+ 纯内存篡改验证断言器真的会抓（负向：断言器有效）
+const checkDrawerIn = (text) => text.includes('el-drawer')
+const tampered = source.replace(/el-drawer/g, 'el-fake-widget')
+assert(
+  !source.includes('amuiFakeBinding') && !templateText.includes('TODO_占位'),
+  '模板不含假关键字占位（源码干净）'
+)
+assert(
+  checkDrawerIn(source) && !checkDrawerIn(tampered),
+  '负向自检：移除 el-drawer 后断言器判 FAIL——断言器有效'
+)
+
+console.log(failedCount ? `\n${failedCount} 项失败` : '\nDdlAuditCard 全部契约断言通过')
+process.exit(failedCount ? 1 : 0)

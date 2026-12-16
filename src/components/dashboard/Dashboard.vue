@@ -19,6 +19,7 @@
       <div class="side-col">
         <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
         <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
+        <DdlAuditCard ref="ddlAuditRef" />
         <TokenStats ref="tokenStatsRef" />
         <QuickActions ref="quickActionsRef" />
       </div>
@@ -43,6 +44,7 @@ import InsightStream from './InsightStream.vue'
 import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import TokenStats from './TokenStats.vue'
+import DdlAuditCard from './DdlAuditCard.vue'
 import BriefingCard from '../workbench/BriefingCard.vue'
 
 const usageStore = useUsageStore()
@@ -55,6 +57,7 @@ const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
 const tokenStatsRef = ref(null)
 const briefingCardRef = ref(null) // 每日简报卡（自带首拉，refresh 供统一刷新回调调用）
+const ddlAuditRef = ref(null) // DDL 审计卡（自带首拉，refresh 供统一刷新回调调用）
 const countdown = ref(30)
 let refreshTimer = null
 
@@ -101,6 +104,10 @@ async function refreshAllComponents() {
   // 7. 刷新每日简报卡（并入既有 30 秒定时器，未新建定时器）
   if (briefingCardRef.value?.refresh) {
     briefingCardRef.value.refresh()
+  }
+  // 8. 刷新 DDL 审计卡（与简报卡同模式：ref.refresh() 由卡片内部拉数，内部有防重入锁）
+  if (ddlAuditRef.value?.refresh) {
+    ddlAuditRef.value.refresh()
   }
 }
 
