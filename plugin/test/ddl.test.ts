@@ -127,6 +127,12 @@ describe("maskDbPassword：密码遮蔽三形态", () => {
   it("长选项 --password=abc 不会被 -p 形态误伤（替换后仍是 --password=***）", () => {
     expect(maskDbPassword("mysql --password=abc")).toBe("mysql --password=***")
   })
+  it("组合短选项 -wp密码 当前不遮蔽、原样返回（显性锁定）", () => {
+    // 显性锁定：-p 形态正则要求 - 紧跟 p，组合短选项 -wp密码 中 p 前是字母，正则不命中，
+    // 当前原样返回、不遮蔽。这是已知决策（简报三形态之外、MySQL CLI 不支持该形态）。
+    // 未来若改正则扩大遮蔽范围，此断言会失败并提示同步更新该决策与报告说明。
+    expect(maskDbPassword("-wpSecret123")).toBe("-wpSecret123")
+  })
 })
 
 describe("parseDdlFile：文件内容解析与容错语义", () => {
