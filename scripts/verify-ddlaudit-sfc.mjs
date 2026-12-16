@@ -121,6 +121,48 @@ if (mod && typeof mod.resolveTaskTitle === 'function') {
   fail('resolveTaskTitle 不可导入或不是函数')
 }
 
+// ---------- 3b. firstMatchSnippet 纯函数：matched 大小写不敏感定位首个命中语句片段 ----------
+if (mod && typeof mod.firstMatchSnippet === 'function') {
+  pass('firstMatchSnippet 可从普通 <script> 块独立导入')
+  const { firstMatchSnippet } = mod
+  // 场景一（review Important 2 主样本）：多语句命令，matched 命中第二条语句——摘要从关键词位置起、含关键词、不含开头 mysql 前缀
+  const multi = firstMatchSnippet(
+    'mysql -h host -e "SELECT 1; ALTER TABLE t1 ADD COLUMN c1 INT;"',
+    ['ALTER TABLE']
+  )
+  assert(
+    multi.startsWith('ALTER TABLE') && multi.includes('ADD COLUMN'),
+    `firstMatchSnippet 多语句定位：摘要应从 ALTER TABLE 起（实际开头 ${JSON.stringify(multi.slice(0, 24))}）`
+  )
+  assert(!multi.includes('mysql'), 'firstMatchSnippet 多语句定位：摘要不含关键词前的 mysql 前缀')
+  // 场景二：大小写不敏感——command 小写、matched 大写形态也能命中
+  const lower = firstMatchSnippet('mysql -e "alter table t1 drop col;"', ['ALTER TABLE'])
+  assert(typeof lower === 'string' && lower.toLowerCase().includes('alter table'),
+    `firstMatchSnippet 大小写不敏感：期望命中小写 alter table，实际 ${JSON.stringify(lower.slice(0, 24))}`)
+  // 场景三：多关键词取最早命中位置（command 里 ALTER 在 DROP 前）
+  const earliest = firstMatchSnippet('ALTER TABLE a; DROP TABLE b;', ['DROP TABLE', 'ALTER TABLE'])
+  assert(earliest.startsWith('ALTER TABLE'),
+    `firstMatchSnippet 多关键词取最早命中：期望从 ALTER TABLE 起，实际 ${JSON.stringify(earliest.slice(0, 24))}`)
+  // 场景四：全部未命中 → 回退开头（压缩空白后前 60 字符）
+  const fallback = firstMatchSnippet('SELECT 1 FROM t;', ['ALTER TABLE'])
+  assert(fallback.startsWith('SELECT 1 FROM t;'),
+    `firstMatchSnippet 未命中回退开头：期望 SELECT 开头，实际 ${JSON.stringify(fallback.slice(0, 24))}`)
+  // 场景五：matched 空数组 / 非数组 → 回退开头
+  assert(firstMatchSnippet('DROP TABLE t;', []).startsWith('DROP TABLE t;'),
+    'firstMatchSnippet 空 matched 回退开头')
+  assert(firstMatchSnippet('DROP TABLE t;', undefined).startsWith('DROP TABLE t;'),
+    'firstMatchSnippet matched 缺省回退开头')
+  // 场景六：空 command → 空命令占位
+  assert(firstMatchSnippet('', ['ALTER TABLE']) === '（空命令）',
+    `firstMatchSnippet 空 command：期望（空命令），实际 ${JSON.stringify(firstMatchSnippet('', ['ALTER TABLE']))}`)
+  // 场景七：命中但剩余不足 60 字符时不补省略号
+  const short = firstMatchSnippet('SELECT 1; ALTER TABLE t;', ['ALTER TABLE'])
+  assert(short.startsWith('ALTER TABLE') && !short.endsWith('…'),
+    `firstMatchSnippet 命中尾部不补省略号：实际 ${JSON.stringify(short)}`)
+} else {
+  fail('firstMatchSnippet 不可导入或不是函数（review Important 2 要求纯函数导出）')
+}
+
 // ---------- 4. defineExpose({ refresh }) ----------
 assert(/defineExpose\(\s*\{\s*refresh\s*\}\s*\)/.test(source), 'defineExpose({ refresh }) 暴露刷新方法')
 
@@ -134,6 +176,11 @@ assert(hasDrawer, '模板含 el-drawer（抽屉详情）')
 assert(hasEmpty, '模板含 el-empty（空态）')
 assert(hasAlert, '模板含 el-alert（错误态）')
 assert(hasLoading, '模板含 v-loading（首载分支）')
+// 首载口径防回归（review Important 1）：遮罩只在「加载中且列表为空」出现，30 秒统一刷新不闪整卡遮罩
+assert(
+  /v-loading="loading && entries\.length === 0"/.test(templateText),
+  'v-loading 为首载口径（loading && entries.length === 0），刷新不闪遮罩'
+)
 assert(templateText.includes('暂无 DDL 记录'), '空态文案为「暂无 DDL 记录」')
 
 // ---------- 6. props 全有 default ----------

@@ -3,25 +3,53 @@
   - 数据链：getAmuiRpc().ddlList（ddl.list RPC，createdAt 倒序，command 已在服务层做密码遮蔽，前端直接展示）
     + taskboardList().cards + opencode store 的 loadProjectSessions('', 200)（与 BriefingCard 同源，含 parentID）
   - 卡头：🗄️ db_admin DDL 审计 + 今日 N 徽章（tone=success）+ 全部 N + 刷新按钮
-  - 列表：最近 limit 条（默认 5）：状态点（绿=完成/红=失败）+ command 摘要（60 字符截断）
+  - 列表：最近 limit 条（默认 5）：状态点（绿=完成/红=失败）+ statement 摘要
+    （firstMatchSnippet：matched 关键词大小写不敏感定位首个命中语句片段起约 60 字符，
+    未命中回退开头 60 字符——多语句命令摘要与关键词不错位，review Important 2 口径）
     + resolveTaskTitle 反查任务标题 + 相对时间；点击行开 el-drawer 看完整命令
   - 抽屉：完整 command（等宽可复制）/ matched 命中关键词 / status / 执行者 / 时间 / sessionID / 任务标题
-  - 三分支齐备：v-loading 首载 / el-empty 空态（暂无 DDL 记录）/ el-alert 错误态
-  - resolveTaskTitle 纯函数从非 setup 块导出（零依赖，校验脚本可直接 import 测三分支）
+  - 三分支齐备：v-loading 首载（仅「加载中且列表为空」出遮罩，30 秒统一刷新不闪整卡，
+    对照 BriefingCard 首载口径，review Important 1）/ el-empty 空态（暂无 DDL 记录）/ el-alert 错误态
+  - resolveTaskTitle / firstMatchSnippet 纯函数从非 setup 块导出（零依赖，校验脚本可直接 import 测行为）
 -->
 <script>
 // ===== 纯函数（零依赖，从非 setup 块导出：校验脚本把本块源码写入临时 mjs 直接 import，
 // 因此本块禁止 import 任何模块）=====
 
 /**
- * 摘要截断：取 command 首段文本压缩空白后截断约 60 字符（后端未按语句切分，摘要取 command 开头）。
- * @param {string} command 已遮蔽密码的完整命令文本（最长 2000 字符）
+ * 摘要截断：取文本压缩空白后截断约 60 字符。
+ * @param {string} text 已规范化的命令文本
  * @returns {string} 展示摘要（超长以「…」结尾）
  */
-export function statementSnippet(command) {
-  const text = typeof command === 'string' ? command.replace(/\s+/g, ' ').trim() : ''
+function snippet60(text) {
   if (!text) return '（空命令）'
   return text.length > 60 ? `${text.slice(0, 60)}…` : text
+}
+
+/**
+ * statement 摘要（review Important 2 口径）：优先取 command 中首个命中语句片段——
+ * 用 matched 关键词做大小写不敏感定位，从最早命中位置起约 60 字符（含关键词本身），
+ * 多语句命令时摘要与 matched 关键词不再错位；全部未命中或 command 为空时
+ * 回退开头 60 字符（review 前的摘要口径，现由 snippet60 内部实现）。
+ * @param {string} command 已遮蔽密码的完整命令文本（最长 2000 字符）
+ * @param {string[]} matched 命中的 DDL 关键词大写形态，如 ["ALTER TABLE"]
+ * @returns {string} 展示摘要（超长以「…」结尾）
+ */
+export function firstMatchSnippet(command, matched) {
+  const text = typeof command === 'string' ? command.replace(/\s+/g, ' ').trim() : ''
+  if (!text) return '（空命令）'
+  const upper = text.toUpperCase()
+  // 遍历 matched 取最早命中位置（大小写不敏感；关键词同样规范化空白）
+  let best = -1
+  if (Array.isArray(matched)) {
+    for (const kw of matched) {
+      if (typeof kw !== 'string' || kw === '') continue
+      const idx = upper.indexOf(kw.toUpperCase().replace(/\s+/g, ' '))
+      if (idx !== -1 && (best === -1 || idx < best)) best = idx
+    }
+  }
+  // 命中：从关键词位置起截 60 字符（含关键词本身）；未命中：回退开头
+  return best === -1 ? snippet60(text) : snippet60(text.slice(best))
 }
 
 /**
@@ -155,7 +183,7 @@ defineExpose({ refresh })
 </script>
 
 <template>
-  <el-card class="ddl-audit-card" v-loading="loading" element-loading-text="加载 DDL 审计中...">
+  <el-card class="ddl-audit-card" v-loading="loading && entries.length === 0" element-loading-text="加载 DDL 审计中...">
     <template #header>
       <div class="card-header">
         <div class="header-left">
@@ -186,7 +214,7 @@ defineExpose({ refresh })
       <div v-for="e in recent" :key="e.id" class="ddl-row" @click="openDrawer(e)">
         <span class="status-dot" :class="e.status === 'error' ? 'dot-error' : 'dot-ok'" />
         <div class="ddl-main">
-          <div class="ddl-statement" :class="{ statementError: e.status === 'error' }">{{ statementSnippet(e.command) }}</div>
+          <div class="ddl-statement" :class="{ statementError: e.status === 'error' }">{{ firstMatchSnippet(e.command, e.matched) }}</div>
           <div class="ddl-meta">
             <el-tag size="small" :type="e.status === 'error' ? 'danger' : 'success'">{{ statusText(e.status) }}</el-tag>
             <span v-if="e.matched && e.matched.length" class="meta-item matched-item">{{ e.matched.join(' / ') }}</span>
