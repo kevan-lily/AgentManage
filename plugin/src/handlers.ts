@@ -41,6 +41,7 @@ import {
   saveInsight,
 } from "./services/insights.ts"
 import { defaultEdgesPath, listEdges, saveEdges } from "./services/edges.ts"
+import { defaultDdlPath, readDdlEntries } from "./services/ddl.ts"
 import { defaultTaskboardPath, listTaskCards, removeTaskCard, saveTaskCard } from "./services/taskboard.ts"
 import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
 
@@ -56,6 +57,8 @@ export interface HandlerDeps {
   readonly insightsPath?: string
   /** 语义边存储文件路径（默认 ~/.config/opencode/amui/insights/edges.json） */
   readonly edgesPath?: string
+  /** DDL 审计存储文件路径（默认 ~/.config/opencode/amui/ddl/ddl.json） */
+  readonly ddlPath?: string
   /** 任务板存储文件路径（默认 ~/.config/opencode/amui/taskboard/taskboard.json） */
   readonly taskboardPath?: string
 }
@@ -139,6 +142,18 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "insight.delete": async (input) => {
       // 删除思维片段；目标不存在幂等成功，损坏文件写前由服务层先留 .bak 备份
       return deleteInsight(deps.insightsPath ?? defaultInsightsPath(), input.id)
+    },
+    "ddl.list": async (input) => {
+      // 列 DDL 审计条目：createdAt 倒序，limit 缺省 50（非正数回落默认），agent 精确匹配
+      //（缺省/空串返回全量）；文件缺失/损坏由 readDdlEntries 返回空态，绝不抛错
+      const entries = await readDdlEntries(deps.ddlPath ?? defaultDdlPath())
+      const limit = typeof input.limit === "number" && input.limit > 0 ? input.limit : 50
+      const filtered =
+        typeof input.agent === "string" && input.agent !== ""
+          ? entries.filter((e) => e.agent === input.agent)
+          : entries
+      filtered.sort((a, b) => b.createdAt - a.createdAt)
+      return { version: 1, entries: filtered.slice(0, limit) }
     },
     "edge.list": async () => {
       // 列语义边（LLM 批量生成的洞察图边）；文件缺失/损坏返回空态，generatedAt=0=从未生成

@@ -1,6 +1,7 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { TaskCard, TaskCardSession } from "./services/taskboard.ts"
+import type { DdlEntry } from "./services/ddl.ts"
 
 /** 字段类型表：key -> 期望类型名；"array" 映射 Array.isArray 判定（typeof 不返回 "array"） */
 type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" | "array" }
@@ -273,6 +274,16 @@ export const Amui = Rpc.define({
     "insight.delete": {
       input: objectShape<{ id: string }>({ id: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 列 DDL 审计条目：{ limit?, agent? } → { version, entries }，createdAt 倒序。
+     * 读 amui/ddl/ddl.json（工具钩子拦截 bash/shell DDL 命令落盘的审计数据）；
+     * limit 缺省 50（非正数回落默认）；agent 精确匹配（缺省/空串返回全量）；
+     * 文件缺失/损坏返回空态。
+     */
+    "ddl.list": {
+      input: objectShape<{ limit?: number; agent?: string }>({}),
+      output: objectShape<{ version: number; entries: DdlEntry[] }>({ version: "number", entries: "array" }),
     },
     /**
      * 列语义边：{} → { version, generatedAt, model, edges }。

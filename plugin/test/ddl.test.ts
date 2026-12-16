@@ -3,6 +3,8 @@ import { tmpdir } from "node:os"
 import nodeOs from "node:os"
 import nodePath from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { createHandlers } from "../src/handlers.ts"
+import { Amui } from "../src/rpc.ts"
 import {
   COMMAND_MAX_LENGTH,
   MAX_ENTRIES,
@@ -268,5 +270,81 @@ describe("appendDdlEntry：追加、遮蔽、截断与容量淘汰", () => {
     expect(entries).toHaveLength(2)
     expect((entries[0] as unknown as Record<string, unknown>).rowsAffected).toBe(42)
     expect((entries[0] as unknown as Record<string, unknown>).id).toBe("with-extra")
+  })
+})
+
+/** ddl.list handler 类型断言：入参 { limit?, agent? }，出参 { version, entries } */
+type DdlListHandler = (
+  input: { limit?: number; agent?: string },
+) => Promise<{ version: number; entries: DdlEntry[] }>
+
+describe("handlers 接线：ddl.list", () => {
+  it("createdAt 倒序 + limit 截取前 N 条", async () => {
+    const ddlPath = makeTempDdlPath()
+    writeFixture(ddlPath, [
+      makeEntry({ id: "oldest", createdAt: 1700000000001 }),
+      makeEntry({ id: "old", createdAt: 1700000000002 }),
+      makeEntry({ id: "new", createdAt: 1700000000003 }),
+      makeEntry({ id: "newest", createdAt: 1700000000004 }),
+    ])
+    const handlers = createHandlers({ configHome: makeTempDdlPath(), ddlPath })
+    const list = handlers["ddl.list"] as unknown as DdlListHandler
+    const res = await list({ limit: 2 })
+    expect(res.version).toBe(1)
+    expect(res.entries.map((e) => e.id)).toEqual(["newest", "new"])
+  })
+  it("agent 精确匹配过滤生效，倒序保持", async () => {
+    const ddlPath = makeTempDdlPath()
+    writeFixture(ddlPath, [
+      makeEntry({ id: "a", agent: "db_admin", createdAt: 1700000000001 }),
+      makeEntry({ id: "b", agent: "frontend_dev", createdAt: 1700000000002 }),
+      makeEntry({ id: "c", agent: "db_admin", createdAt: 1700000000003 }),
+    ])
+    const handlers = createHandlers({ configHome: makeTempDdlPath(), ddlPath })
+    const list = handlers["ddl.list"] as unknown as DdlListHandler
+    const res = await list({ agent: "db_admin" })
+    expect(res.entries.map((e) => e.id)).toEqual(["c", "a"])
+    expect(res.entries.every((e) => e.agent === "db_admin")).toBe(true)
+  })
+  it("limit 缺省 50；文件缺失返回空态 version=1", async () => {
+    const ddlPath = makeTempDdlPath()
+    // 造 60 条验证缺省 limit=50 截取
+    writeFixture(
+      ddlPath,
+      Array.from({ length: 60 }, (_, i) => makeEntry({ id: `e${i}`, createdAt: 1700000000000 + i })),
+    )
+    const handlers = createHandlers({ configHome: makeTempDdlPath(), ddlPath })
+    const list = handlers["ddl.list"] as unknown as DdlListHandler
+    const all = await list({})
+    expect(all.entries).toHaveLength(50)
+    expect(all.entries[0]?.id).toBe("e59") // createdAt 最大在前
+    // 文件缺失 → 空态 version=1，不抛错
+    const emptyHandlers = createHandlers({ configHome: makeTempDdlPath(), ddlPath: makeTempDdlPath() })
+    const emptyList = emptyHandlers["ddl.list"] as unknown as DdlListHandler
+    const empty = await emptyList({})
+    expect(empty.version).toBe(1)
+    expect(empty.entries).toEqual([])
+  })
+  it("防御：limit 非正数回落默认；agent 非字符串宽容按未过滤处理", async () => {
+    const ddlPath = makeTempDdlPath()
+    writeFixture(ddlPath, [
+      makeEntry({ id: "a", createdAt: 1700000000001 }),
+      makeEntry({ id: "b", createdAt: 1700000000002 }),
+    ])
+    const handlers = createHandlers({ configHome: makeTempDdlPath(), ddlPath })
+    // 可选字段不进 objectShape fields（缺省字段会被 typeof undefined 误伤，与 insight.list 同款约束），
+    // 非法值由 handler 宽容防御，这里绕过类型断言直调验证
+    const list = handlers["ddl.list"] as unknown as
+      (input: Record<string, unknown>) => Promise<{ version: number; entries: DdlEntry[] }>
+    expect((await list({ limit: 0 })).entries).toHaveLength(2) // 非正数回落默认 50
+    expect((await list({ limit: -1 })).entries).toHaveLength(2)
+    expect((await list({ agent: 123 })).entries).toHaveLength(2) // 非 string 视为未过滤
+  })
+  it("契约校验：入参必须是对象，空入参放行", () => {
+    const schema = Amui.methods["ddl.list"].input
+    const notObject = schema["~standard"].validate("不是对象")
+    expect("issues" in notObject && notObject.issues !== undefined).toBe(true)
+    const ok = schema["~standard"].validate({})
+    expect(!("issues" in ok) || ok.issues === undefined).toBe(true)
   })
 })
