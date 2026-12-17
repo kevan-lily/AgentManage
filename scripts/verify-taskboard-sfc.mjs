@@ -788,6 +788,31 @@ if (toggleFnBody && !toggleFnBody.includes("emit('save'") && !toggleFnBody.inclu
   fail('onToggleCandidate 仍走即时保存（2026-12-17 草稿语义要求删除 emit save 与 ensureTitle）')
 }
 
+// 12.5.2 候选岗位过滤（2026-12-17 用户需求）：默认只展示有岗位候选，其余收进「更多」展开态；
+// 已入队但无岗位的候选收起态兜底可见（已勾选的候选永远可见），开关只动展示不动草稿
+if (cardSetup.includes('const showAllCandidates = ref(false)')) pass('候选展开开关 showAllCandidates 默认 false')
+else fail('候选展开开关 showAllCandidates 缺失或默认值非 false')
+const hasRoleIdx = cardSetup.indexOf('function hasRole(id)')
+const hasRoleBody = hasRoleIdx === -1 ? '' : cardSetup.slice(hasRoleIdx, cardSetup.indexOf('\n}', hasRoleIdx))
+if (hasRoleBody.includes('roleNameOf(id)')) pass('hasRole 复用 roleNameOf 岗位判定（matchRole 口径，不新造接口）')
+else fail('hasRole 未复用 roleNameOf（岗位判定必须走既有 matchRole 口径）')
+const visibleIdx = cardSetup.indexOf('const visibleCandidates = computed(')
+const visibleBody = visibleIdx === -1 ? '' : cardSetup.slice(visibleIdx, cardSetup.indexOf('\n})', visibleIdx))
+if (visibleBody.includes('showAllCandidates.value') && visibleBody.includes('return props.agents') && visibleBody.includes('hasRole(a.id) || isInTeam(a.id)')) pass('visibleCandidates：展开态全量、收起态=有岗位∪已入队（保持 agents 原序）')
+else fail('visibleCandidates 过滤口径不对（须 showAllCandidates 分支 + hasRole(a.id) || isInTeam(a.id) 过滤 + 全量 return props.agents）')
+const collapsedIdx = cardSetup.indexOf('const collapsedCount = computed(')
+const collapsedBody = collapsedIdx === -1 ? '' : cardSetup.slice(collapsedIdx, cardSetup.indexOf('\n})', collapsedIdx))
+if (collapsedBody.includes('!hasRole(a.id) && !isInTeam(a.id)')) pass('collapsedCount 只数「无岗位且未入队」（已入队兜底可见，不进计数）')
+else fail('collapsedCount 计数口径不对（须 !hasRole(a.id) && !isInTeam(a.id)）')
+if (cardTpl.includes('v-for="a in visibleCandidates"') && !cardTpl.includes('v-for="a in agents"')) pass('候选网格改绑 visibleCandidates（全量 v-for a in agents 已移除）')
+else fail('候选网格未改绑 visibleCandidates 或仍存在全量 v-for="a in agents"')
+if (cardTpl.includes('v-if="collapsedCount"')) pass('「更多」按钮 v-if="collapsedCount"（N=0 不渲染）')
+else fail('「更多」按钮缺 v-if="collapsedCount"（N=0 会渲染「更多（0）」）')
+if (cardTpl.includes('showAllCandidates = !showAllCandidates') && cardTpl.includes('更多（') && cardTpl.includes("? '收起'")) pass('「更多/收起」按钮文案与 showAllCandidates 切换绑定存在')
+else fail('「更多/收起」按钮文案或 showAllCandidates 切换绑定缺失')
+if (visibleBody && !visibleBody.includes("emit('save'") && !visibleBody.includes('draftMembers.value =') && !visibleBody.includes('draftLeader.value =')) pass('候选过滤只动展示不动草稿（visibleCandidates 无 emit save、无草稿写回）')
+else fail('visibleCandidates 内不得触碰草稿（emit save / draftMembers / draftLeader 写回）')
+
 // 12.6 附件 RPC 门面（api/client.js）：三个方法与插件侧 RPC 名一致
 const clientSource = readFileSync(join(root, 'src/api/client.js'), 'utf-8')
 const RPC_FACADES = [

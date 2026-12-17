@@ -338,6 +338,26 @@ function onToggleCandidate(id) {
   draftLeader.value = res.leader
 }
 
+// 候选岗位过滤（2026-12-17 用户需求）：默认只展示有岗位的候选，其余收进「更多」展开态；
+// 已入队但无岗位的候选收起态保持可见（已勾选的候选永远可见，避免「选了人却找不到」）
+const showAllCandidates = ref(false)
+
+// 有岗位判定：matchRole 从 description 匹配出岗位名即非空（复用 roleNameOf，不新造接口）
+function hasRole(id) {
+  return roleNameOf(id) !== ''
+}
+
+// 可见候选清单：展开态全量；收起态 = 有岗位 ∪ 已入队；顺序保持 props.agents 原序
+const visibleCandidates = computed(() => {
+  if (showAllCandidates.value) return props.agents
+  return props.agents.filter((a) => hasRole(a.id) || isInTeam(a.id))
+})
+
+// 收起的无岗位且未入队候选数：「更多（N）」徽标；N=0 按钮不渲染
+const collapsedCount = computed(() =>
+  props.agents.filter((a) => !hasRole(a.id) && !isInTeam(a.id)).length
+)
+
 // 保存：草稿统一落盘入口（2026-12-17 草稿语义）——抽屉内 title/描述/附件/队员/队长的全部未保存
 // 变更经 buildInput 一次性 emit，由容器走 saveTaskboard 持久化
 function onSave() {
@@ -724,11 +744,21 @@ async function onConfirmLaunch() {
          点击切换只改草稿（toggleMember 承载加入/移出/队长顺位；2026-12-17 用户反馈推翻即时保存：
          选人只改草稿，点「保存」统一落盘），摘要卡拖拽入队链路保留不变 -->
     <div class="candidate-block">
-      <div class="candidate-title">添加队员</div>
+      <div class="candidate-title">
+        <span>添加队员</span>
+        <!-- 更多/收起开关（2026-12-17）：默认只展示有岗位候选，N=收起的无岗位且未入队数，N=0 不渲染 -->
+        <el-button
+          v-if="collapsedCount"
+          class="candidate-more-btn"
+          text
+          size="small"
+          @click="showAllCandidates = !showAllCandidates"
+        >{{ showAllCandidates ? '收起' : `更多（${collapsedCount}）` }}</el-button>
+      </div>
       <div v-if="!agents || !agents.length" class="candidate-empty">工位清单为空，无法添加队员</div>
       <div v-else class="candidate-grid">
         <div
-          v-for="a in agents"
+          v-for="a in visibleCandidates"
           :key="a.id"
           class="candidate-tile avatar-hover-host"
           :class="{ 'is-in-team': isInTeam(a.id) }"
@@ -1234,9 +1264,18 @@ async function onConfirmLaunch() {
 }
 
 .candidate-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
   color: var(--el-text-color-secondary);
+}
+
+/* 「更多/收起」开关：小号不撑高标题行 */
+.candidate-more-btn {
+  height: 22px;
+  padding: 0 4px;
 }
 
 .candidate-grid {
