@@ -4,7 +4,7 @@ import nodeFs from "node:fs"
 import nodeOs from "node:os"
 import nodePath from "node:path"
 import { randomUUID } from "node:crypto"
-import { atomicWrite } from "./files.ts"
+import { atomicWrite, atomicWriteBinary } from "./files.ts"
 import { resolveIn } from "./guard.ts"
 /**
  * 任务卡：拖拽组队任务栏的最小存储单元（谁牵头、谁参与、在哪个目录干活）。
@@ -25,6 +25,32 @@ export interface TaskCardSession {
   createdAt: number
   lastMessageAt: number
 }
+/**
+ * 任务卡附件元数据：附件本体落在 <taskboard 目录>/attachments/<id>/ 下，
+ * 卡片文件只存这份元数据（name 是清洗后的文件名，用于展示与下载名；
+ * size 由服务端按实际字节算，不信任前端上报）。
+ * 五字段全部为 JSON 值（无 undefined），供 RPC 响应编码器直接序列化。
+ */
+export interface TaskCardAttachment {
+  /** uuid v4，同时是附件目录名 */
+  id: string
+  /** 清洗后的文件名（去路径段、去控制字符，最长 120 码点） */
+  name: string
+  /** 字节数 */
+  size: number
+  /** 浏览器上报的 MIME，缺省 application/octet-stream */
+  mime: string
+  /** 毫秒时间戳 */
+  createdAt: number
+}
+/**
+ * 附件目录内 `.amui-meta.json` 的结构：展示契约五字段 + 磁盘文件名。
+ * storedName 是磁盘上的真实文件名（与用户上传名一致，唯独与元数据隐藏文件重名时加 -1 避让），
+ * name 是回给前端的展示名。两者分开存，读取时才有确定依据，不必靠扫描目录猜。
+ */
+interface AttachmentMeta extends TaskCardAttachment {
+  storedName: string
+}
 export interface TaskCard {
   id: string
   title: string
@@ -32,8 +58,12 @@ export interface TaskCard {
   leader: string
   members: string[]
   directory?: string
+  /** 小任务执行标记（2026-12-17）：true 按快优先流程执行；normalizeCard 展开保真透传，消费侧严格 === true 判读 */
+  quickTrack?: boolean
   /** 该卡已发起的 OpenCode 会话（可选：normalizeCard 对旧文件缺键归一为 []） */
   sessions?: TaskCardSession[]
+  /** 该卡上传的附件元数据（可选：normalizeCard 对旧文件缺键归一为 []） */
+  attachments?: TaskCardAttachment[]
   createdAt: number
   updatedAt: number
 }
@@ -125,6 +155,25 @@ function normalizeSessions(raw: unknown): TaskCardSession[] {
     }
   })
 }
+/**
+ * attachments 字段归一：与 normalizeSessions 同纪律——非数组归一为 []（旧文件无此键、
+ * 外部写坏类型）；每项 id/name/mime 按 string、size/createdAt 按有限数字归一 JSON 缺省，
+ * 非对象项视同全缺省——RPC 响应编码器不接受 undefined 值键。
+ */
+function normalizeAttachments(raw: unknown): TaskCardAttachment[] {
+  if (!Array.isArray(raw)) return []
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+  return raw.map((item): TaskCardAttachment => {
+    const a = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : {}
+    return {
+      id: typeof a.id === "string" ? a.id : "",
+      name: typeof a.name === "string" ? a.name : "",
+      size: num(a.size),
+      mime: typeof a.mime === "string" ? a.mime : "",
+      createdAt: num(a.createdAt),
+    }
+  })
+}
 function normalizeCard(raw: unknown): TaskCard {
   const obj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
@@ -142,6 +191,8 @@ function normalizeCard(raw: unknown): TaskCard {
     // sessions 归一在 ...obj 展开之后：未知字段先由展开保真落位，sessions 以归一值
     // 覆盖展开透传的原始值（脏数据透传会炸 RPC 编码，且不破坏未知字段保真语义）
     sessions: normalizeSessions(obj.sessions),
+    // attachments 同理：展开保真在前，归一覆盖在后
+    attachments: normalizeAttachments(obj.attachments),
     createdAt: num(obj.createdAt),
     updatedAt: num(obj.updatedAt),
   } as TaskCard
@@ -219,7 +270,7 @@ async function writeCards(taskboardPath: string, cards: TaskCard[]): Promise<voi
   await atomicWrite(taskboardPath, JSON.stringify(file, null, 2) + "\n")
 }
 /**
- * 保存任务卡：无 id 新建（randomUUID），有 id 更新（保留 createdAt；directory
+ * 保存任务卡：id 缺省或显式 null 新建（randomUUID），有 id 更新（保留 createdAt；directory
  * 仅在显式传入时覆盖——前端表单缺省该字段时不清空既有工作目录，不丢数据）。
  * 校验纪律：title trim 后非空、members 去重、leader 必须在 members 内，违反抛中文错误。
  * 读-改-写压缩在单次调用内完成，写前基于磁盘最新内容应用变更；备案：这仍是
@@ -235,8 +286,12 @@ export async function saveTaskCard(
     leader: string
     members: string[]
     directory?: string
+    /** 小任务执行标记（2026-12-17）：可选布尔，显式传入才覆盖（前端不传时保留卡上既有标记） */
+    quickTrack?: boolean
     /** 已发起会话列表；可选——显式传入才覆盖（前端不传时不清掉已记录的会话） */
     sessions?: TaskCardSession[]
+    /** 附件元数据列表；可选——显式传入才覆盖（不传时保留卡上既有附件，不被保存动作清空） */
+    attachments?: TaskCardAttachment[]
   },
 ): Promise<TaskCard> {
   const path = assertTaskboardPath(taskboardPath)
@@ -250,7 +305,9 @@ export async function saveTaskCard(
   }
   const { cards } = await readTaskboardFile(path)
   const now = Date.now()
-  if (input.id !== undefined) {
+  // JSON 传输无法表达 undefined，客户端显式 id:null 必须与缺省同语义，否则误走更新分支。
+  // 实锤：2026-12-16T09:57:35Z 前端传 id:null 抛「任务卡不存在: null」，null/undefined 一律视为新建。
+  if (input.id != null) {
     const target = cards.find((c) => c.id === input.id)
     if (!target) throw new Error(`任务卡不存在: ${input.id}`)
     target.title = title
@@ -260,6 +317,10 @@ export async function saveTaskCard(
     if (input.directory !== undefined) target.directory = input.directory
     // sessions 与 directory 同一覆盖语义：仅显式传入时覆盖，传入值先归一（脏数据不落盘）
     if (input.sessions !== undefined) target.sessions = normalizeSessions(input.sessions)
+    // attachments 与 sessions 完全一致：不传保留既有附件，显式传入先归一后覆盖
+    if (input.attachments !== undefined) target.attachments = normalizeAttachments(input.attachments)
+    // quickTrack 同一覆盖语义（2026-12-17 小任务）：仅显式传入时覆盖，不传保留卡上既有标记
+    if (input.quickTrack !== undefined) target.quickTrack = input.quickTrack === true
     target.updatedAt = now
     await writeCards(path, cards)
     return target
@@ -274,6 +335,10 @@ export async function saveTaskCard(
     directory: input.directory ?? "",
     // 未传归一 []（JSON 缺省），传入值先归一，脏数据不落盘
     sessions: input.sessions === undefined ? [] : normalizeSessions(input.sessions),
+    // 新建卡不传附件归 []（JSON 缺省），传入值同样先归一
+    attachments: input.attachments === undefined ? [] : normalizeAttachments(input.attachments),
+    // 小任务标记缺省 false（合法键非 undefined，消费侧严格 === true 判读）
+    quickTrack: input.quickTrack === true,
     createdAt: now,
     updatedAt: now,
   }
@@ -282,13 +347,256 @@ export async function saveTaskCard(
   return card
 }
 /**
+ * 附件业务错误码：必须与 rpc.ts 三个附件方法的 errors 声明同名。
+ * RPC 边界只认 errors 里声明过的名字，不声明就只能收到英文 rpc.internal。
+ */
+export type AttachmentErrorCode = "attachment_too_large" | "attachment_invalid" | "attachment_not_found"
+/**
+ * 附件业务错误：带业务码的中文错误。handlers 捕获后转成 ctx.error(code, message)，
+ * 让前端拿到「附件超过 5MB 上限」这类可读提示，而不是被吞成 "RPC call failed"。
+ * 「附件内容为空」没有对应业务码，继续抛普通 Error（走 rpc.internal），不硬凑业务码。
+ */
+export class AttachmentError extends Error {
+  readonly code: AttachmentErrorCode
+  constructor(code: AttachmentErrorCode, message: string) {
+    super(message)
+    this.name = "AttachmentError"
+    this.code = code
+  }
+}
+/**
+ * 附件存储根：与 taskboard.json 同目录的 attachments/ 子目录。
+ * 跟着 deps.taskboardPath 注入走（测试可整体指到临时目录），
+ * 落在 amui/** 备份白名单内，附件自动进备份，无需改 backup.ts。
+ */
+function attachmentsRoot(taskboardPath: string): string {
+  return nodePath.join(nodePath.dirname(taskboardPath), "attachments")
+}
+/** 单附件上限 5 MiB：前后端都拦，防止一次上传把插件进程内存撑爆 */
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+/** 附件 id 形态：uuid v4 小写（目录名即 id，先卡死字符集，路径穿越连门都进不来） */
+const ATTACHMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** 附件目录内的元数据文件名：隐藏名，避免与用户附件重名（队长裁决 2026-12-15） */
+const ATTACHMENT_META_FILE = ".amui-meta.json"
+/** 文件名上限（码点）：过长会撑爆文件系统名长限制，也会在 UI 上挤成一团 */
+const MAX_ATTACHMENT_NAME_CODEPOINTS = 120
+/** 扩展名最多 20 码点，超过视为无后缀（防 "a.超长尾巴" 被当后缀后主干被清空） */
+const MAX_ATTACHMENT_EXTENSION_CODEPOINTS = 20
+/**
+ * 拆分主干与扩展名：extension 不含点；无有效后缀时返回空串。
+ * 点在首位（.bashrc 这类隐藏名）或点在最末（"a."）都按无后缀处理——
+ * 隐藏名整体是主干，不该被当成"后缀"截掉。
+ */
+function splitAttachmentExtension(name: string): { stem: string; extension: string } {
+  const lastDot = name.lastIndexOf(".")
+  if (lastDot <= 0) return { stem: name, extension: "" }
+  const extension = name.slice(lastDot + 1)
+  if (extension === "") return { stem: name, extension: "" }
+  if (Array.from(extension).length > MAX_ATTACHMENT_EXTENSION_CODEPOINTS) return { stem: name, extension: "" }
+  return { stem: name.slice(0, lastDot), extension }
+}
+/**
+ * 截断到 120 码点，保留后缀（队长裁决 2026-12-15）：
+ * 有有效后缀时主干截到 120 - 后缀码点 - 1（那个 1 是点号），拼回后缀后总长恰好 120；
+ * 无后缀时硬截 120；主体截空用 "file" 兜底，避免截出 ".txt" 这种只有后缀的名字。
+ * 按码点而非 UTF-16 单元计数，避免把代理对切成乱码。
+ */
+function truncateAttachmentName(name: string): string {
+  if (Array.from(name).length <= MAX_ATTACHMENT_NAME_CODEPOINTS) return name
+  const { stem, extension } = splitAttachmentExtension(name)
+  if (extension === "") return Array.from(name).slice(0, MAX_ATTACHMENT_NAME_CODEPOINTS).join("")
+  const stemLimit = MAX_ATTACHMENT_NAME_CODEPOINTS - Array.from(extension).length - 1
+  const keptStem = Array.from(stem).slice(0, Math.max(stemLimit, 0)).join("")
+  return `${keptStem === "" ? "file" : keptStem}.${extension}`
+}
+/**
+ * 附件文件名清洗：保留原名可读性（用户与 agent 直接用系统工具打开），但绝不带路径能力。
+ * 步骤：反斜杠统一为 / 后取最后一段 → 剔除控制字符与段内 ".." → 去首尾空白与空白名兜底 "file"
+ * → 截断到 120 码点（保留后缀）。
+ * 与元数据隐藏文件重名不在这里改名：展示名要保用户原样，磁盘避让由 toStoredName 负责。
+ * 真正的越界防线仍是 saveAttachment 里的 resolveIn，本函数只负责把名字压成单段。
+ */
+function sanitizeAttachmentName(name: string): string {
+  const raw = typeof name === "string" ? name : ""
+  // 反斜杠统一：Windows 形态 ..\..\evil.txt 也必须只取最后一段
+  const segments = raw.replaceAll("\\", "/").split("/")
+  let base = segments[segments.length - 1] ?? ""
+  // 控制字符与段内 ".."：既防 "..%2f" 一类花招，也防 shell 里肉眼不可见的名字
+  base = base.replaceAll(/[\u0000-\u001f\u007f]/g, "").replaceAll("..", "").trim()
+  if (base === "" || base === ".") base = "file"
+  const truncated = truncateAttachmentName(base)
+  return truncated === "" || truncated === "." ? "file" : truncated
+}
+/**
+ * 磁盘文件名：平常与展示名一致；只有用户真上传了 `.amui-meta.json` 同名的文件时，
+ * 磁盘名加 "-1" 后缀避让（`.amui-meta-1.json`），展示名仍返回用户原样。
+ * 磁盘名与展示名的对应关系以 `.amui-meta.json` 的 storedName/name 两字段为准，
+ * 绝不靠"扫描目录猜哪个是用户文件"这种模糊规则。
+ */
+function toStoredName(displayName: string): string {
+  if (displayName !== ATTACHMENT_META_FILE) return displayName
+  const dot = ATTACHMENT_META_FILE.lastIndexOf(".")
+  return `${ATTACHMENT_META_FILE.slice(0, dot)}-1${ATTACHMENT_META_FILE.slice(dot)}`
+}
+/**
+ * 附件 id 校验：第一道防穿越。id 直接当目录名用，不合 uuid 形态一律拒，
+ * 这样 "../xxx" 连 resolveIn 都不需要出场就被挡掉。
+ */
+function assertAttachmentId(id: string): void {
+  if (typeof id !== "string" || !ATTACHMENT_ID_PATTERN.test(id)) {
+    throw new AttachmentError("attachment_invalid", `附件 id 非法: ${JSON.stringify(id)}`)
+  }
+}
+/**
+ * base64 解码与体量校验：空串直接拒（空附件没有意义），解码后 0 字节也拒
+ * （前端传了非法 base64 会解出空 Buffer），超 5 MiB 拒。
+ * Buffer 的 base64 解码对非法字符是静默忽略，所以只能靠解码结果判空，不能靠抛错。
+ * 超限抛 AttachmentError（业务码 attachment_too_large），前端才能显示中文原因；
+ * 「内容为空」没有对应业务码，保留普通 Error 走 rpc.internal。
+ */
+function decodeAttachmentBase64(dataBase64: unknown): Buffer {
+  if (typeof dataBase64 !== "string" || dataBase64 === "") {
+    throw new Error("附件内容为空")
+  }
+  const bytes = Buffer.from(dataBase64, "base64")
+  if (bytes.length === 0) throw new Error("附件内容为空")
+  if (bytes.length > MAX_ATTACHMENT_BYTES) throw new AttachmentError("attachment_too_large", "附件超过 5MB 上限")
+  return bytes
+}
+/**
+ * 上传附件：落盘到 attachments/<uuid>/<磁盘文件名>，同目录写 `.amui-meta.json` 记元数据。
+ * 落盘布局的取舍：一个附件独占一个目录，读取优先按 meta.storedName 定位，
+ * 完全不信任前端回传的 name（那是展示用信息，不是定位依据）。
+ * 先写内容、再写 meta：meta 是索引，内容落盘失败时不该留下指向空文件的索引；
+ * 两次写都是原子写，任何一步失败都不会留下半截文件。
+ */
+export async function saveAttachment(
+  taskboardPath: string,
+  input: { name: string; mime: string; dataBase64: string },
+): Promise<TaskCardAttachment> {
+  const path = assertTaskboardPath(taskboardPath)
+  const name = sanitizeAttachmentName(input.name)
+  // mime 缺省走通用二进制流：前端（部分浏览器）对未知类型会上报空串
+  const mime = typeof input.mime === "string" && input.mime.trim() !== "" ? input.mime.trim() : "application/octet-stream"
+  const bytes = decodeAttachmentBase64(input.dataBase64)
+  const id = randomUUID()
+  const root = attachmentsRoot(path)
+  // 磁盘名独立于展示名：只有与元数据隐藏文件重名时才加 -1 避让
+  const storedName = toStoredName(name)
+  // resolveIn 兜底：id 已卡 uuid 形态、storedName 已压成单段，这里再断一次越界（纵深防御）
+  const target = resolveIn(root, `${id}/${storedName}`)
+  await atomicWriteBinary(target, bytes)
+  const meta: AttachmentMeta = { id, name, storedName, size: bytes.length, mime, createdAt: Date.now() }
+  await atomicWrite(nodePath.join(root, id, ATTACHMENT_META_FILE), JSON.stringify(meta, null, 2) + "\n")
+  // 回给前端的是展示契约（不含磁盘名）：磁盘布局是实现细节，不往外泄
+  return { id: meta.id, name: meta.name, size: meta.size, mime: meta.mime, createdAt: meta.createdAt }
+}
+/**
+ * 读 meta（宽容版）：文件缺失或损坏一律返回空缺省，由调用方回落到目录扫描，
+ * 绝不因元数据坏了就读不出附件本体。
+ */
+async function readAttachmentMeta(dir: string): Promise<{
+  name: string
+  storedName: string
+  mime: string
+  createdAt: number
+}> {
+  const fallback = { name: "", storedName: "", mime: "", createdAt: 0 }
+  try {
+    const raw = await nodeFs.promises.readFile(nodePath.join(dir, ATTACHMENT_META_FILE), "utf8")
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return fallback
+    const obj = parsed as Record<string, unknown>
+    return {
+      name: typeof obj.name === "string" ? obj.name : "",
+      storedName: typeof obj.storedName === "string" ? obj.storedName : "",
+      mime: typeof obj.mime === "string" ? obj.mime : "",
+      createdAt: typeof obj.createdAt === "number" && Number.isFinite(obj.createdAt) ? obj.createdAt : 0,
+    }
+  } catch {
+    return fallback
+  }
+}
+/**
+ * 磁盘名是否可用作定位依据：meta 是外部可改的文件，storedName 不能直接当路径拼，
+ * 必须是不含分隔符、非元数据隐藏文件本身的单段名，再由 resolveIn 兜底。
+ */
+function isUsableStoredName(storedName: string, dir: string): boolean {
+  if (storedName === "" || storedName === ATTACHMENT_META_FILE) return false
+  if (storedName.includes("/") || storedName.includes("\\")) return false
+  if (storedName === "." || storedName === "..") return false
+  return existsSync(nodePath.join(dir, storedName))
+}
+/**
+ * 读附件：按 id 找目录 → 优先按 meta.storedName 定位内容文件，
+ * meta 缺失/损坏/storedName 不可用时回退到「目录内除 .amui-meta.json 外的首个文件」→ base64 回传。
+ * size 与 mime 以服务端为准（stat 与 meta），name 展示用 meta，回退时用真实磁盘名兜底。
+ * 目录不存在、目录内没有内容文件一律抛「附件不存在」（前端据此提示并清掉脏卡片记录）。
+ * 读取前先 stat 看体积：超上限的文件不读进内存——防有人手工往目录里塞大文件把插件进程撑爆
+ * （上传侧已拦 5 MiB，但磁盘是用户可写的，读取侧必须自己再守一道）。
+ */
+export async function readAttachment(
+  taskboardPath: string,
+  id: string,
+): Promise<TaskCardAttachment & { dataBase64: string }> {
+  const path = assertTaskboardPath(taskboardPath)
+  assertAttachmentId(id)
+  const root = attachmentsRoot(path)
+  const dir = resolveIn(root, id)
+  if (!existsSync(dir)) throw new AttachmentError("attachment_not_found", "附件不存在")
+  const meta = await readAttachmentMeta(dir)
+  let storedName = isUsableStoredName(meta.storedName, dir) ? meta.storedName : ""
+  if (storedName === "") {
+    const entries = await nodeFs.promises.readdir(dir, { withFileTypes: true })
+    const contentEntry = entries.find((entry) => entry.isFile() && entry.name !== ATTACHMENT_META_FILE)
+    if (contentEntry === undefined) throw new AttachmentError("attachment_not_found", "附件不存在")
+    storedName = contentEntry.name
+  }
+  const target = resolveIn(root, `${id}/${storedName}`)
+  const stat = await nodeFs.promises.stat(target)
+  // 磁盘侧超限同样给业务码：前端要能显示中文原因，而不是 RPC call failed
+  if (stat.size > MAX_ATTACHMENT_BYTES) throw new AttachmentError("attachment_too_large", "附件超过 5MB 上限")
+  const bytes = await nodeFs.promises.readFile(target)
+  return {
+    id,
+    name: meta.name !== "" ? meta.name : storedName,
+    size: stat.size,
+    mime: meta.mime !== "" ? meta.mime : "application/octet-stream",
+    createdAt: meta.createdAt,
+    dataBase64: bytes.toString("base64"),
+  }
+}
+/**
+ * 删附件：目录存在则整棵删掉，不存在幂等返回 { ok: true }。
+ * 幂等是必需的——前端删卡后可能重复清理，插件删卡也会再清一遍，重复调用不该报错。
+ */
+export async function removeAttachment(taskboardPath: string, id: string): Promise<{ ok: true }> {
+  const path = assertTaskboardPath(taskboardPath)
+  assertAttachmentId(id)
+  const dir = resolveIn(attachmentsRoot(path), id)
+  if (!existsSync(dir)) return { ok: true }
+  await nodeFs.promises.rm(dir, { recursive: true, force: true })
+  return { ok: true }
+}
+/**
  * 删除任务卡：目标不存在抛「任务卡不存在」（组队任务栏要明确知道删没删掉，
- * 与 insights 的幂等删除语义不同）；存在则移除并落盘。
+ * 与 insights 的幂等删除语义不同）；存在则移除卡片并落盘。
+ * 卡删成功后再 best-effort 清理该卡附件目录：附件是卡片私有物，卡没了留着就是垃圾；
+ * 但清理失败不能反悔卡的删除结果（卡片已落盘），单条失败只告警。
  */
 export async function removeTaskCard(taskboardPath: string, id: string): Promise<{ ok: true }> {
   const path = assertTaskboardPath(taskboardPath)
   const { cards } = await readTaskboardFile(path)
-  if (!cards.some((c) => c.id === id)) throw new Error("任务卡不存在")
+  const target = cards.find((c) => c.id === id)
+  if (target === undefined) throw new Error("任务卡不存在")
   await writeCards(path, cards.filter((c) => c.id !== id))
+  for (const attachment of target.attachments ?? []) {
+    try {
+      await removeAttachment(path, attachment.id)
+    } catch (error) {
+      // 附件清理属收尾动作：脏 id、权限不足都只告警，不影响卡删除结果
+      console.warn(`清理任务卡附件失败: ${attachment.id}`, error)
+    }
+  }
   return { ok: true }
 }
