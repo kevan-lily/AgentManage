@@ -5,18 +5,23 @@
   - 卡片横排 .matter-grid（flex 不换行，一行等分宽度，容器 overflow-x:auto 兜底）：每员工一张 .matter-card-wrap（flex:1 1 0，min-width 约 220px）
     → .matter-card 卡片：头部 AvatarIcon(32, working) + 中文名（title 悬浮英文 id）+ 队长徽章（TOP_ADMIN）+ 岗位 tag
       + 状态灯 12px + 状态徽章（工作中=success / 空闲=info）+ 任务数 + 失败红徽章
-      → 卡内任务列表 .matter-task-list（固定高度约 150px 内部滚动）：
-        执行中任务全部（蓝色「执行中」tag + 呼吸点）+ 已完成任务按 time.updated 倒序最近 2 条（沿用 outcomeTag 完成/失败/中断配色）；
+      → 卡内任务列表 .matter-task-list（固定高度约 180px 内部滚动）：
+        执行中任务全部（蓝色「执行中」tag + 呼吸点）+ 已完成任务按 time.updated 倒序最近 4 条（沿用 outcomeTag 完成/失败/中断配色）；
         两类合计为 0 时显示「暂无任务」小字；列表项点击 stopPropagation 只开 SessionConversationDrawer（不触发卡片弹窗）
     → 点击卡片本体 openDetail 打开 el-dialog 详细任务弹窗（宽 640px）：标题 = 员工中文名 + 岗位 tag + 工作状态；
       内容 = 该员工 rangeDays 内全部任务（待拍板优先 → 执行中 → 其余按 time.updated 倒序），任务项复用 session-card 结构与 openSession 行为（点击 stopPropagation）
   - 任务口径：「执行中」= usageStore.activeSessionMap 命中 running，或 无 outcome 且 time.updated 距今 < 90 秒（与 isWorkingAgent 同阈值，取并集）；
     「已完成」= outcome 有值（succeeded / failed / interrupted）
+  - 卡片头部展示最近活动时间：aggregateByAgent 每组输出 lastActiveTs（组内会话 time.updated ?? time.created 的最大值），
+    纯函数 formatRelativeTime(ts, now) 按 tickNow（10 秒心跳推进）格式化为「刚刚 / N 分钟前 / N 小时前 / N 天前 / M-D HH:mm」
   - 排序规则（aggregateByAgent 纯函数，可注入 now）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底
-  - 待拍板链路（仅首席技术官 TOP_ADMIN）：随 10 秒心跳拉取 client.permission.request.list()（兼容 r?.data ?? r），
-    用 allSessions 建 sessionID→agent 映射筛出属于 TOP_ADMIN 会话的待审批请求（ctoPendingList / ctoPendingCount）；
+  - 待拍板链路（permission 请求 + 表单，仅首席技术官 TOP_ADMIN）：随 10 秒心跳拉取 client.permission.request.list() 与 client.form.list()（兼容 r?.data ?? r），
+    用 allSessions 建 sessionID→agent 映射筛出属于 TOP_ADMIN 会话的待拍板项（ctoPendingList / ctoFormsList，计数 ctoPendingCount = 两者之和）；
     CTO 卡片在 N>0 时显示橙色「待拍板 N」徽章 + warning 边框高亮（.needs-confirm），徽章点击 stopPropagation 直接开详细弹窗；
-    弹窗内待拍板任务项附橙色「需拍板」标识与 message/action 文案；接口失败 console.warn 静默降级不影响主列表
+    弹窗内待拍板任务项附橙色标识与文案：permission 项提供「批准」（decision='once'）/「拒绝」（decision='reject'）按钮调用 client.permission.reply；
+    表单项显示标题与字段数，可展开填写（string 支持 options 用 el-select / number/integer 用 el-input-number / boolean 用 el-switch /
+    multiselect 用 el-select multiple / external 只读；hidden 与未知类型不渲染），提交调 client.session.form.reply、取消调 client.session.form.cancel；
+    每请求/表单独立 busy 防重入，成功后重新拉取待拍板列表并 ElMessage 提示；接口失败 console.warn 静默降级保留旧值不影响主列表
   - 数据链（复用既有 store，与旧版 BriefingCard 一致）：
       会话列表 ← opencode store 的 loadProjectSessions（directory 为空 = 全局视角，看全队）
       运行中   ← usage store 的 activeSessionMap（session.active 现成链路）
@@ -47,7 +52,7 @@ function startOfLocalDay(ts) {
  * @param {Array} sessions session.list 返回的会话数组
  * @param {number} rangeDays 时间范围：1=仅本机时区当日；其余=近 N 天（含今日）
  * @param {number} now 当前毫秒时间戳（默认 Date.now()，可注入便于校验排序与当日边界）
- * @returns {Array<{agent, count, failed, latestTitle, latestTs, sessions}>}
+ * @returns {Array<{agent, count, failed, latestTitle, latestTs, lastActiveTs, sessions}>}
  *   排序（2026-12-17 改版）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底；
  *   组内 sessions 按创建时间倒序；缺 time.created 的会话直接过滤。
  */
@@ -61,7 +66,7 @@ export function aggregateByAgent(sessions, rangeDays, now = Date.now()) {
     const name = typeof s.agent === 'string' && s.agent.trim() !== '' ? s.agent : UNASSIGNED
     let g = groups.get(name)
     if (!g) {
-      g = { agent: name, count: 0, failed: 0, latestTitle: '', latestTs: 0, sessions: [] }
+      g = { agent: name, count: 0, failed: 0, latestTitle: '', latestTs: 0, lastActiveTs: 0, sessions: [] }
       groups.set(name, g)
     }
     g.count++
@@ -69,6 +74,11 @@ export function aggregateByAgent(sessions, rangeDays, now = Date.now()) {
     if (created > g.latestTs) {
       g.latestTs = created
       g.latestTitle = s.title || ''
+    }
+    // 最近活动时间：组内会话 time.updated ?? time.created 的最大值（缺失/非有限数跳过）
+    const activeTs = s?.time?.updated ?? s?.time?.created
+    if (typeof activeTs === 'number' && Number.isFinite(activeTs) && activeTs > g.lastActiveTs) {
+      g.lastActiveTs = activeTs
     }
     g.sessions.push(s)
   }
@@ -106,12 +116,34 @@ export function isWorkingAgent(sessions, now = Date.now(), thresholdMs = 90_000)
   // 无任何有效 time.updated → 空闲；未来时间（now - latest 为负）视为活跃，与「刚刚」文案口径一致
   return latest > 0 && now - latest < thresholdMs
 }
+
+/**
+ * 相对时间格式化（卡片头部「最近活动」展示）：
+ * invalid → '-'；未来或 <60 秒 → 「刚刚」；<60 分钟 → 「N 分钟前」；<24 小时 → 「N 小时前」；
+ * <7 天 → 「N 天前」；更早 → 「M-D HH:mm」。
+ * @param {number} ts 毫秒时间戳
+ * @param {number} now 当前毫秒时间戳（默认 Date.now()，可注入便于校验）
+ * @returns {string}
+ */
+export function formatRelativeTime(ts, now = Date.now()) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) return '-'
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return '-'
+  const diff = now - ts
+  if (diff < 0 || diff < 60 * 1000) return '刚刚'
+  if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分钟前`
+  if (diff < 24 * 60 * 60 * 1000) return `${Math.floor(diff / 3600000)} 小时前`
+  if (diff < 7 * 24 * 60 * 60 * 1000) return `${Math.floor(diff / 86400000)} 天前`
+  const p = (x) => String(x).padStart(2, '0')
+  return `${date.getMonth() + 1}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`
+}
 </script>
 
 <script setup>
 // 界面与数据链：rangeDays 切换重新聚合（computed），refresh() 供 Dashboard 定时器与工作台页调用；
 // 组件内另有 REFRESH_MS 10 秒静默心跳跟踪工作状态 + 待拍板请求（用户要求，与 Dashboard 30 秒全家桶刷新并存）
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { useUsageStore } from '../../stores/usage.js'
@@ -137,6 +169,11 @@ const dialogSession = ref(null) // 对话框对应的会话
 const loadError = ref('') // 加载失败提示（失败时展示旧值清空后的空态，不崩溃）
 const tickNow = ref(Date.now()) // 「执行中」90 秒窗口的判定基准：随每轮拉数推进，驱动任务分类 computed 重算
 const pendingPermissions = ref([]) // 待审批权限请求（待拍板提示数据源；接口失败保留旧值静默降级）
+const pendingForms = ref([]) // 待填写表单（与权限请求同节奏拉取；接口失败保留旧值静默降级）
+const busyPermissionIds = ref({}) // 每个权限请求独立 busy（防重复点击批准/拒绝）
+const busyFormKeys = ref({}) // 每个表单独立 busy（防重复提交/取消）
+const expandedFormKeys = ref({}) // 展开状态：sessionID+formID 映射
+const formAnswers = ref({}) // 表单填写值：sessionID+formID → { 字段key: 值 }
 const detailVisible = ref(false) // 员工详细任务弹窗显隐
 const detailAgent = ref('') // 详细任务弹窗对应的员工 id
 
@@ -177,7 +214,7 @@ function taskTag(s) {
   return outcomeTag(s)
 }
 
-// 卡内任务列表口径（2026-12-17）：执行中全部（time.updated 倒序）+ 已完成（outcome 有值）取最近 2 条
+// 卡内任务列表口径（2026-12-17 第二轮）：执行中全部（time.updated 倒序）+ 已完成（outcome 有值）取最近 4 条
 function cardTaskList(g) {
   const now = tickNow.value
   const running = []
@@ -188,20 +225,20 @@ function cardTaskList(g) {
   }
   running.sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
   done.sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
-  return [...running, ...done.slice(0, 2)]
+  return [...running, ...done.slice(0, 4)]
 }
 
 // 详细弹窗当前员工分组（随 allSessions / rangeDays 实时刷新）
 const detailGroup = computed(() => groupedWithStatus.value.find((g) => g.agent === detailAgent.value) || null)
 
 // 详细弹窗任务列表：该员工 rangeDays 内全部会话，
-// 排序：待拍板优先（该会话有待审批请求）→ 执行中 → 其余按 time.updated 倒序（同层并列按 time.updated 倒序）
+// 排序：待拍板优先（该会话有待审批请求或待填写表单）→ 执行中 → 其余按 time.updated 倒序（同层并列按 time.updated 倒序）
 const detailTasks = computed(() => {
   const now = tickNow.value
   const list = [...(detailGroup.value?.sessions ?? [])]
   list.sort((a, b) => {
-    const aPending = pendingRequestsOf(a.id).length > 0 ? 1 : 0
-    const bPending = pendingRequestsOf(b.id).length > 0 ? 1 : 0
+    const aPending = pendingRequestsOf(a.id).length > 0 || pendingFormsOf(a.id).length > 0 ? 1 : 0
+    const bPending = pendingRequestsOf(b.id).length > 0 || pendingFormsOf(b.id).length > 0 ? 1 : 0
     if (aPending !== bPending) return bPending - aPending
     const aRun = isSessionRunning(a, now) ? 1 : 0
     const bRun = isSessionRunning(b, now) ? 1 : 0
@@ -221,11 +258,16 @@ const sessionAgentMap = computed(() => {
   return map
 })
 
-// 首席技术官（TOP_ADMIN）会话的待审批请求 = 待拍板列表；本版只做提示，不代批
+// 首席技术官（TOP_ADMIN）会话的待拍板项 = 待审批权限请求 + 待填写表单
 const ctoPendingList = computed(() =>
   pendingPermissions.value.filter((p) => sessionAgentMap.value.get(p.sessionID) === TOP_ADMIN)
 )
-const ctoPendingCount = computed(() => ctoPendingList.value.length)
+// CTO 会话的待填写表单
+const ctoFormsList = computed(() =>
+  pendingForms.value.filter((f) => sessionAgentMap.value.get(f.sessionID) === TOP_ADMIN)
+)
+// CTO 计数 = permission 请求数 + 表单数
+const ctoPendingCount = computed(() => ctoPendingList.value.length + ctoFormsList.value.length)
 
 // sessionID → 待审批请求数组（详细弹窗内按任务项挂「需拍板」标识与文案）
 const pendingBySession = computed(() => {
@@ -241,9 +283,143 @@ const pendingBySession = computed(() => {
 function pendingRequestsOf(sessionId) {
   return pendingBySession.value.get(sessionId) || []
 }
+// sessionID → 待填写表单数组（弹窗内按会话归属展示表单条目）
+const pendingFormsBySession = computed(() => {
+  const map = new Map()
+  for (const f of pendingForms.value) {
+    if (!f?.sessionID) continue
+    const arr = map.get(f.sessionID) || []
+    arr.push(f)
+    map.set(f.sessionID, arr)
+  }
+  return map
+})
+function pendingFormsOf(sessionId) {
+  return pendingFormsBySession.value.get(sessionId) || []
+}
 // 待拍板文案：有 message 显示 message，否则显示 action（都缺失兜底「待拍板」）
 function pendingText(p) {
   return p?.message || p?.action || '待拍板'
+}
+
+// ===== 一键批准/拒绝 permission 请求 =====
+// 每个请求独立 busy（busyPermissionIds[p.id]），忙时按钮 loading/disabled，成功/失败后恢复
+async function replyPermission(p, decision) {
+  if (!p?.id || !p?.sessionID) return
+  const key = p.id
+  if (busyPermissionIds.value[key]) return
+  busyPermissionIds.value = { ...busyPermissionIds.value, [key]: true }
+  try {
+    const client = await getOpencodeClient()
+    await client.permission.reply({ sessionID: p.sessionID, requestID: p.id, decision })
+    ElMessage.success(decision === 'once' ? '已批准' : '已拒绝')
+    await loadPendingPermissions()
+  } catch (e) {
+    ElMessage.error(`操作失败：${e?.message ?? e}`)
+  } finally {
+    const next = { ...busyPermissionIds.value }
+    delete next[key]
+    busyPermissionIds.value = next
+  }
+}
+
+// ===== 表单链路（展开/填写/提交/取消）=====
+function formKey(sessionID, formID) {
+  return `${sessionID}::${formID}`
+}
+function isFormExpanded(sessionID, formID) {
+  return !!expandedFormKeys.value[formKey(sessionID, formID)]
+}
+function toggleFormExpand(sessionID, form) {
+  const key = formKey(sessionID, form?.id)
+  if (!form?.id) return
+  ensureFormAnswers(form)
+  expandedFormKeys.value = { ...expandedFormKeys.value, [key]: !expandedFormKeys.value[key] }
+}
+// 字段默认值：boolean=false / multiselect=[] / 其余取 field.default
+function formDefaultValue(field) {
+  if (field?.type === 'boolean') return typeof field.default === 'boolean' ? field.default : false
+  if (field?.type === 'multiselect') return Array.isArray(field.default) ? [...field.default] : []
+  if (field?.type === 'number' || field?.type === 'integer') {
+    return typeof field.default === 'number' && Number.isFinite(field.default) ? field.default : undefined
+  }
+  if (field?.type === 'string') {
+    if (field.default !== undefined && field.default !== null) return field.default
+    return ''
+  }
+  return undefined
+}
+// 初始化某表单的填写值（已存在则保留用户输入）
+function ensureFormAnswers(form) {
+  if (!form?.id || !form?.sessionID) return
+  const key = formKey(form.sessionID, form.id)
+  if (formAnswers.value[key]) return
+  const ans = {}
+  for (const field of form.fields || []) {
+    if (!field?.key) continue
+    ans[field.key] = formDefaultValue(field)
+  }
+  formAnswers.value = { ...formAnswers.value, [key]: ans }
+}
+// 可见字段：hidden:true、未知类型不渲染
+const FORM_FIELD_TYPES = ['string', 'number', 'integer', 'boolean', 'multiselect', 'external']
+function visibleFields(form) {
+  return (form?.fields || []).filter((f) => f && f.key && f.hidden !== true && FORM_FIELD_TYPES.includes(f.type))
+}
+// 提交表单：先校验 required（空则 ElMessage.warning 不提交）→ reply；独立 busy 防重入
+async function submitForm(sessionID, form) {
+  const key = formKey(sessionID, form?.id)
+  if (!form?.id || busyFormKeys.value[key]) return
+  ensureFormAnswers(form)
+  const answers = formAnswers.value[key] || {}
+  const answer = {}
+  for (const field of visibleFields(form)) {
+    if (field.type === 'external') continue
+    const val = answers[field.key]
+    if (field.required) {
+      const empty =
+        val === undefined ||
+        val === null ||
+        (typeof val === 'string' && val.trim() === '') ||
+        (Array.isArray(val) && val.length === 0)
+      if (empty) {
+        ElMessage.warning(`请填写必填项：${field.title || field.key}`)
+        return
+      }
+    }
+    answer[field.key] = val
+  }
+  busyFormKeys.value = { ...busyFormKeys.value, [key]: true }
+  try {
+    const client = await getOpencodeClient()
+    await client.session.form.reply({ sessionID, formID: form.id, answer })
+    ElMessage.success('表单已提交')
+    await loadPendingForms()
+  } catch (e) {
+    ElMessage.error(`提交失败：${e?.message ?? e}`)
+  } finally {
+    const next = { ...busyFormKeys.value }
+    delete next[key]
+    busyFormKeys.value = next
+  }
+}
+// 取消表单：直接调 session.form.cancel；独立 busy 防重入
+async function cancelForm(sessionID, form) {
+  const key = formKey(sessionID, form?.id)
+  if (!form?.id || busyFormKeys.value[key]) return
+  busyFormKeys.value = { ...busyFormKeys.value, [key]: true }
+  try {
+    const client = await getOpencodeClient()
+    await client.session.form.cancel({ sessionID, formID: form.id })
+    ElMessage.success('表单已取消')
+    await loadPendingForms()
+  } catch (e) {
+    ElMessage.error(`取消失败：${e?.message ?? e}`)
+  } finally {
+    const next = { ...busyFormKeys.value }
+    delete next[key]
+    busyFormKeys.value = next
+  }
 }
 
 // 拉取待审批权限请求（10 秒心跳一并触发）：兼容 SDK 端点形状不统一（r?.data ?? r），
@@ -264,6 +440,25 @@ async function loadPendingPermissions() {
   }
 }
 
+// 拉取待填写表单（与权限请求同节奏：10 秒心跳一并触发）：
+// 兼容 r?.data 与裸数组；失败仅 console.warn 并保留旧值，静默降级不影响员工事项主列表；内部防重入
+let pendingFormsLoading = false
+async function loadPendingForms() {
+  if (pendingFormsLoading) return
+  pendingFormsLoading = true
+  try {
+    const client = await getOpencodeClient()
+    const r = await client.form.list()
+    const list = Array.isArray(r?.data) ? r.data : Array.isArray(r) ? r : []
+    pendingForms.value = list
+    for (const f of list) ensureFormAnswers(f)
+  } catch (e) {
+    console.warn('[AgentMatters] 待填报表单拉取失败:', e?.message ?? e)
+  } finally {
+    pendingFormsLoading = false
+  }
+}
+
 // 拉数共用体：全量库通常远小于 200（实测 105），limit 200 一次拿够近 7 天数据。
 // refresh（有声）与 refreshSilent（静默心跳）都走它，失败语义由调用方各自决定
 async function loadData() {
@@ -275,6 +470,7 @@ async function loadData() {
   // 判定基准推进 + 待拍板请求（内部吞异常，不拖垮主列表）
   tickNow.value = Date.now()
   await loadPendingPermissions()
+  await loadPendingForms()
 }
 
 // 对外刷新：Dashboard 刷新定时器（30 秒全家桶）与工作台页均调它；失败置 loadError 并清空列表（空态兜底）
@@ -483,6 +679,7 @@ function outcomeTag(s) {
                     {{ g.working ? '工作中' : '空闲' }}
                   </el-tag>
                 </div>
+                <div class="matter-last-active">最近活动 {{ formatRelativeTime(g.lastActiveTs, tickNow) }}</div>
               </div>
               <div class="matter-count">
                 <span class="agent-count">{{ g.count }} 个任务</span>
@@ -499,7 +696,7 @@ function outcomeTag(s) {
             >
               待拍板 {{ ctoPendingCount }}
             </el-tag>
-            <!-- 卡内任务列表：执行中全部 + 已完成最近 2 条（固定高度内部滚动）；点击任务项只开对话抽屉 -->
+            <!-- 卡内任务列表：执行中全部 + 已完成最近 4 条（固定高度内部滚动）；点击任务项只开对话抽屉 -->
             <div class="matter-task-list">
               <template v-if="cardTaskList(g).length > 0">
                 <div
@@ -559,12 +756,94 @@ function outcomeTag(s) {
                 {{ formatTime(s.time?.created) }}
               </div>
             </div>
-            <!-- 待拍板任务：橙色「需拍板」标识 + message/action 文案 -->
-            <div v-if="pendingRequestsOf(s.id).length > 0" class="pending-info">
-              <el-tag size="small" type="warning">需拍板</el-tag>
-              <span v-for="p in pendingRequestsOf(s.id)" :key="p.id || pendingText(p)" class="pending-text">
-                {{ pendingText(p) }}
-              </span>
+            <!-- 待拍板任务：permission 请求（需拍板标识 + 文案 + 批准/拒绝）+ 待填写表单（标题 + 字段数 + 展开填写/提交/取消） -->
+            <div v-if="pendingRequestsOf(s.id).length > 0 || pendingFormsOf(s.id).length > 0" class="pending-info" @click.stop>
+              <template v-if="pendingRequestsOf(s.id).length > 0">
+                <el-tag size="small" type="warning">需拍板</el-tag>
+                <div v-for="p in pendingRequestsOf(s.id)" :key="p.id || pendingText(p)" class="pending-permission">
+                  <span class="pending-text">{{ pendingText(p) }}</span>
+                  <el-button
+                    size="small"
+                    type="success"
+                    :loading="!!busyPermissionIds[p.id]"
+                    :disabled="!!busyPermissionIds[p.id]"
+                    @click.stop="replyPermission(p, 'once')"
+                  >批准</el-button>
+                  <el-button
+                    size="small"
+                    type="danger"
+                    :loading="!!busyPermissionIds[p.id]"
+                    :disabled="!!busyPermissionIds[p.id]"
+                    @click.stop="replyPermission(p, 'reject')"
+                  >拒绝</el-button>
+                </div>
+              </template>
+              <template v-if="pendingFormsOf(s.id).length > 0">
+                <div v-for="f in pendingFormsOf(s.id)" :key="f.id" class="pending-form">
+                  <div class="pending-form-head">
+                    <el-tag size="small" type="warning">待填表</el-tag>
+                    <span class="pending-text">{{ f.title || '未命名表单' }}</span>
+                    <span class="pending-form-count">{{ visibleFields(f).length }} 个字段</span>
+                    <el-button size="small" @click.stop="toggleFormExpand(f.sessionID, f)">
+                      {{ isFormExpanded(f.sessionID, f.id) ? '收起' : '填写' }}
+                    </el-button>
+                  </div>
+                  <div v-if="isFormExpanded(f.sessionID, f.id)" class="pending-form-body">
+                    <div v-for="field in visibleFields(f)" :key="field.key" class="form-field">
+                      <label class="form-field-label">
+                        {{ field.title || field.key }}<span v-if="field.required" class="form-required">*</span>
+                      </label>
+                      <el-input
+                        v-if="field.type === 'string' && !(field.options && field.options.length)"
+                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                        size="small"
+                      />
+                      <el-select
+                        v-else-if="field.type === 'string' && field.options && field.options.length"
+                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                        size="small"
+                      >
+                        <el-option v-for="opt in field.options" :key="opt.value" :label="opt.label || opt.value" :value="opt.value" />
+                      </el-select>
+                      <el-input-number
+                        v-else-if="field.type === 'number' || field.type === 'integer'"
+                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                        size="small"
+                      />
+                      <el-switch
+                        v-else-if="field.type === 'boolean'"
+                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                      />
+                      <el-select
+                        v-else-if="field.type === 'multiselect'"
+                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                        multiple
+                        size="small"
+                      >
+                        <el-option v-for="opt in field.options || []" :key="opt.value" :label="opt.label || opt.value" :value="opt.value" />
+                      </el-select>
+                      <span v-else-if="field.type === 'external'" class="form-field-external">
+                        {{ field.description || field.default || '' }}
+                      </span>
+                    </div>
+                    <div class="form-field-actions">
+                      <el-button
+                        size="small"
+                        type="primary"
+                        :loading="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                        :disabled="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                        @click.stop="submitForm(f.sessionID, f)"
+                      >提交</el-button>
+                      <el-button
+                        size="small"
+                        :loading="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                        :disabled="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                        @click.stop="cancelForm(f.sessionID, f)"
+                      >取消表单</el-button>
+                    </div>
+                  </div>
+                </div>
+              </template>
             </div>
             <div class="session-footer">
               <el-tag v-if="taskTag(s)" size="small" :type="taskTag(s).type" :class="{ running: taskTag(s).running }">
@@ -759,9 +1038,9 @@ function outcomeTag(s) {
   cursor: pointer;
 }
 
-/* 卡内任务列表：固定高度约 150px 内部滚动（2026-12-17 改版：替代 hover 浮层） */
+/* 卡内任务列表：固定高度约 180px 内部滚动（2026-12-17 第二轮：最近任务改 4 条后加高） */
 .matter-task-list {
-  height: 150px;
+  height: 180px;
   overflow-y: auto;
   padding-top: 6px;
   border-top: 1px solid #f3f4f6;
@@ -870,15 +1149,75 @@ function outcomeTag(s) {
 /* 待拍板任务项：橙色「需拍板」标识 + message/action 文案 */
 .pending-info {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding-top: 6px;
+}
+.pending-permission {
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding-top: 6px;
 }
 .pending-text {
   font-size: 12px;
   color: #b45309;
   word-break: break-all;
+}
+/* 卡片最近活动时间 */
+.matter-last-active {
+  font-size: 11px;
+  color: #9ca3af;
+  white-space: nowrap;
+}
+/* 弹窗内表单条目：标题 + 字段数 + 展开表单 */
+.pending-form {
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: #fffbeb;
+}
+.pending-form-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pending-form-count {
+  font-size: 12px;
+  color: #9ca3af;
+}
+.pending-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #fde68a;
+}
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.form-field-label {
+  font-size: 12px;
+  color: #374151;
+}
+.form-required {
+  color: #dc2626;
+  margin-left: 2px;
+}
+.form-field-external {
+  font-size: 12px;
+  color: #6b7280;
+  word-break: break-all;
+}
+.form-field-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 .session-card {
@@ -984,6 +1323,16 @@ function outcomeTag(s) {
   }
   .pending-text {
     color: #fbbf24;
+  }
+  .pending-form {
+    background: #1f2937;
+    border-color: #92400e;
+  }
+  .pending-form-body {
+    border-top-color: #92400e;
+  }
+  .form-field-label {
+    color: #e5e7eb;
   }
 }
 </style>

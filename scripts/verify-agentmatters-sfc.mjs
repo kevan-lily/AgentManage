@@ -186,6 +186,47 @@ if (mod && typeof mod.aggregateByAgent === 'function') {
     ['agent', 'count', 'failed', 'latestTitle', 'sessions'].every((k) => k in g)
   )
   assert(structOk, '每条输出含全部 5 个契约字段')
+  // 3h-1. lastActiveTs（2026-12-17 第二轮）：组内 max(time.updated ?? time.created)，缺失/非有限数跳过
+  assert(all.every((g) => typeof g.lastActiveTs === 'number' && Number.isFinite(g.lastActiveTs)),
+    '每组输出含有限数值 lastActiveTs')
+  const mkAct = (id, agent, created, updated) => ({
+    id, title: `t-${id}`, agent,
+    time: { created, ...(updated !== undefined ? { updated } : {}) }
+  })
+  const actBase = Date.now()
+  const actRes = aggregateByAgent([
+    mkAct('a1', 'actA', actBase - 500_000, actBase - 100_000), // updated 更新 → 取 updated
+    mkAct('a2', 'actA', actBase - 200_000, undefined), // updated 缺失 → 回退 created
+    mkAct('a3', 'actA', actBase - 50_000, NaN) // updated 非有限数 → 跳过不计（不覆盖有效最大值）
+  ], 7, actBase)
+  const actA = actRes.find((g) => g.agent === 'actA')
+  assert(actA && actA.lastActiveTs === actBase - 100_000,
+    `lastActiveTs 取组内 max(time.updated ?? time.created)，非有限数跳过（期望 ${actBase - 100_000}，实际 ${actA?.lastActiveTs}）`)
+  const actB = aggregateByAgent([
+    mkAct('b1', 'actB', actBase - 500_000, actBase - 100_000),
+    mkAct('b2', 'actB', actBase - 200_000, undefined)
+  ], 7, actBase).find((g) => g.agent === 'actB')
+  assert(actB && actB.lastActiveTs === actBase - 100_000,
+    `lastActiveTs: updated 优先于 created，缺失时回退 created（实际 ${actB?.lastActiveTs}）`)
+
+  // 3k. formatRelativeTime（2026-12-17 第二轮）：invalid → '-'；<0 或 <60s → 刚刚；<60min → N 分钟前；
+  //     <24h → N 小时前；<7d → N 天前；更早 → M-D HH:mm
+  if (typeof mod.formatRelativeTime === 'function') {
+    pass('formatRelativeTime 可从普通 <script> 块独立导入')
+    const { formatRelativeTime } = mod
+    const nowTs = new Date(2026, 11, 17, 15, 30, 0).getTime()
+    assert(formatRelativeTime(undefined, nowTs) === '-' && formatRelativeTime(NaN, nowTs) === '-' && formatRelativeTime('x', nowTs) === '-',
+      'formatRelativeTime：非法/缺失时间戳返回 -')
+    assert(formatRelativeTime(nowTs + 5000, nowTs) === '刚刚', 'formatRelativeTime：未来时间返回 刚刚')
+    assert(formatRelativeTime(nowTs - 30_000, nowTs) === '刚刚', 'formatRelativeTime：30 秒前返回 刚刚')
+    assert(formatRelativeTime(nowTs - 5 * 60_000, nowTs) === '5 分钟前', 'formatRelativeTime：5 分钟前返回 5 分钟前')
+    assert(formatRelativeTime(nowTs - 3 * 3600_000, nowTs) === '3 小时前', 'formatRelativeTime：3 小时前返回 3 小时前')
+    assert(formatRelativeTime(nowTs - 2 * 86400_000, nowTs) === '2 天前', 'formatRelativeTime：2 天前返回 2 天前')
+    const oldTs = new Date(2026, 10, 5, 9, 7, 0).getTime()
+    assert(formatRelativeTime(oldTs, nowTs) === '11-05 09:07', `formatRelativeTime：超过 7 天返回 M-D HH:mm（实际 ${formatRelativeTime(oldTs, nowTs)}）`)
+  } else {
+    fail(`formatRelativeTime 不是函数（实际 ${typeof mod.formatRelativeTime}）`)
+  }
 
   // 3i. 空数组输入 → 空输出
   assert(aggregateByAgent([], 1).length === 0 && aggregateByAgent([], 7).length === 0, '空数组输入输出空数组')
@@ -283,7 +324,7 @@ assert(templateSrc.includes('matter-card-wrap'), '模板含卡片包裹层 .matt
 assert(templateSrc.includes('matter-card'), '模板含卡片 .matter-card')
 assert(templateSrc.includes('matter-task-list'), '模板含卡内任务列表 .matter-task-list（2026-12-17 替代 hover 浮层）')
 assert(!templateSrc.includes('matter-dropdown'), 'hover 浮层 .matter-dropdown 已删除（2026-12-17 改版防回潮）')
-assert(/v-for="s in cardTaskList\(g\)"/.test(templateSrc), '卡内任务列表遍历 cardTaskList(g)（执行中全部 + 已完成最近 2 条）')
+assert(/v-for="s in cardTaskList\(g\)"/.test(templateSrc), '卡内任务列表遍历 cardTaskList(g)（执行中全部 + 已完成最近 4 条，2026-12-17 第二轮）')
 assert(templateSrc.includes('el-dialog'), '模板含 el-dialog 详细任务弹窗（点击卡片打开）')
 assert(templateSrc.includes('待拍板') && templateSrc.includes('需拍板'), '模板含待拍板 / 需拍板文案')
 assert(templateSrc.includes('暂无任务'), '卡内任务列表空态文案「暂无任务」')
@@ -359,7 +400,7 @@ assert(/\.matter-grid\s*\{[^}]*flex-wrap:\s*nowrap/.test(styleSrc), '卡片横�
 assert(/\.matter-grid\s*\{[^}]*overflow-x:\s*auto/.test(styleSrc), '卡片横排：.matter-grid overflow-x:auto（横向滚动兜底）')
 assert(/\.matter-card-wrap\s*\{[^}]*flex:\s*1 1 0/.test(styleSrc), '卡片等分宽度：.matter-card-wrap flex:1 1 0')
 assert(/\.matter-card-wrap\s*\{[^}]*min-width:\s*220px/.test(styleSrc), '卡片最小宽度：.matter-card-wrap min-width:220px')
-assert(/\.matter-task-list\s*\{[^}]*height:\s*150px/.test(styleSrc), '卡内任务列表固定高度约 150px（超出内部滚动）')
+assert(/\.matter-task-list\s*\{[^}]*height:\s*180px/.test(styleSrc), '卡内任务列表固定高度约 180px（最近任务 4 条，超出内部滚动）')
 assert(/\.matter-task-list\s*\{[^}]*overflow-y:\s*auto/.test(styleSrc), '卡内任务列表 overflow-y:auto 内部滚动')
 assert(/\.matter-card-wrap\.needs-confirm\s+\.matter-card/.test(styleSrc), 'CTO 待拍板卡片 warning 边框高亮 .matter-card-wrap.needs-confirm')
 assert(!/\.briefing-card\s*\{[^}]*overflow:\s*hidden/.test(styleSrc) && !/\.matter-card-root\s*\{[^}]*overflow:\s*hidden/.test(styleSrc), '外层容器不设 overflow:hidden（不裁卡片阴影）')
@@ -372,7 +413,7 @@ const darkBlock = (() => {
 assert(/\.matter-card\s*\{/.test(darkBlock) && /\.matter-task-list\s*\{/.test(darkBlock), '深色模式补齐 .matter-card 与 .matter-task-list 配色')
 // ---------- 6g. 任务列表 + 详细弹窗 + 待拍板链路契约（2026-12-17 改版） ----------
 assert(/function\s+isSessionRunning\(s/.test(setupSrc) && /activeSessionMap/.test(setupSrc), '执行中判定：activeSessionMap 命中 + 90 秒窗口并集（isSessionRunning）')
-assert(/function\s+cardTaskList\(g\)/.test(setupSrc) && /done\.slice\(0,\s*2\)/.test(setupSrc), '卡内任务列表：执行中全部 + 已完成最近 2 条（slice(0, 2)）')
+assert(/function\s+cardTaskList\(g\)/.test(setupSrc) && /done\.slice\(0,\s*4\)/.test(setupSrc), '卡内任务列表：执行中全部 + 已完成最近 4 条（slice(0, 4)，2026-12-17 第二轮）')
 assert(/function\s+openDetail\(g\)/.test(setupSrc) && /detailVisible/.test(setupSrc), '点击卡片 openDetail 打开详细弹窗（detailVisible）')
 assert(/permission\.request\.list\(\)/.test(setupSrc), '待拍板链路调 client.permission.request.list()')
 assert(/Array\.isArray\(r\?\.data\)/.test(setupSrc), '待拍板接口兼容 SDK 形状不统一（r?.data ?? r）')
@@ -383,7 +424,7 @@ assert(/await\s+loadPendingPermissions\(\)/.test(setupSrc), 'loadData（10 秒�
 assert(/pendingRequestsOf\(s\.id\)/.test(templateSrc) && /function\s+pendingText\(p\)/.test(setupSrc), '弹窗内待拍板任务项按 sessionID 挂「需拍板」标识与 message/action 文案')
 assert(/function\s+pendingText\(p\)\s*\{[\s\S]*?p\?\.message\s*\|\|\s*p\?\.action/.test(setupSrc), '待拍板文案：有 message 显示 message，否则显示 action')
 // 详细弹窗排序（2026-12-17 验收修正）：待拍板优先 → 执行中 → 其余按 time.updated 倒序
-assert(/const\s+aPending\s*=\s*pendingRequestsOf\(a\.id\)\.length\s*>\s*0/.test(setupSrc) && /const\s+bPending\s*=\s*pendingRequestsOf\(b\.id\)\.length\s*>\s*0/.test(setupSrc), '弹窗排序：待拍板优先（pendingRequestsOf(id) 非空置顶）')
+assert(/const\s+aPending\s*=\s*pendingRequestsOf\(a\.id\)\.length\s*>\s*0\s*\|\|\s*pendingFormsOf\(a\.id\)\.length\s*>\s*0/.test(setupSrc) && /const\s+bPending\s*=\s*pendingRequestsOf\(b\.id\)\.length\s*>\s*0\s*\|\|\s*pendingFormsOf\(b\.id\)\.length\s*>\s*0/.test(setupSrc), '弹窗排序：待拍板优先（permission 请求或表单 pendingRequestsOf(id)/pendingFormsOf(id) 非空置顶）')
 {
   const detailStart = setupSrc.indexOf('const detailTasks = computed')
   const detailEnd = detailStart === -1 ? -1 : setupSrc.indexOf('\n})', detailStart)
@@ -393,6 +434,42 @@ assert(/const\s+aPending\s*=\s*pendingRequestsOf\(a\.id\)\.length\s*>\s*0/.test(
 assert(/@click\.stop="openSession\(s\)"/.test(templateSrc) && (templateSrc.match(/@click\.stop="openSession\(s\)"/g) || []).length >= 2, '卡内与弹窗任务项点击均为 stopPropagation 只开对话抽屉')
 assert(!/@click="openSession\(s\)"/.test(templateSrc), '弹窗内任务项不再有裸 @click（防冒泡回卡片）')
 assert(/@click\.stop="openDetail\(g\)"/.test(templateSrc), 'CTO 待拍板徽章点击 stopPropagation 直接开详细弹窗')
+
+// ---------- 6h. 第二轮优化契约（2026-12-17）：最近活动时间 / 批准拒绝 / 表单链路 ----------
+// 卡片头部最近活动时间
+assert(templateSrc.includes('最近活动'), '卡片头部含「最近活动」文案')
+assert(/formatRelativeTime\(g\.lastActiveTs,\s*tickNow\)/.test(templateSrc), '模板用 formatRelativeTime(g.lastActiveTs, tickNow) 每轮心跳重算')
+assert(/export\s+function\s+formatRelativeTime\(ts,\s*now\s*=\s*Date\.now\(\)\)/.test(plainScript), 'formatRelativeTime(ts, now = Date.now()) 从普通 script 块导出')
+assert(/lastActiveTs/.test(plainScript) && /s\?\.time\?\.updated\s*\?\?\s*s\?\.time\?\.created/.test(plainScript), 'aggregateByAgent 每组 lastActiveTs = max(time.updated ?? time.created)')
+// 一键批准 / 拒绝 permission
+assert(/import\s*\{\s*ElMessage\s*\}\s*from\s*'element-plus'/.test(setupSrc), "import { ElMessage } from 'element-plus'")
+assert(/client\.permission\.reply\(\s*\{\s*sessionID:\s*p\.sessionID,\s*requestID:\s*p\.id,\s*decision\s*\}\)/.test(setupSrc), 'permission.reply({ sessionID, requestID, decision }) 调用')
+assert(/replyPermission\(p,\s*'once'\)/.test(templateSrc) && /replyPermission\(p,\s*'reject'\)/.test(templateSrc), '弹窗 permission 条目含「批准」「拒绝」按钮（once / reject）')
+assert(templateSrc.includes('>批准</el-button>') && templateSrc.includes('>拒绝</el-button>'), '模板含批准 / 拒绝按钮文案')
+assert(/@click\.stop="replyPermission\(p,\s*'once'\)"/.test(templateSrc) && /@click\.stop="replyPermission\(p,\s*'reject'\)"/.test(templateSrc), '批准/拒绝按钮 click.stop 防冒泡')
+assert(/const\s+busyPermissionIds\s*=\s*ref\(\{\}\)/.test(setupSrc) && /busyPermissionIds\[p\.id\]/.test(templateSrc), '每请求独立 busy（busyPermissionIds[p.id]）驱动按钮 loading/disabled')
+assert(/async function replyPermission[\s\S]*?ElMessage\.success[\s\S]*?await loadPendingPermissions\(\)/.test(setupSrc), 'replyPermission 成功后重新 loadPendingPermissions 并 ElMessage 提示')
+assert(/async function replyPermission[\s\S]*?catch[\s\S]*?ElMessage\.error[\s\S]*?finally/.test(setupSrc), 'replyPermission 失败 ElMessage.error 且 finally 恢复可用')
+// 表单链路：form.list / session.form.reply / session.form.cancel
+assert(/const\s+pendingForms\s*=\s*ref\(\[\]\)/.test(setupSrc), 'pendingForms ref 存在')
+assert(/client\.form\.list\(\)/.test(setupSrc), 'loadPendingForms 调 client.form.list()')
+assert(/async function loadPendingForms[\s\S]*?Array\.isArray\(r\?\.data\)[\s\S]*?Array\.isArray\(r\)/.test(setupSrc), 'loadPendingForms 兼容 r?.data 与裸数组')
+assert(/async function loadPendingForms[\s\S]*?catch[\s\S]*?console\.warn/.test(setupSrc), 'loadPendingForms 失败 console.warn 静默降级保留旧值')
+assert(/await loadPendingForms\(\)/.test(setupSrc), 'loadData（10 秒心跳）内一并拉起表单')
+assert(/ctoPendingCount\s*=\s*computed\(\(\)\s*=>\s*ctoPendingList\.value\.length\s*\+\s*ctoFormsList\.value\.length\)/.test(setupSrc), 'ctoPendingCount = CTO permission 请求数 + 表单数')
+assert(/client\.session\.form\.reply\(\s*\{\s*sessionID,\s*formID:\s*form\.id,\s*answer\s*\}\)/.test(setupSrc), 'session.form.reply({ sessionID, formID, answer }) 提交')
+assert(/client\.session\.form\.cancel\(\s*\{\s*sessionID,\s*formID:\s*form\.id\s*\}\)/.test(setupSrc), 'session.form.cancel({ sessionID, formID }) 取消')
+assert(templateSrc.includes('待填表') && /'收起'\s*:\s*'填写'/.test(templateSrc), '弹窗表单项含「待填表」标识与「填写/收起」切换')
+assert(templateSrc.includes('>提交</el-button>') && templateSrc.includes('>取消表单</el-button>'), '弹窗表单含提交 / 取消表单按钮')
+assert(/@click\.stop="submitForm\(f\.sessionID,\s*f\)"/.test(templateSrc) && /@click\.stop="cancelForm\(f\.sessionID,\s*f\)"/.test(templateSrc), '提交/取消按钮 click.stop 防冒泡')
+assert(/const\s+busyFormKeys\s*=\s*ref\(\{\}\)/.test(setupSrc) && /busyFormKeys\[formKey\(f\.sessionID,\s*f\.id\)\]/.test(templateSrc), '表单提交/取消各自独立 busy 防重入')
+assert(/const\s+expandedFormKeys\s*=\s*ref\(\{\}\)/.test(setupSrc) && /function\s+formKey\(sessionID,\s*formID\)/.test(setupSrc), '展开态按 session+form id 记录（expandedFormKeys + formKey）')
+// 表单字段类型渲染分支
+assert(/field\.type === 'string' && !\(field\.options/.test(templateSrc) && /el-input-number/.test(templateSrc) && /el-switch/.test(templateSrc) && /el-select/.test(templateSrc), '表单字段渲染：string(el-input/el-select) / number/integer(el-input-number) / boolean(el-switch) / multiselect(el-select)')
+assert(/field\.type === 'multiselect'/.test(templateSrc) && /field\.type === 'external'/.test(templateSrc), '表单字段渲染含 multiselect 与 external 只读分支')
+assert(/hidden\s*!==\s*true/.test(setupSrc) && /FORM_FIELD_TYPES\s*=\s*\['string',\s*'number',\s*'integer',\s*'boolean',\s*'multiselect',\s*'external'\]/.test(setupSrc), 'hidden:true 与未知类型字段不渲染')
+assert(/function\s+submitForm[\s\S]*?field\.required[\s\S]*?ElMessage\.warning[\s\S]*?return/.test(setupSrc), 'submitForm 提交前校验 required（缺失 ElMessage.warning 不提交）')
+assert(/pendingFormsOf\(s\.id\)/.test(templateSrc) && /function\s+pendingFormsOf\(sessionId\)/.test(setupSrc), '弹窗按 pendingFormsOf(s.id) 展示该会话待填报表单')
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）
 // 照抄 scripts/verify-dashboard-sfc.mjs 的实现（属性访问 tail 剥离、对象键名剥离、箭头参数收集）

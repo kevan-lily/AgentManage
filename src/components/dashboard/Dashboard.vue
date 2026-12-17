@@ -3,7 +3,7 @@
     <!-- 顶部细状态条：健康检测全在这里（服务状态/版本/主机/延迟/活跃会话数） -->
     <StatusBar />
 
-    <!-- 第一行：Agent 思维片段（挪到员工简报上方，2026-12-17 用户要求思维片段上移；原顶部欢迎栏已删，今日三数并入 TokenStats 卡头） -->
+    <!-- 第一行：Agent 思维片段（挪到员工简报上方，2026-12-17 用户要求思维片段上移；原顶部欢迎栏与 TokenStats 均已从首页移除） -->
     <div class="insight-row">
       <InsightStream ref="insightStreamRef" />
     </div>
@@ -13,16 +13,19 @@
       <AgentMatters ref="briefingCardRef" />
     </div>
 
-    <!-- 第二行：文档工作台——左工作文档全高主导，右栏堆叠其余模块 -->
+    <!-- 第二行：文档工作台——左工作文档全高主导，右栏堆叠其余模块（TokenStats 已从首页移除，右栏保留 ProjectStats / TaskTimeline / QuickActions） -->
     <div class="workbench-row">
       <DocumentTree class="doc-widget" ref="documentTreeRef" />
       <div class="side-col">
         <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
         <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
-        <DdlAuditCard ref="ddlAuditRef" />
-        <TokenStats ref="tokenStatsRef" />
         <QuickActions ref="quickActionsRef" />
       </div>
+    </div>
+
+    <!-- DDL 审计行：移出右栏后独占整行（样式沿用 briefing-row 的网格独占模式） -->
+    <div class="ddl-row">
+      <DdlAuditCard ref="ddlAuditRef" />
     </div>
 
     <!-- 自动刷新提示 -->
@@ -43,7 +46,6 @@ import QuickActions from './QuickActions.vue'
 import InsightStream from './InsightStream.vue'
 import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
-import TokenStats from './TokenStats.vue'
 import DdlAuditCard from './DdlAuditCard.vue'
 import AgentMatters from './AgentMatters.vue'
 
@@ -55,7 +57,6 @@ const documentTreeRef = ref(null)
 const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
-const tokenStatsRef = ref(null)
 const briefingCardRef = ref(null) // 员工事项卡（自带首拉，refresh 供统一刷新回调调用）
 const ddlAuditRef = ref(null) // DDL 审计卡（自带首拉，refresh 供统一刷新回调调用）
 const countdown = ref(30)
@@ -93,19 +94,15 @@ async function refreshAllComponents() {
   if (documentTreeRef.value?.loadDocuments) {
     documentTreeRef.value.loadDocuments()
   }
-  // 5. 刷新 Token 统计
-  if (tokenStatsRef.value?.refresh) {
-    tokenStatsRef.value.refresh()
-  }
-  // 6. 刷新快捷操作（最近访问等）
+  // 5. 刷新快捷操作（最近访问等）
   if (quickActionsRef.value?.loadRecentItems) {
     quickActionsRef.value.loadRecentItems()
   }
-  // 7. 刷新员工事项卡（并入既有 30 秒定时器，未新建定时器）
+  // 6. 刷新员工事项卡（并入既有 30 秒定时器，未新建定时器）
   if (briefingCardRef.value?.refresh) {
     briefingCardRef.value.refresh()
   }
-  // 8. 刷新 DDL 审计卡（与简报卡同模式：ref.refresh() 由卡片内部拉数，内部有防重入锁）
+  // 7. 刷新 DDL 审计卡（与简报卡同模式：ref.refresh() 由卡片内部拉数，内部有防重入锁）
   if (ddlAuditRef.value?.refresh) {
     ddlAuditRef.value.refresh()
   }
@@ -152,6 +149,15 @@ onUnmounted(() => {
 
 /* 简报卡行：每日简报独占整行（样式与 insight-row 既有模式一致，auto-fit 单卡自然占满） */
 .briefing-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* DDL 审计行：移出右栏后独占整行（复用 briefing-row 的网格独占模式） */
+.ddl-row {
   width: 100%;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));

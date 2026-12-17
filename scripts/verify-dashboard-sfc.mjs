@@ -201,5 +201,27 @@ if (files.some((x) => x.f === probeFile)) {
   }
 }
 
+  // ---------- 8. 首页第二轮契约：TokenStats 移除 + DDL 审计独占整行（2026-12-17） ----------
+  // 注意：verify 主循环已覆盖全部 dashboard .vue 编译（TokenStats.vue / TokenChart.vue 文件保留仍参与编译）
+  const dashPath = join(here, '../src/components/dashboard/Dashboard.vue')
+  const dashSrc = readFileSync(dashPath, 'utf-8')
+  const dashTpl = (() => { try { return parse(dashSrc, { filename: 'Dashboard.vue' }).descriptor.template?.content ?? '' } catch { return '' } })()
+  const dashScript = (() => { try { return parse(dashSrc, { filename: 'Dashboard.vue' }).descriptor.scriptSetup?.content ?? '' } catch { return '' } })()
+  if (dashSrc) {
+    if (!/import\s+TokenStats\s+from/.test(dashScript) && !/<TokenStats\b/.test(dashTpl)) pass('Dashboard 已移除 TokenStats 引用（import 与模板标签均无）')
+    else fail('Dashboard 仍引用 TokenStats（第二轮要求删除）')
+    if (!/tokenStatsRef/.test(dashScript) && !/tokenStatsRef/.test(dashTpl)) pass('Dashboard 已移除 tokenStatsRef 与刷新调用')
+    else fail('Dashboard 仍残留 tokenStatsRef')
+    if (/class="ddl-row"/.test(dashTpl) && dashTpl.indexOf('<DdlAuditCard') > dashTpl.indexOf('class="workbench-row"')) pass('DdlAuditCard 移出 side-col，位于 workbench-row 之后独占整行（.ddl-row）')
+    else fail('DdlAuditCard 未移至 workbench-row 之后独占整行')
+    if (/\.ddl-row\s*\{[^}]*display:\s*grid/.test(dashSrc)) pass('Dashboard 含 .ddl-row 网格独占样式')
+    else fail('Dashboard 缺少 .ddl-row 网格独占样式')
+    const sideCol = dashTpl.slice(dashTpl.indexOf('class="side-col"'), dashTpl.indexOf('</div>', dashTpl.indexOf('class="side-col"')))
+    if (!sideCol.includes('<DdlAuditCard') && !sideCol.includes('<TokenStats')) pass('side-col 内不再含 DdlAuditCard / TokenStats')
+    else fail('side-col 内仍含 DdlAuditCard 或 TokenStats')
+    if (files.some((x) => x.f === 'TokenStats.vue')) pass('TokenStats.vue 文件保留（首页不再引用）')
+    else fail('TokenStats.vue 文件被误删（本轮要求保留）')
+  }
+
 console.log(failed ? `\n${failed} 项失败` : `\n全部 ${files.length} 个组件编译零错误 + 绑定对照通过`)
 process.exit(failed ? 1 : 0)
