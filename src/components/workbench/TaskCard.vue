@@ -127,6 +127,10 @@ export function buildTaskMd(card) {
   // 队长行：最高管理员（crownVisible 命中）括号注明
   lines.push(`- 队长：${card.leader}${crownVisible(card.leader) ? '（最高管理员）' : ''}`)
   lines.push(`- 队员：${members.length ? members.join('、') : '（暂无）'}`)
+  // 执行方式行（2026-12-17 小任务）：勾选 quickTrack 的卡明示快优先流程，agent 按此执行；未勾选/旧卡不输出（任务单结构不变）
+  if (card.quickTrack === true) {
+    lines.push('- 执行方式：小任务快优先（inline 顺序执行 + 一次终审，跳过 spec/plan 文档与子代理逐任务派发）')
+  }
   lines.push('')
   lines.push('## 任务描述')
   lines.push('')
@@ -261,6 +265,9 @@ function onDrop(e) {
     <!-- 「未保存」徽章：无 id 卡展示（抽屉改版后列表理论上全是正式卡，防御性保留） -->
     <span v-if="!card.id" class="summary-unsaved">未保存</span>
 
+    <!-- 小任务标识徽章（2026-12-17）：勾选 quickTrack 的卡醒目标记，任务列表一眼分辨执行模式 -->
+    <span v-if="card.quickTrack === true" class="summary-quick" title="小任务：按快优先流程执行（inline 顺序执行 + 一次终审）">⚡ 小任务</span>
+
     <!-- 附件数 / 会话数徽章：有才显示 -->
     <span v-if="(card.attachments || []).length" class="summary-meta">📎 {{ card.attachments.length }}</span>
     <span v-if="(card.sessions || []).length" class="summary-meta">💬 {{ card.sessions.length }}</span>
@@ -332,6 +339,17 @@ function onDrop(e) {
   border-radius: 8px;
   background: var(--el-color-warning-light-8);
   color: var(--el-color-warning-dark-2);
+}
+
+/* 小任务徽章（2026-12-17）：success 色系与「未保存」warning 区分，同尺寸不破摘要行 */
+.summary-quick {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 8px;
+  background: var(--el-color-success-light-8);
+  color: var(--el-color-success-dark-2);
 }
 
 .summary-meta {

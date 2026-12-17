@@ -55,6 +55,8 @@ const draftAttachments = ref([...(props.card.attachments || [])])
 // 点「保存」按钮统一落盘——用户可以连续勾选多个队员再一次性保存；口径与 title/desc/attachments 一致
 const draftMembers = ref([...(props.card.members || [])])
 const draftLeader = ref(props.card.leader || '')
+// 小任务执行勾选草稿（2026-12-17）：严格布尔初始化（脏值容错），与 title/desc 同口径——用户没动过才跟随服务端值
+const draftQuickTrack = ref(props.card.quickTrack === true)
 
 
 // 附件列表比对键（id 序列）：用于判断草稿是否还等于「旧服务端值」，判定规则与 description 一致
@@ -87,6 +89,10 @@ watch(() => props.card, (next, prev) => {
   // 队长同步规则同标题（单值直接比较）：草稿等于旧服务端值（用户没动过）才跟随新值，动过则保留
   if (draftLeader.value === '' || draftLeader.value === (prev?.leader ?? '')) {
     draftLeader.value = next.leader || ''
+  }
+  // 小任务勾选同步规则同队长（单值布尔比较）：用户没动过才跟随新值，动过则保留
+  if (draftQuickTrack.value === (prev?.quickTrack === true)) {
+    draftQuickTrack.value = next.quickTrack === true
   }
 })
 
@@ -278,6 +284,7 @@ function buildInput(patch = {}) {
     description: draftDesc.value,
     leader: draftLeader.value,
     members: [...draftMembers.value],
+    quickTrack: draftQuickTrack.value === true,
     attachments: draftAttachments.value.map((a) => ({
       id: a.id,
       name: a.name,
@@ -640,6 +647,8 @@ async function onConfirmLaunch() {
   <div class="task-editor">
       <!-- 标题：行内编辑 -->
       <el-input v-model="draftTitle" class="title-input" placeholder="任务标题" maxlength="60" />
+      <!-- 小任务执行勾选（2026-12-17）：勾选的任务卡按「小任务快优先」流程执行（inline 顺序执行 + 一次终审，跳过 spec/plan 文档与子代理逐任务派发） -->
+      <el-checkbox v-model="draftQuickTrack" class="quick-track-check">小任务执行</el-checkbox>
     <!-- 描述区：预览 / 编辑双态（默认预览）；预览走 marked 与 DocumentTree 同口径 -->
     <div class="desc-block">
       <template v-if="descMode === 'preview'">
@@ -929,6 +938,12 @@ async function onConfirmLaunch() {
 
 .title-input :deep(.el-input__inner) {
   font-weight: 600;
+}
+
+/* 「小任务执行」勾选框：紧贴标题行，不额外撑高布局 */
+.quick-track-check {
+  margin: -4px 0 0;
+  height: 22px;
 }
 
 /* 描述区：预览 / 编辑双态共用一块，chips 与底部工具条跟随其后 */

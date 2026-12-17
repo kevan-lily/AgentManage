@@ -379,6 +379,17 @@ if (mod) {
     if (!noAtt.includes('附件目录：')) pass('buildTaskMd 无附件时不出现目录说明行（整段不出现）')
     else fail('buildTaskMd 无附件时仍产出目录说明行')
 
+    // --- buildTaskMd 执行方式行（2026-12-17 小任务）：quickTrack=true 元信息段明示快优先流程，false/缺省不输出（旧结构不变） ---
+    const qtOn = build({ ...cardData, quickTrack: true })
+    if (qtOn.includes('- 执行方式：小任务快优先')) pass('buildTaskMd quickTrack=true 产出执行方式行（agent 按快优先流程走）')
+    else fail('buildTaskMd quickTrack=true 缺「- 执行方式：小任务快优先」行')
+    const qtOff = build({ ...cardData, quickTrack: false })
+    if (!qtOff.includes('执行方式')) pass('buildTaskMd quickTrack=false 不产出执行方式行（旧结构不变）')
+    else fail('buildTaskMd quickTrack=false 仍产出执行方式行')
+    const qtMiss = build(cardData)
+    if (!qtMiss.includes('执行方式')) pass('buildTaskMd 缺 quickTrack 字段时同样不产出执行方式行（旧卡兼容）')
+    else fail('buildTaskMd 缺 quickTrack 字段时仍产出执行方式行')
+
     // --- formatSize 人读大小（导出纯函数） ---
     const size = mod.formatSize
     if (typeof size !== 'function') {
@@ -812,6 +823,18 @@ if (cardTpl.includes('showAllCandidates = !showAllCandidates') && cardTpl.includ
 else fail('「更多/收起」按钮文案或 showAllCandidates 切换绑定缺失')
 if (visibleBody && !visibleBody.includes("emit('save'") && !visibleBody.includes('draftMembers.value =') && !visibleBody.includes('draftLeader.value =')) pass('候选过滤只动展示不动草稿（visibleCandidates 无 emit save、无草稿写回）')
 else fail('visibleCandidates 内不得触碰草稿（emit save / draftMembers / draftLeader 写回）')
+
+// 12.5.3 小任务执行勾选（2026-12-17）：抽屉勾选框落盘 quickTrack、摘要卡徽章标识、草稿与保存链路同既有口径
+if (cardTpl.includes('小任务执行')) pass('编辑抽屉含「小任务执行」勾选框文案')
+else fail('编辑抽屉缺「小任务执行」勾选框')
+if (cardSetup.includes('const draftQuickTrack = ref(props.card.quickTrack === true)')) pass('draftQuickTrack 草稿初始值按严格布尔（card.quickTrack === true，脏值容错）')
+else fail('draftQuickTrack 草稿初始值口径不对（须 ref(props.card.quickTrack === true)）')
+if (cardSetup.includes('draftQuickTrack.value = next.quickTrack === true')) pass('quickTrack 草稿 watch 跟随规则存在（用户没动过才跟随服务端值，与 title/desc 同口径）')
+else fail('quickTrack 草稿缺 watch 跟随规则（须 draftQuickTrack.value = next.quickTrack === true）')
+if (cardSetup.includes('quickTrack: draftQuickTrack.value === true')) pass('buildInput 显式携带 quickTrack 布尔（undefined 键不落盘，插件归一铁律）')
+else fail('buildInput 未显式携带 quickTrack（须 quickTrack: draftQuickTrack.value === true）')
+if (cardTpl.includes('card.quickTrack === true') && cardTpl.includes('summary-quick') && cardTpl.includes('⚡ 小任务')) pass('摘要卡含小任务徽章（⚡ 小任务，quickTrack 严格布尔条件，taskboard 列表标识）')
+else fail('摘要卡缺小任务徽章（须 v-if="card.quickTrack === true" 的 summary-quick「⚡ 小任务」标记）')
 
 // 12.6 附件 RPC 门面（api/client.js）：三个方法与插件侧 RPC 名一致
 const clientSource = readFileSync(join(root, 'src/api/client.js'), 'utf-8')
