@@ -714,8 +714,21 @@ if (/:title="tileTitle\(name\)"/.test(cardTplEditor) && /`\$\{name\}\$\{role/.te
 } else {
   fail('tile title 契约缺失（:title=tileTitle(name) 且 tileTitle 以 id 开头）')
 }
-if (cardTpl.includes('拖左侧 agent 卡片到列表摘要卡上入队')) pass('队员区空态引导文案「拖左侧 agent 卡片到列表摘要卡上入队」保留（drop 入队在摘要卡，抽屉只提示）')
-else fail('队员区空态引导文案缺失或未随三轮改版更新')
+// 12.6 候选网格（2026-12-17 抽屉内多选添加队员）：区块标题/候选卡/高亮/空态/切换保存契约
+if (cardTpl.includes('添加队员')) pass('候选网格区块标题「添加队员」存在')
+else fail('候选网格区块标题「添加队员」缺失')
+if (/class="candidate-tile avatar-hover-host"/.test(cardTpl)) pass('候选网格候选卡 class="candidate-tile avatar-hover-host" 存在')
+else fail('候选网格候选卡 class="candidate-tile avatar-hover-host" 缺失')
+if (cardTpl.includes('onToggleCandidate')) pass('候选卡点击绑定 onToggleCandidate（勾选切换即保存）')
+else fail('候选卡未绑定 onToggleCandidate')
+if (cardTpl.includes('is-in-team')) pass('候选卡已入队高亮 is-in-team')
+else fail('候选卡缺 is-in-team 高亮态')
+if (cardTpl.includes('工位清单为空')) pass('候选网格空态文案「工位清单为空」存在（工位清单为空时兜底提示）')
+else fail('候选网格空态文案「工位清单为空」缺失')
+if (cardSetup.includes("import { buildTaskMd, formatSize, toggleMember } from './TaskCard.vue'")) pass('TaskCardEditor 引入 toggleMember（普通块导出直测契约）')
+else fail('TaskCardEditor 未按契约引入 toggleMember')
+if (/function onToggleCandidate[\s\S]{0,200}if \(!ensureTitle\(\)\) return/.test(cardSetup)) pass('onToggleCandidate 走 ensureTitle 前置校验（未填标题拦截，不 emit save）')
+else fail('onToggleCandidate 缺 ensureTitle 前置校验')
 
 // 12.6 附件 RPC 门面（api/client.js）：三个方法与插件侧 RPC 名一致
 const clientSource = readFileSync(join(root, 'src/api/client.js'), 'utf-8')

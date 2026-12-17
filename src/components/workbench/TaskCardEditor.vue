@@ -22,7 +22,7 @@ import { base64ToUint8Array, uint8ArrayToBase64 } from '../../utils/base64.js'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 // 岗位识别与纯函数：本组件是单 setup 块（无普通块共享作用域），从既有模块显式 import
 import { matchRole } from '../../constants/agentRoles.js'
-import { buildTaskMd, formatSize } from './TaskCard.vue'
+import { buildTaskMd, formatSize, toggleMember } from './TaskCard.vue'
 
 // props：card 任务卡数据；agentDescMap 为 agent 名 → description 映射（容器侧注入，岗位识别用）；
 // agents 为工位 agent 清单（TaskBoard 透传 mergeAgentView 行），用于 agent id → 展示名映射
@@ -286,6 +286,28 @@ function onKick(name) {
   const next = (props.card.members || []).filter((m) => m !== name)
   const leader = props.card.leader === name ? (next[0] || '') : props.card.leader
   emit('save', buildInput({ members: next, leader }), props.card)
+}
+
+// 候选网格（2026-12-17 抽屉内多选添加队员）：勾选集=队员全集，点击切换即入队/移出；
+// 变更走既有保存链路（ensureTitle → buildInput → emit save），队长顺位语义由 toggleMember 承载
+function isInTeam(id) {
+  return (props.card.members || []).includes(id)
+}
+
+function candidateTitle(id) {
+  const role = roleNameOf(id)
+  const inTeam = isInTeam(id)
+  return `${id}${role ? `（${role}）` : ''}｜点击${inTeam ? '移出队伍' : '加入队伍'}`
+}
+
+function onToggleCandidate(id) {
+  if (!ensureTitle()) return
+  const res = toggleMember(props.card.members || [], props.card.leader || '', id)
+  if (res.error) {
+    ElMessage.warning(res.error)
+    return
+  }
+  emit('save', buildInput({ members: res.members, leader: res.leader }), props.card)
 }
 
 // 保存：title 非空校验通过后整卡 emit，由容器走 saveTaskboard 持久化
@@ -672,6 +694,29 @@ async function onConfirmLaunch() {
         <!-- 中文名优先（2026-12-16）：tile 显示中文人格名，title 悬浮保留 agent id（tileTitle 以 id 开头） -->
         <span class="tile-name">{{ personaNameOf(name) || name }}</span>
         <span v-if="roleNameOf(name)" class="tile-role">{{ roleNameOf(name) }}</span>
+      </div>
+    </div>
+
+    <!-- 候选网格（2026-12-17 抽屉内多选添加队员）：工位 agent 全量候选，已入队打勾高亮、队长 👑；
+         点击切换即 emit save（toggleMember 承载加入/移出/队长顺位），摘要卡拖拽入队链路保留不变 -->
+    <div class="candidate-block">
+      <div class="candidate-title">添加队员</div>
+      <div v-if="!agents || !agents.length" class="candidate-empty">工位清单为空，无法添加队员</div>
+      <div v-else class="candidate-grid">
+        <div
+          v-for="a in agents"
+          :key="a.id"
+          class="candidate-tile avatar-hover-host"
+          :class="{ 'is-in-team': isInTeam(a.id) }"
+          :title="candidateTitle(a.id)"
+          @click="onToggleCandidate(a.id)"
+        >
+          <span v-if="isInTeam(a.id)" class="candidate-check">✓</span>
+          <span v-if="isInTeam(a.id) && a.id === card.leader" class="candidate-crown">👑</span>
+          <AvatarIcon :role-key="roleKeyOf(a.id)" :agent-name="a.id" :size="32" />
+          <span class="candidate-name">{{ personaNameOf(a.id) || a.id }}</span>
+          <span v-if="roleNameOf(a.id)" class="candidate-role">{{ roleNameOf(a.id) }}</span>
+        </div>
       </div>
     </div>
 
@@ -1157,6 +1202,87 @@ async function onConfirmLaunch() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 候选网格（2026-12-17 抽屉内多选添加队员）：工位 agent 全量候选，紧凑卡片、
+   已入队主色描边 + 右上角 ✓；视觉语言照抄 member-tile（hover 上浮 + is-leader 描边思路） */
+.candidate-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.candidate-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary);
+}
+
+.candidate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.candidate-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.candidate-tile:hover {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+}
+
+.candidate-tile.is-in-team {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.candidate-check {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+}
+
+.candidate-crown {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  font-size: 12px;
+}
+
+.candidate-name {
+  font-size: 12px;
+  color: var(--el-text-color-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.candidate-role {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
+.candidate-empty {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+  text-align: center;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
 }
 
 /* 队长徽章：发起面板队员阵容区仍用横排 chip，徽章样式沿用 */
