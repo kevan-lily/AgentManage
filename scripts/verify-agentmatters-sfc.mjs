@@ -1,4 +1,4 @@
-// AgentMatters 员工事项组件验证（首页卡片网格 + hover 浮层下拉任务清单）：照抄 scripts/verify-avatars-sfc.mjs（compiler-sfc 解析 + 临时 mjs 动态导入纯函数）
+// AgentMatters 员工事项组件验证（2026-12-17 改版：横排卡片 + 卡内任务列表 + 点击详细弹窗 + 待拍板提示）：照抄 scripts/verify-avatars-sfc.mjs（compiler-sfc 解析 + 临时 mjs 动态导入纯函数）
 // 与 scripts/verify-dashboard-sfc.mjs 的模板绑定对照 + 负向自检模式
 // 断言五类契约：
 //   1. aggregateByAgent 纯函数（非 setup 块导出）：按 agent 分组计数、未指派归组、rangeDays=1 当日过滤、
@@ -148,17 +148,35 @@ if (mod && typeof mod.aggregateByAgent === 'function') {
   assert(byName['agentB']?.failed === 0, `agentB failed 计数 0（实际 ${byName['agentB']?.failed}）`)
   assert(byName['agentA']?.latestTitle === 't-s1', `agentA latestTitle 取最近会话（实际 ${byName['agentA']?.latestTitle}）`)
 
-  // 3g. 输出排序：lizhengkai_skill 置顶，其余按最近活跃倒序（agentA/agentB 同为今日，按任务数降序）
-  const order = all.map((g) => g.agent)
-  assert(order[0] === 'lizhengkai_skill', `最高管理员置顶（实际 ${order[0]}）`)
-  const rest = order.slice(1)
-  const restOk = rest.every((name, i) => {
-    if (i === 0) return true
-    const prev = byName[rest[i - 1]]
-    const cur = byName[name]
-    return prev.latestTs >= cur.latestTs && (prev.latestTs !== cur.latestTs || prev.count >= cur.count)
+  // 3g. 输出排序（2026-12-17 改版）：TOP_ADMIN 置顶 → 工作中优先 → count 降序 → latestTs 降序 → 名字升序兜底
+  // 用固定偏移样本 + 注入 now，避免当日边界（今日中点距 now 可能 < 90 秒）造成 working 判定漂移
+  const sortNow = Date.now()
+  const mkSort = (id, agent, updated) => ({
+    id,
+    title: `t-${id}`,
+    agent,
+    time: { created: updated, updated }
   })
-  assert(restOk, `非置顶组按最近活跃倒序（实际顺序 ${rest.join(' > ')}）`)
+  const sortSessions = [
+    mkSort('k1', 'zzWorking', sortNow - 60_000), // 工作中（60 秒前活跃）
+    mkSort('k2', 'lizhengkai_skill', sortNow - 300_000), // 置顶：非工作状态也置顶
+    mkSort('k3', 'idleBig', sortNow - 400_000),
+    mkSort('k4', 'idleBig', sortNow - 500_000), // idleBig count=2
+    mkSort('k5', 'idleSmall', sortNow - 400_000), // idleSmall count=1，latest 400 秒前
+    mkSort('k6', 'idleTiny', sortNow - 800_000), // idleTiny count=1，latest 800 秒前
+    mkSort('k7', 'zzSame', sortNow - 900_000),
+    mkSort('k8', 'aaSame', sortNow - 900_000) // 与 zzSame count/latest 全同 → 名字升序兜底
+  ]
+  const sorted = aggregateByAgent(sortSessions, 7, sortNow)
+  const sortedOrder = sorted.map((g) => g.agent)
+  assert(sortedOrder[0] === 'lizhengkai_skill', `最高管理员置顶（实际 ${sortedOrder[0]}）`)
+  const restOrder = sortedOrder.slice(1)
+  assert(restOrder[0] === 'zzWorking', `工作中优先于空闲（实际首位 ${restOrder[0]}）`)
+  const idleOrder = restOrder.slice(1)
+  assert(
+    JSON.stringify(idleOrder) === JSON.stringify(['idleBig', 'idleSmall', 'idleTiny', 'aaSame', 'zzSame']),
+    `空闲组按 count 降序 → latestTs 降序 → 名字升序（实际 ${idleOrder.join(' > ')}）`
+  )
 
   // 3h. 组内 sessions 字段：原样会话数组，时间倒序（s1 今日在前）
   const aSessions = byName['agentA']?.sessions ?? []
@@ -258,13 +276,17 @@ assert(/loadProjectSessions/.test(setupSrc), '组件复用 store 的 loadProject
 assert(!templateSrc.includes('总花费') && !templateSrc.includes('总 token'), '态势行不含「总花费」「总 token」文案（防回归）')
 assert(!/\bshortTokens\b/.test(setupSrc) && !/stats\.(cost|tokens)\b/.test(setupSrc), 'setup 不再有 stats.cost/stats.tokens/shortTokens 消费（防回归）')
 
-// ---------- 6b. 首页员工事项模板契约（2026-12-17 卡片网格 + hover 浮层下拉）+ 工作/空闲状态灯 ----------
+// ---------- 6b. 首页员工事项模板契约（2026-12-17 改版：卡片横排 + 卡内任务列表 + 点击详细弹窗）+ 工作/空闲状态灯 ----------
 assert(templateSrc.includes('📋 员工事项'), '模板标题为「📋 员工事项」（2026-12-17 用户改名）')
-assert(templateSrc.includes('matter-grid'), '模板含卡片网格容器 .matter-grid')
-assert(templateSrc.includes('matter-card-wrap'), '模板含卡片包裹层 .matter-card-wrap（hover 容器）')
+assert(templateSrc.includes('matter-grid'), '模板含卡片横排容器 .matter-grid')
+assert(templateSrc.includes('matter-card-wrap'), '模板含卡片包裹层 .matter-card-wrap（点击打开详细弹窗）')
 assert(templateSrc.includes('matter-card'), '模板含卡片 .matter-card')
-assert(templateSrc.includes('matter-dropdown'), '模板含 hover 浮层 .matter-dropdown')
-assert(/v-for="s in g\.sessions"/.test(templateSrc), '浮层任务清单遍历 g.sessions（数据链不变）')
+assert(templateSrc.includes('matter-task-list'), '模板含卡内任务列表 .matter-task-list（2026-12-17 替代 hover 浮层）')
+assert(!templateSrc.includes('matter-dropdown'), 'hover 浮层 .matter-dropdown 已删除（2026-12-17 改版防回潮）')
+assert(/v-for="s in cardTaskList\(g\)"/.test(templateSrc), '卡内任务列表遍历 cardTaskList(g)（执行中全部 + 已完成最近 2 条）')
+assert(templateSrc.includes('el-dialog'), '模板含 el-dialog 详细任务弹窗（点击卡片打开）')
+assert(templateSrc.includes('待拍板') && templateSrc.includes('需拍板'), '模板含待拍板 / 需拍板文案')
+assert(templateSrc.includes('暂无任务'), '卡内任务列表空态文案「暂无任务」')
 assert(!templateSrc.includes('el-drawer'), '模板不含 el-drawer（首页无明细抽屉，2026-12-17）')
 assert(!templateSrc.includes('v-html') && !setupSrc.includes('v-html'), '不使用 v-html（接口数据只走 Vue 插值自动转义）')
 assert(!/drawerAgent|openDrawer|summaryOf/.test(setupSrc), '明细抽屉与一句话总结符号已删（drawerAgent/openDrawer/summaryOf 防回潮）')
@@ -326,27 +348,51 @@ assert(/function\s+personaNameOf\(id\)\s*\{[\s\S]*?store\.agentPersonaNameMap\.g
 assert(/loadPersonaNames/.test(setupSrc) && /store\.loadAgentFileDetails\(\)/.test(setupSrc),
   '人格名快照预拉接线 loadPersonaNames（员工区块中文名的数据源，失败静默不打扰）')
 
-// ---------- 6f. 队长徽章 + hover 浮层样式契约（2026-12-17 首页卡片化 + hover 浮层下拉） ----------
+// ---------- 6f. 队长徽章 + 横排卡片/卡内任务列表样式契约（2026-12-17 改版） ----------
 assert(/export\s+const\s+TOP_ADMIN/.test(plainScript), 'TOP_ADMIN 从普通 script 块导出（队长徽章复用置顶排序常量）')
 // 队长徽章断言收紧为同标签校验：纯 includes('队长') 会被注释误满足（红灯期假阳性实测）
 assert(/v-if="g\.agent === TOP_ADMIN"[^>]*>队长<\/el-tag>/.test(templateSrc), '模板含队长徽章（g.agent === TOP_ADMIN 时渲染 el-tag 队长，lizhengkai_skill 置顶标识，2026-12-17 用户拍板）')
 // 样式契约需读 <style> 块源码：descriptor.styles?.[0]?.content（组件仅一个 scoped style 块）
 const styleSrc = descriptor.styles?.[0]?.content ?? ''
-assert(/\.matter-card-wrap:hover\s+\.matter-dropdown/.test(styleSrc), 'hover CSS 选择器：.matter-card-wrap:hover .matter-dropdown（无 JS 依赖自动浮出）')
-assert(/\.matter-card-wrap:focus-within\s+\.matter-dropdown/.test(styleSrc), 'focus-within 键盘兜底显示浮层')
-assert(/\.matter-dropdown\s*\{[^}]*top:\s*100%/.test(styleSrc), '浮层绝对定位 top:100%（紧贴卡片底，无间隙丢 hover）')
-assert(/\.matter-dropdown\s*\{[^}]*max-height:\s*\d+px/.test(styleSrc), '浮层 max-height 限高（内部滚动）')
-assert(/\.matter-dropdown\s*\{[^}]*overflow-y:\s*auto/.test(styleSrc), '浮层 overflow-y:auto 内部滚动')
-assert(/\.matter-dropdown\s*\{[^}]*z-index:\s*\d+/.test(styleSrc), '浮层 z-index 盖住下方模块')
-assert(/\.matter-dropdown\s*\{[^}]*position:\s*absolute/.test(styleSrc), '浮层 position:absolute')
-assert(!/\.briefing-card\s*\{[^}]*overflow:\s*hidden/.test(styleSrc) && !/\.matter-card-root\s*\{[^}]*overflow:\s*hidden/.test(styleSrc), '外层容器不设 overflow:hidden（不裁浮层）')
+assert(!/\.matter-dropdown/.test(styleSrc), 'hover 浮层样式 .matter-dropdown 已删除（2026-12-17 改版防回潮）')
+assert(/\.matter-grid\s*\{[^}]*flex-wrap:\s*nowrap/.test(styleSrc), '卡片横排：.matter-grid flex-wrap: nowrap（一行不换行）')
+assert(/\.matter-grid\s*\{[^}]*overflow-x:\s*auto/.test(styleSrc), '卡片横排：.matter-grid overflow-x:auto（横向滚动兜底）')
+assert(/\.matter-card-wrap\s*\{[^}]*flex:\s*1 1 0/.test(styleSrc), '卡片等分宽度：.matter-card-wrap flex:1 1 0')
+assert(/\.matter-card-wrap\s*\{[^}]*min-width:\s*220px/.test(styleSrc), '卡片最小宽度：.matter-card-wrap min-width:220px')
+assert(/\.matter-task-list\s*\{[^}]*height:\s*150px/.test(styleSrc), '卡内任务列表固定高度约 150px（超出内部滚动）')
+assert(/\.matter-task-list\s*\{[^}]*overflow-y:\s*auto/.test(styleSrc), '卡内任务列表 overflow-y:auto 内部滚动')
+assert(/\.matter-card-wrap\.needs-confirm\s+\.matter-card/.test(styleSrc), 'CTO 待拍板卡片 warning 边框高亮 .matter-card-wrap.needs-confirm')
+assert(!/\.briefing-card\s*\{[^}]*overflow:\s*hidden/.test(styleSrc) && !/\.matter-card-root\s*\{[^}]*overflow:\s*hidden/.test(styleSrc), '外层容器不设 overflow:hidden（不裁卡片阴影）')
 assert(!/\.matter-grid\s*\{[^}]*max-height:\s*60vh/.test(styleSrc), '不再有 60vh 整体限高（移除 .agent-block-list 限高）')
 assert(!/\.agent-block-list/.test(styleSrc) && !/\.agent-block-tasks/.test(styleSrc), '旧区块列表样式已移除（.agent-block-list/.agent-block-tasks 防回潮）')
 const darkBlock = (() => {
   const idx = styleSrc.indexOf('@media (prefers-color-scheme: dark)')
   return idx === -1 ? '' : styleSrc.slice(idx)
 })()
-assert(/\.matter-card\s*\{/.test(darkBlock) && /\.matter-dropdown\s*\{/.test(darkBlock), '深色模式补齐 .matter-card 与 .matter-dropdown 配色')
+assert(/\.matter-card\s*\{/.test(darkBlock) && /\.matter-task-list\s*\{/.test(darkBlock), '深色模式补齐 .matter-card 与 .matter-task-list 配色')
+// ---------- 6g. 任务列表 + 详细弹窗 + 待拍板链路契约（2026-12-17 改版） ----------
+assert(/function\s+isSessionRunning\(s/.test(setupSrc) && /activeSessionMap/.test(setupSrc), '执行中判定：activeSessionMap 命中 + 90 秒窗口并集（isSessionRunning）')
+assert(/function\s+cardTaskList\(g\)/.test(setupSrc) && /done\.slice\(0,\s*2\)/.test(setupSrc), '卡内任务列表：执行中全部 + 已完成最近 2 条（slice(0, 2)）')
+assert(/function\s+openDetail\(g\)/.test(setupSrc) && /detailVisible/.test(setupSrc), '点击卡片 openDetail 打开详细弹窗（detailVisible）')
+assert(/permission\.request\.list\(\)/.test(setupSrc), '待拍板链路调 client.permission.request.list()')
+assert(/Array\.isArray\(r\?\.data\)/.test(setupSrc), '待拍板接口兼容 SDK 形状不统一（r?.data ?? r）')
+assert(/const\s+pendingPermissions\s*=\s*ref\(\[\]\)/.test(setupSrc), 'pendingPermissions ref 存在')
+assert(/const\s+ctoPendingCount\s*=\s*computed/.test(setupSrc) && /TOP_ADMIN/.test(setupSrc), 'ctoPendingCount 只统计 TOP_ADMIN 会话的待审批请求')
+assert(/ctoPendingList/.test(setupSrc) && /sessionAgentMap/.test(setupSrc), 'ctoPendingList 由 allSessions 建的 sessionID→agent 映射筛选')
+assert(/await\s+loadPendingPermissions\(\)/.test(setupSrc), 'loadData（10 秒心跳链路）内一并拉取待拍板请求')
+assert(/pendingRequestsOf\(s\.id\)/.test(templateSrc) && /function\s+pendingText\(p\)/.test(setupSrc), '弹窗内待拍板任务项按 sessionID 挂「需拍板」标识与 message/action 文案')
+assert(/function\s+pendingText\(p\)\s*\{[\s\S]*?p\?\.message\s*\|\|\s*p\?\.action/.test(setupSrc), '待拍板文案：有 message 显示 message，否则显示 action')
+// 详细弹窗排序（2026-12-17 验收修正）：待拍板优先 → 执行中 → 其余按 time.updated 倒序
+assert(/const\s+aPending\s*=\s*pendingRequestsOf\(a\.id\)\.length\s*>\s*0/.test(setupSrc) && /const\s+bPending\s*=\s*pendingRequestsOf\(b\.id\)\.length\s*>\s*0/.test(setupSrc), '弹窗排序：待拍板优先（pendingRequestsOf(id) 非空置顶）')
+{
+  const detailStart = setupSrc.indexOf('const detailTasks = computed')
+  const detailEnd = detailStart === -1 ? -1 : setupSrc.indexOf('\n})', detailStart)
+  const detailBody = detailStart === -1 ? '' : setupSrc.slice(detailStart, detailEnd + 3)
+  assert(/if\s*\(aPending !== bPending\)\s*return\s+bPending - aPending/.test(detailBody) && /if\s*\(aRun !== bRun\)\s*return\s+bRun - aRun/.test(detailBody) && /\(b\.time\?\.updated \?\? 0\) - \(a\.time\?\.updated \?\? 0\)/.test(detailBody), '弹窗排序层次：待拍板 → 执行中 → time.updated 倒序')
+}
+assert(/@click\.stop="openSession\(s\)"/.test(templateSrc) && (templateSrc.match(/@click\.stop="openSession\(s\)"/g) || []).length >= 2, '卡内与弹窗任务项点击均为 stopPropagation 只开对话抽屉')
+assert(!/@click="openSession\(s\)"/.test(templateSrc), '弹窗内任务项不再有裸 @click（防冒泡回卡片）')
+assert(/@click\.stop="openDetail\(g\)"/.test(templateSrc), 'CTO 待拍板徽章点击 stopPropagation 直接开详细弹窗')
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）
 // 照抄 scripts/verify-dashboard-sfc.mjs 的实现（属性访问 tail 剥离、对象键名剥离、箭头参数收集）

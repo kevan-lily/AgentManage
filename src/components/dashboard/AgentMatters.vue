@@ -1,19 +1,28 @@
 <!--
-  AgentMatters：首页「员工事项」卡片网格 + hover 浮层下拉任务清单（2026-12-17 从 BriefingCard 拆出，工作台页仍用旧版 BriefingCard）
+  AgentMatters：首页「员工事项」横排卡片 + 卡内任务列表 + 点击详细弹窗（2026-12-17 从 BriefingCard 拆出；同日改版：卡片横排 + 内嵌任务列表替代 hover 浮层，工作台页仍用旧版 BriefingCard）
   - 态势行：任务总数 / 运行中 / 完成 / 失败（失败 > 0 显示红色）
   - 时间范围切换：今日 / 近 7 天（el-radio-group，默认今日）+ 手动刷新
-  - 卡片网格 .matter-grid（flex wrap）：每员工一张 .matter-card-wrap（hover/focus-within 容器）
-    → .matter-card 卡片：AvatarIcon(32, working) + 中文名（title 悬浮英文 id）+ 队长徽章（TOP_ADMIN）+ 岗位 tag
+  - 卡片横排 .matter-grid（flex 不换行，一行等分宽度，容器 overflow-x:auto 兜底）：每员工一张 .matter-card-wrap（flex:1 1 0，min-width 约 220px）
+    → .matter-card 卡片：头部 AvatarIcon(32, working) + 中文名（title 悬浮英文 id）+ 队长徽章（TOP_ADMIN）+ 岗位 tag
       + 状态灯 12px + 状态徽章（工作中=success / 空闲=info）+ 任务数 + 失败红徽章
-    → .matter-dropdown 浮层：绝对定位 top:100% 紧贴卡片底、max-height 320px 内部滚动、z-index 30 盖住下方模块，
-      纯 CSS .matter-card-wrap:hover / :focus-within 显示（无 JS 依赖）；内含该员工会话任务卡，点击开 SessionConversationDrawer
-  - 状态灯判定：isWorkingAgent（全部会话最新 time.updated 距今 < 90 秒 → 工作中绿点呼吸动画，否则灰点）
+      → 卡内任务列表 .matter-task-list（固定高度约 150px 内部滚动）：
+        执行中任务全部（蓝色「执行中」tag + 呼吸点）+ 已完成任务按 time.updated 倒序最近 2 条（沿用 outcomeTag 完成/失败/中断配色）；
+        两类合计为 0 时显示「暂无任务」小字；列表项点击 stopPropagation 只开 SessionConversationDrawer（不触发卡片弹窗）
+    → 点击卡片本体 openDetail 打开 el-dialog 详细任务弹窗（宽 640px）：标题 = 员工中文名 + 岗位 tag + 工作状态；
+      内容 = 该员工 rangeDays 内全部任务（待拍板优先 → 执行中 → 其余按 time.updated 倒序），任务项复用 session-card 结构与 openSession 行为（点击 stopPropagation）
+  - 任务口径：「执行中」= usageStore.activeSessionMap 命中 running，或 无 outcome 且 time.updated 距今 < 90 秒（与 isWorkingAgent 同阈值，取并集）；
+    「已完成」= outcome 有值（succeeded / failed / interrupted）
+  - 排序规则（aggregateByAgent 纯函数，可注入 now）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底
+  - 待拍板链路（仅首席技术官 TOP_ADMIN）：随 10 秒心跳拉取 client.permission.request.list()（兼容 r?.data ?? r），
+    用 allSessions 建 sessionID→agent 映射筛出属于 TOP_ADMIN 会话的待审批请求（ctoPendingList / ctoPendingCount）；
+    CTO 卡片在 N>0 时显示橙色「待拍板 N」徽章 + warning 边框高亮（.needs-confirm），徽章点击 stopPropagation 直接开详细弹窗；
+    弹窗内待拍板任务项附橙色「需拍板」标识与 message/action 文案；接口失败 console.warn 静默降级不影响主列表
   - 数据链（复用既有 store，与旧版 BriefingCard 一致）：
       会话列表 ← opencode store 的 loadProjectSessions（directory 为空 = 全局视角，看全队）
-      运行中   ← usage store 的 activeSessionCount（session.active 现成链路）
+      运行中   ← usage store 的 activeSessionMap（session.active 现成链路）
       岗位描述 ← opencode store 的 loadBuiltinAgents（GET /api/agent 的 description）
   - 聚合纯函数 aggregateByAgent / isWorkingAgent / TOP_ADMIN 从普通 <script> 块独立导出（校验脚本可直接 import）
-  - 10 秒静默心跳 REFRESH_MS=10000 + defineExpose({ refresh }) 供 Dashboard 30 秒刷新定时器调用
+  - 10 秒静默心跳 REFRESH_MS=10000（同时拉待拍板请求）+ defineExpose({ refresh }) 供 Dashboard 30 秒刷新定时器调用
   - 接口数据只经 Vue 插值 {{ }} 渲染，禁用 v-html；深色模式 / prefers-reduced-motion 保留
 -->
 <script>
@@ -37,13 +46,14 @@ function startOfLocalDay(ts) {
  * 按员工（agent）聚合会话列表。
  * @param {Array} sessions session.list 返回的会话数组
  * @param {number} rangeDays 时间范围：1=仅本机时区当日；其余=近 N 天（含今日）
+ * @param {number} now 当前毫秒时间戳（默认 Date.now()，可注入便于校验排序与当日边界）
  * @returns {Array<{agent, count, failed, latestTitle, latestTs, sessions}>}
- *   排序：lizhengkai_skill 置顶，其余按最近活跃倒序（同时间按任务数降序、名字升序）；
+ *   排序（2026-12-17 改版）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底；
  *   组内 sessions 按创建时间倒序；缺 time.created 的会话直接过滤。
  */
-export function aggregateByAgent(sessions, rangeDays) {
+export function aggregateByAgent(sessions, rangeDays, now = Date.now()) {
   const days = Number(rangeDays) > 0 ? Math.floor(Number(rangeDays)) : 1
-  const start = startOfLocalDay(Date.now()) - (days - 1) * 24 * 3600 * 1000
+  const start = startOfLocalDay(now) - (days - 1) * 24 * 3600 * 1000
   const groups = new Map()
   for (const s of sessions || []) {
     const created = s?.time?.created
@@ -65,13 +75,16 @@ export function aggregateByAgent(sessions, rangeDays) {
   const out = [...groups.values()]
   // 组内会话按创建时间倒序（最新在前）
   for (const g of out) g.sessions.sort((a, b) => (b.time?.created ?? 0) - (a.time?.created ?? 0))
-  // 组间排序：最高管理员置顶 → 最近活跃倒序 → 任务数降序 → 名字升序（稳定兜底）
+  // 组间排序（2026-12-17 改版）：TOP_ADMIN 置顶 → 工作中优先 → 任务数降序 → 最近活跃降序 → 名字升序（稳定兜底）
   out.sort((a, b) => {
     const aTop = a.agent === TOP_ADMIN ? 1 : 0
     const bTop = b.agent === TOP_ADMIN ? 1 : 0
     if (aTop !== bTop) return bTop - aTop
-    if (a.latestTs !== b.latestTs) return b.latestTs - a.latestTs
+    const aWorking = isWorkingAgent(a.sessions, now) ? 1 : 0
+    const bWorking = isWorkingAgent(b.sessions, now) ? 1 : 0
+    if (aWorking !== bWorking) return bWorking - aWorking
     if (a.count !== b.count) return b.count - a.count
+    if (a.latestTs !== b.latestTs) return b.latestTs - a.latestTs
     return a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0
   })
   return out
@@ -97,13 +110,14 @@ export function isWorkingAgent(sessions, now = Date.now(), thresholdMs = 90_000)
 
 <script setup>
 // 界面与数据链：rangeDays 切换重新聚合（computed），refresh() 供 Dashboard 定时器与工作台页调用；
-// 组件内另有 REFRESH_MS 10 秒静默心跳跟踪工作状态（用户要求，与 Dashboard 30 秒全家桶刷新并存）
+// 组件内另有 REFRESH_MS 10 秒静默心跳跟踪工作状态 + 待拍板请求（用户要求，与 Dashboard 30 秒全家桶刷新并存）
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { useUsageStore } from '../../stores/usage.js'
 import { matchRole } from '../../constants/agentRoles.js'
 import { FALLBACK_PERSONA_NAMES } from '../../utils/agentfile.js'
+import { getOpencodeClient } from '../../api/client.js'
 import AvatarIcon from '../workbench/AvatarIcon.vue'
 import SessionConversationDrawer from '../workbench/SessionConversationDrawer.vue'
 
@@ -121,6 +135,10 @@ const rangeDays = ref(1) // 1=今日 / 7=近 7 天
 const msgDialog = ref(false) // 会话详情对话框显隐
 const dialogSession = ref(null) // 对话框对应的会话
 const loadError = ref('') // 加载失败提示（失败时展示旧值清空后的空态，不崩溃）
+const tickNow = ref(Date.now()) // 「执行中」90 秒窗口的判定基准：随每轮拉数推进，驱动任务分类 computed 重算
+const pendingPermissions = ref([]) // 待审批权限请求（待拍板提示数据源；接口失败保留旧值静默降级）
+const detailVisible = ref(false) // 员工详细任务弹窗显隐
+const detailAgent = ref('') // 详细任务弹窗对应的员工 id
 
 // 聚合：aggregateByAgent 来自普通 <script> 块（双块合并同一模块作用域，setup 直接可用）
 const grouped = computed(() => aggregateByAgent(allSessions.value, rangeDays.value))
@@ -143,6 +161,109 @@ const stats = computed(() => {
   }
 })
 
+// 单会话「执行中」判定（2026-12-17 口径）：activeSessionMap 命中 running（并集去重优先），
+// 或 无 outcome 且 time.updated 距今 < 90 秒（与 isWorkingAgent 同阈值）
+function isSessionRunning(s, now = tickNow.value) {
+  const active = usageStore.activeSessionMap[s.id]
+  if (active && active.type === 'running') return true
+  if (s.outcome) return false
+  const u = s?.time?.updated
+  return typeof u === 'number' && Number.isFinite(u) && now - u < 90_000
+}
+
+// 状态 tag：执行中 = 蓝色「执行中」（模板配呼吸点）；其余沿用 outcomeTag 配色（完成/失败/中断）；无 outcome 返回 null
+function taskTag(s) {
+  if (isSessionRunning(s)) return { text: '执行中', type: 'primary', running: true }
+  return outcomeTag(s)
+}
+
+// 卡内任务列表口径（2026-12-17）：执行中全部（time.updated 倒序）+ 已完成（outcome 有值）取最近 2 条
+function cardTaskList(g) {
+  const now = tickNow.value
+  const running = []
+  const done = []
+  for (const s of g.sessions || []) {
+    if (isSessionRunning(s, now)) running.push(s)
+    else if (s.outcome) done.push(s)
+  }
+  running.sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
+  done.sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
+  return [...running, ...done.slice(0, 2)]
+}
+
+// 详细弹窗当前员工分组（随 allSessions / rangeDays 实时刷新）
+const detailGroup = computed(() => groupedWithStatus.value.find((g) => g.agent === detailAgent.value) || null)
+
+// 详细弹窗任务列表：该员工 rangeDays 内全部会话，
+// 排序：待拍板优先（该会话有待审批请求）→ 执行中 → 其余按 time.updated 倒序（同层并列按 time.updated 倒序）
+const detailTasks = computed(() => {
+  const now = tickNow.value
+  const list = [...(detailGroup.value?.sessions ?? [])]
+  list.sort((a, b) => {
+    const aPending = pendingRequestsOf(a.id).length > 0 ? 1 : 0
+    const bPending = pendingRequestsOf(b.id).length > 0 ? 1 : 0
+    if (aPending !== bPending) return bPending - aPending
+    const aRun = isSessionRunning(a, now) ? 1 : 0
+    const bRun = isSessionRunning(b, now) ? 1 : 0
+    if (aRun !== bRun) return bRun - aRun
+    return (b.time?.updated ?? 0) - (a.time?.updated ?? 0)
+  })
+  return list
+})
+
+// sessionID → agent 映射（空值归入「未指派」组，与 aggregateByAgent 口径一致）：用于判定待审批请求归属
+const sessionAgentMap = computed(() => {
+  const map = new Map()
+  for (const s of allSessions.value) {
+    if (!s?.id) continue
+    map.set(s.id, typeof s.agent === 'string' && s.agent.trim() !== '' ? s.agent : UNASSIGNED)
+  }
+  return map
+})
+
+// 首席技术官（TOP_ADMIN）会话的待审批请求 = 待拍板列表；本版只做提示，不代批
+const ctoPendingList = computed(() =>
+  pendingPermissions.value.filter((p) => sessionAgentMap.value.get(p.sessionID) === TOP_ADMIN)
+)
+const ctoPendingCount = computed(() => ctoPendingList.value.length)
+
+// sessionID → 待审批请求数组（详细弹窗内按任务项挂「需拍板」标识与文案）
+const pendingBySession = computed(() => {
+  const map = new Map()
+  for (const p of pendingPermissions.value) {
+    if (!p?.sessionID) continue
+    const arr = map.get(p.sessionID) || []
+    arr.push(p)
+    map.set(p.sessionID, arr)
+  }
+  return map
+})
+function pendingRequestsOf(sessionId) {
+  return pendingBySession.value.get(sessionId) || []
+}
+// 待拍板文案：有 message 显示 message，否则显示 action（都缺失兜底「待拍板」）
+function pendingText(p) {
+  return p?.message || p?.action || '待拍板'
+}
+
+// 拉取待审批权限请求（10 秒心跳一并触发）：兼容 SDK 端点形状不统一（r?.data ?? r），
+// 失败仅 console.warn 并保留旧值，静默降级不影响员工事项主列表；内部防重入避免 10 秒重入叠加
+let pendingLoading = false
+async function loadPendingPermissions() {
+  if (pendingLoading) return
+  pendingLoading = true
+  try {
+    const client = await getOpencodeClient()
+    const r = await client.permission.request.list()
+    const list = Array.isArray(r?.data) ? r.data : Array.isArray(r) ? r : []
+    pendingPermissions.value = list
+  } catch (e) {
+    console.warn('[AgentMatters] 待拍板请求拉取失败:', e?.message ?? e)
+  } finally {
+    pendingLoading = false
+  }
+}
+
 // 拉数共用体：全量库通常远小于 200（实测 105），limit 200 一次拿够近 7 天数据。
 // refresh（有声）与 refreshSilent（静默心跳）都走它，失败语义由调用方各自决定
 async function loadData() {
@@ -151,6 +272,9 @@ async function loadData() {
   if (!store.agentsLoaded) await store.loadBuiltinAgents()
   // 运行中计数：内部有防重入与异常吞并，不阻塞主列表
   usageStore.loadActiveSessions()
+  // 判定基准推进 + 待拍板请求（内部吞异常，不拖垮主列表）
+  tickNow.value = Date.now()
+  await loadPendingPermissions()
 }
 
 // 对外刷新：Dashboard 刷新定时器（30 秒全家桶）与工作台页均调它；失败置 loadError 并清空列表（空态兜底）
@@ -195,10 +319,16 @@ onBeforeUnmount(() => {
 // 对外暴露 refresh：Dashboard 刷新定时器（briefingCardRef.value?.refresh()）与工作台页调用
 defineExpose({ refresh })
 
-// 点击任务卡打开会话详情对话框
+// 点击任务项打开会话详情对话框
 function openSession(s) {
   dialogSession.value = s
   msgDialog.value = true
+}
+
+// 点击卡片/待拍板徽章打开员工详细任务弹窗
+function openDetail(g) {
+  detailAgent.value = g.agent
+  detailVisible.value = true
 }
 
 // 岗位匹配：session.agent 存的是 agent id，到 GET /api/agent 列表找 description 再过 matchRole
@@ -327,65 +457,130 @@ function outcomeTag(s) {
         </div>
       </div>
 
-      <!-- 员工事项卡片网格：hover / focus-within 自动浮出该员工任务清单（纯 CSS，无点击展开） -->
+      <!-- 员工事项横排卡片：flex 不换行一行等分（容器横向滚动兜底），点击卡片本体打开详细任务弹窗 -->
       <div class="matter-grid">
         <div
           v-for="g in groupedWithStatus"
           :key="g.agent"
           class="matter-card-wrap"
-          tabindex="0"
+          :class="{ 'needs-confirm': g.agent === TOP_ADMIN && ctoPendingCount > 0 }"
+          @click="openDetail(g)"
         >
           <div class="matter-card">
-            <AvatarIcon :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="32" :working="g.working" />
-            <div class="matter-info">
-              <div class="matter-name-row">
-                <!-- 中文名优先：映射有人格名显示中文人名，title 悬浮保留英文 id 便于对照 -->
-                <span class="agent-name" :title="g.agent">{{ personaNameOf(g.agent) || g.agent }}</span>
-                <!-- 队长徽章：复用普通 script 块导出常量 TOP_ADMIN -->
-                <el-tag v-if="g.agent === TOP_ADMIN" size="small" type="warning">队长</el-tag>
-              </div>
-              <div class="matter-meta">
-                <el-tag size="small" type="info">{{ roleNameOf(g.agent) }}</el-tag>
-                <span class="status-dot" :class="g.working ? 'working' : 'idle'" :title="g.working ? '工作中' : '空闲'" />
-                <el-tag size="small" :type="g.working ? 'success' : 'info'" class="status-tag">
-                  {{ g.working ? '工作中' : '空闲' }}
-                </el-tag>
-              </div>
-            </div>
-            <div class="matter-count">
-              <span class="agent-count">{{ g.count }} 个任务</span>
-              <el-tag v-if="g.failed > 0" size="small" type="danger">失败 {{ g.failed }}</el-tag>
-            </div>
-          </div>
-          <!-- hover 浮层：任务清单（复用 session-card 视觉，点击开对话抽屉） -->
-          <div class="matter-dropdown">
-            <div
-              v-for="s in g.sessions"
-              :key="s.id"
-              class="session-card"
-              title="点击查看对话上下文"
-              @click="openSession(s)"
-            >
-              <div class="session-header">
-                <span class="session-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
-                <div class="session-time">
-                  <el-icon><Clock /></el-icon>
-                  {{ formatTime(s.time?.created) }}
+            <div class="matter-card-head">
+              <AvatarIcon :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="32" :working="g.working" />
+              <div class="matter-info">
+                <div class="matter-name-row">
+                  <!-- 中文名优先：映射有人格名显示中文人名，title 悬浮保留英文 id 便于对照 -->
+                  <span class="agent-name" :title="g.agent">{{ personaNameOf(g.agent) || g.agent }}</span>
+                  <!-- 队长徽章：复用普通 script 块导出常量 TOP_ADMIN -->
+                  <el-tag v-if="g.agent === TOP_ADMIN" size="small" type="warning">队长</el-tag>
+                </div>
+                <div class="matter-meta">
+                  <el-tag size="small" type="info">{{ roleNameOf(g.agent) }}</el-tag>
+                  <span class="status-dot" :class="g.working ? 'working' : 'idle'" :title="g.working ? '工作中' : '空闲'" />
+                  <el-tag size="small" :type="g.working ? 'success' : 'info'" class="status-tag">
+                    {{ g.working ? '工作中' : '空闲' }}
+                  </el-tag>
                 </div>
               </div>
-              <div class="session-footer">
-                <el-tag v-if="outcomeTag(s)" size="small" :type="outcomeTag(s).type">{{ outcomeTag(s).text }}</el-tag>
-                <el-tag v-if="modelName(s.model)" size="small">{{ modelName(s.model) }}</el-tag>
-                <span v-if="tokenSummary(s)" class="session-tokens">{{ tokenSummary(s) }}</span>
-                <span v-if="typeof s.cost === 'number' && s.cost > 0" class="session-cost">
-                  ${{ s.cost.toFixed(4) }}
-                </span>
+              <div class="matter-count">
+                <span class="agent-count">{{ g.count }} 个任务</span>
+                <el-tag v-if="g.failed > 0" size="small" type="danger">失败 {{ g.failed }}</el-tag>
               </div>
+            </div>
+            <!-- CTO 待拍板徽章：点击 stopPropagation 直接打开首席技术官详细任务弹窗 -->
+            <el-tag
+              v-if="g.agent === TOP_ADMIN && ctoPendingCount > 0"
+              size="small"
+              type="warning"
+              class="pending-badge"
+              @click.stop="openDetail(g)"
+            >
+              待拍板 {{ ctoPendingCount }}
+            </el-tag>
+            <!-- 卡内任务列表：执行中全部 + 已完成最近 2 条（固定高度内部滚动）；点击任务项只开对话抽屉 -->
+            <div class="matter-task-list">
+              <template v-if="cardTaskList(g).length > 0">
+                <div
+                  v-for="s in cardTaskList(g)"
+                  :key="s.id"
+                  class="matter-task-item"
+                  title="点击查看对话上下文"
+                  @click.stop="openSession(s)"
+                >
+                  <span class="matter-task-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
+                  <el-tag
+                    v-if="taskTag(s)"
+                    size="small"
+                    :type="taskTag(s).type"
+                    class="matter-task-tag"
+                    :class="{ running: taskTag(s).running }"
+                  >
+                    <span v-if="taskTag(s).running" class="task-dot" />
+                    {{ taskTag(s).text }}
+                  </el-tag>
+                </div>
+              </template>
+              <div v-else class="matter-task-empty">暂无任务</div>
             </div>
           </div>
         </div>
       </div>
     </template>
+
+    <!-- 员工详细任务弹窗（点击卡片打开）：标题 = 中文名 + 岗位 tag + 工作状态；
+         内容 = 该员工全部任务（待拍板优先 → 执行中 → 其余按 time.updated 倒序），待拍板任务带橙色「需拍板」标识 -->
+    <el-dialog v-model="detailVisible" width="640px" append-to-body>
+      <template #title>
+        <div class="detail-title">
+          <span class="detail-name" :title="detailAgent">{{ personaNameOf(detailAgent) || detailAgent }}</span>
+          <el-tag size="small" type="info">{{ roleNameOf(detailAgent) }}</el-tag>
+          <span class="status-dot" :class="detailGroup?.working ? 'working' : 'idle'" />
+          <el-tag size="small" :type="detailGroup?.working ? 'success' : 'info'">
+            {{ detailGroup?.working ? '工作中' : '空闲' }}
+          </el-tag>
+        </div>
+      </template>
+      <div class="detail-body">
+        <el-empty v-if="detailTasks.length === 0" description="暂无任务" :image-size="60" />
+        <template v-else>
+          <div
+            v-for="s in detailTasks"
+            :key="s.id"
+            class="session-card detail-task"
+            title="点击查看对话上下文"
+            @click.stop="openSession(s)"
+          >
+            <div class="session-header">
+              <span class="session-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
+              <div class="session-time">
+                <el-icon><Clock /></el-icon>
+                {{ formatTime(s.time?.created) }}
+              </div>
+            </div>
+            <!-- 待拍板任务：橙色「需拍板」标识 + message/action 文案 -->
+            <div v-if="pendingRequestsOf(s.id).length > 0" class="pending-info">
+              <el-tag size="small" type="warning">需拍板</el-tag>
+              <span v-for="p in pendingRequestsOf(s.id)" :key="p.id || pendingText(p)" class="pending-text">
+                {{ pendingText(p) }}
+              </span>
+            </div>
+            <div class="session-footer">
+              <el-tag v-if="taskTag(s)" size="small" :type="taskTag(s).type" :class="{ running: taskTag(s).running }">
+                <span v-if="taskTag(s).running" class="task-dot" />
+                {{ taskTag(s).text }}
+              </el-tag>
+              <el-tag v-if="modelName(s.model)" size="small">{{ modelName(s.model) }}</el-tag>
+              <span v-if="tokenSummary(s)" class="session-tokens">{{ tokenSummary(s) }}</span>
+              <span v-if="typeof s.cost === 'number' && s.cost > 0" class="session-cost">
+                ${{ s.cost.toFixed(4) }}
+              </span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </el-dialog>
 
     <!-- 会话详情抽屉（工作台已验证组件：markdown+mermaid 渲染、10 秒自动刷新、续聊输入、可点选项）。
          leaderName/leaderAgentId 不传：事项会话对象无队长映射，Drawer 内 alignSessionAgent 拿到空串直接跳过，
@@ -401,7 +596,7 @@ function outcomeTag(s) {
 </template>
 
 <style scoped>
-/* 外层容器：不设 overflow:hidden（否则裁掉 hover 浮层）；圆角与边框由外层承担 */
+/* 外层容器：圆角与边框由外层承担（不设 overflow:hidden，横向滚动由 .matter-grid 自己承担） */
 .matter-card-root {
   background: #fff;
   border-radius: 12px;
@@ -468,34 +663,49 @@ function outcomeTag(s) {
   margin-top: 2px;
 }
 
-/* 员工事项卡片网格：flex wrap 自然排布（不再有 60vh 整体限高） */
+/* 员工事项卡片：一行横排不换行，每卡 flex:1 1 0 等分 + min-width 兜底，容器横向滚动（2026-12-17 改版） */
 .matter-grid {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 12px;
   padding: 14px 20px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #c7cdd6 transparent;
 }
-/* 卡片包裹层：position:relative 作为浮层定位锚点；tabindex=0 供键盘 focus-within 打开 */
+/* 卡片包裹层：flex 等分宽度 + 最小宽度；点击卡片本体打开详细任务弹窗 */
 .matter-card-wrap {
   position: relative;
-  width: 240px;
+  flex: 1 1 0;
+  min-width: 220px;
   max-width: 100%;
   outline: none;
+  cursor: pointer;
 }
 .matter-card {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   padding: 10px 12px;
   background: #fff;
   border: 1px solid #e5e7eb;
   border-radius: 12px;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
-.matter-card-wrap:hover .matter-card,
-.matter-card-wrap:focus-within .matter-card {
+.matter-card-wrap:hover .matter-card {
   border-color: #3b82f6;
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
+}
+/* 首席技术官有待拍板事项：warning 边框高亮（写在 hover 之后，保证橙色不被 hover 蓝色覆盖） */
+.matter-card-wrap.needs-confirm .matter-card {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.16);
+}
+.matter-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .matter-info {
   display: flex;
@@ -542,31 +752,64 @@ function outcomeTag(s) {
   flex-shrink: 0;
 }
 
-/* hover 浮层：绝对定位 top:100% 紧贴卡片底（无间隙不丢 hover）、内部滚动、z-index 30 盖住下方模块 */
-.matter-dropdown {
-  display: none;
-  position: absolute;
-  top: 100%;
-  left: 0;
-  width: 380px;
-  max-width: min(380px, 80vw);
-  max-height: 320px;
+/* CTO 待拍板徽章（卡片内独立一行） */
+.pending-badge {
+  align-self: flex-start;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+/* 卡内任务列表：固定高度约 150px 内部滚动（2026-12-17 改版：替代 hover 浮层） */
+.matter-task-list {
+  height: 150px;
   overflow-y: auto;
-  padding: 8px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-  z-index: 30;
+  padding-top: 6px;
+  border-top: 1px solid #f3f4f6;
   scrollbar-width: thin;
   scrollbar-color: #c7cdd6 transparent;
 }
-.matter-card-wrap:hover .matter-dropdown,
-.matter-card-wrap:focus-within .matter-dropdown {
-  display: block;
+.matter-task-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s;
 }
-.matter-dropdown .session-card + .session-card {
-  margin-top: 8px;
+.matter-task-item:hover {
+  background: #f3f4f6;
+}
+.matter-task-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.matter-task-tag {
+  flex-shrink: 0;
+}
+.matter-task-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 130px;
+  font-size: 12px;
+  color: #9ca3af;
+}
+/* 执行中 tag 内的呼吸点（沿用 status-dot working 的 dot-pulse 呼吸动画思路） */
+.task-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #2563eb;
+  vertical-align: middle;
+  animation: dot-pulse 2s infinite;
 }
 
 /* 状态灯：working=绿点呼吸（工作中）/ idle=灰点（空闲），12px */
@@ -599,7 +842,45 @@ function outcomeTag(s) {
   .status-dot.working {
     animation: none;
   }
+  .task-dot {
+    animation: none;
+  }
 }
+
+/* 详细任务弹窗（点击卡片打开） */
+.detail-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.detail-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #c7cdd6 transparent;
+}
+/* 待拍板任务项：橙色「需拍板」标识 + message/action 文案 */
+.pending-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+.pending-text {
+  font-size: 12px;
+  color: #b45309;
+  word-break: break-all;
+}
+
 .session-card {
   background: #fff;
   border-radius: 12px;
@@ -674,12 +955,18 @@ function outcomeTag(s) {
     background: #111827;
     border-color: #374151;
   }
-  .matter-dropdown {
-    background: #111827;
-    border-color: #374151;
+  .matter-task-list {
+    border-top-color: #374151;
+  }
+  .matter-task-title {
+    color: #e5e7eb;
+  }
+  .matter-task-item:hover {
+    background: #1f2937;
   }
   .matter-grid,
-  .matter-dropdown {
+  .matter-task-list,
+  .detail-body {
     scrollbar-color: #4b5563 transparent;
   }
   .agent-name {
@@ -691,6 +978,12 @@ function outcomeTag(s) {
   }
   .session-title {
     color: #e5e7eb;
+  }
+  .detail-name {
+    color: #e5e7eb;
+  }
+  .pending-text {
+    color: #fbbf24;
   }
 }
 </style>
