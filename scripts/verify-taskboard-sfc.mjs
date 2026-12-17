@@ -1,30 +1,50 @@
 // TaskBoard 拖拽任务栏验证：照抄 scripts/verify-agentboard-sfc.mjs（compiler-sfc 解析 + 临时 mjs 动态导入纯函数）
-// 断言八类契约：
-//   1. TaskBoard.vue / TaskCard.vue 两组件文件存在 + parse / compileScript / compileTemplate 零错误（两个 compileScript 都过）
-//   2. TaskCard 普通 <script> 块导出 addMember / buildTaskMd 纯函数，行为断言：
+// 断言十五类契约：
+//   1. TaskBoard.vue / TaskCard.vue / TaskCardEditor.vue 三组件文件存在 + parse / compileScript / compileTemplate 零错误
+//   2. TaskCard 普通 <script> 块导出 addMember / buildTaskMd / formatSize / buildTaskInput / relativeTime 纯函数，行为断言：
 //      addMember 新增成功（新数组含 name、error 空串）、重复返回 error 非空且 members 不变（引用级）；
 //      buildTaskMd 无队长抛「请先设置队长」、产出含「队长」「队员」「任务描述」「执行建议」四段、
 //      段间以空行分隔（照设计文档 5.4 模板）、
 //      队员职责行数等于队员数、未设岗队员用通用文案、设岗队员输出岗位 duty、最高管理员括号注明
 //   3. 纯函数依赖纪律：普通块 import 仅限 agentRoles.js 与 AvatarIcon.vue（白名单）；
 //      crownVisible 保持单一事实源（验证端从 AvatarIcon.vue 提取注入，不在 TaskCard 复制实现）
-//   4. 拖拽链路：TaskCard 槽位区 @dragover.prevent 高亮 + @drop 读 dataTransfer.getData('text/agent-name')；
-//      上游 AgentEditor 卡片 draggable="true" + dragstart setData('text/agent-name')——两端 dataTransfer 类型一致
-//   5. 导出任务单：模板含「导出任务单」按钮，setup 走 Blob 下载 + navigator.clipboard 双通道，
-//      无队长拦截（leader 为空时先报「请先设置队长」，不调 buildTaskMd 不产文件）
-//   6. 队长转移：点击队员行换 leader 且校验目标仍在 members 内；首位入队者默认队长
+//   4. 拖拽链路（2026-12-16 三轮改版）：TaskCard 摘要卡整卡 @dragover.prevent 高亮 + @drop 读
+//      dataTransfer.getData('text/agent-name')；上游 AgentEditor 卡片 draggable="true" + dragstart
+//      setData('text/agent-name')——两端 dataTransfer 类型一致
+//   5. 导出任务单（编辑抽屉 TaskCardEditor 内）：模板含「导出任务单」按钮，setup 走 Blob 下载 +
+//      navigator.clipboard 双通道，无队长拦截（leader 为空时先报「请先设置队长」，不调 buildTaskMd 不产文件）
+//   6. 队长转移：点击队员行换 leader 且校验目标仍在 members 内；首位入队者默认队长（摘要卡 drop 端）
 //   7. 持久化链路：TaskBoard setup 调 store.loadTaskboard / saveTaskboard / removeTaskboard 且挂载即拉取；
-//      TaskCard 删除走 ElMessageBox.confirm 二次确认；TaskBoard 删除失败 catch 后 toast 含原因（remove 非幂等）
-//   8. 空态与新建：TaskBoard 模板含空态文案「拖一个 agent 开始组队」与「新建任务卡」按钮，新卡默认标题「新任务」；
-//      占位卡 key 用稳定本地 uid（unsaved-${card.uid}），不得依赖列表索引（unsaved-${idx}）——
-//      列表长度变化时索引后移会使 key 变更、组件销毁重建、未保存草稿丢失
+//      编辑器删除走 ElMessageBox.confirm 二次确认；TaskBoard 删除失败 catch 后 toast 含原因（remove 非幂等）
+//   8. 空态与新建（三轮改版）：TaskBoard 模板含空态文案「拖一个 agent 开始组队」与「新建任务卡」按钮；
+//      点新建直接打开空表单抽屉（默认标题「新任务」，不再插本地占位卡，unsavedCards 机制移除）；
+//      列表按 createdAt 倒序，保存成功后新卡出现在顶部
 //   9. 发起会话面板（Task 4）：setup 调 gitBranches 读分支且模板含分支信息区；发起成功不再 router.push
-//      跳项目页（改 toast + 会话抽屉占位；Task 5 起跳转封堵断言放宽为 router.push/replace 与
-//      /project/detail 的正则组合，防 router.replace 或单参写法绕过精确匹配）；sessions 落卡合并既有
-//      props.card.sessions 全量列表且 leaderName 取面板选定队长；分支读取失败降级灰字「分支信息不可用」
-//      不阻塞发起；面板含任务单预览折叠（el-collapse）与队员阵容只读区
+//      跳项目页（改 toast + 会话抽屉占位）；sessions 落卡合并既有 props.card.sessions 全量列表且
+//      leaderName 取面板选定队长；分支读取失败降级灰字「分支信息不可用」不阻塞发起；
+//      面板含任务单预览折叠（el-collapse）与队员阵容只读区
 //  10. 会话记录行 + 会话抽屉（Task 5）：模板 v-for card.sessions 渲染会话行（点击 openConversation 开抽屉）、
-//      真组件 SessionConversationDrawer 挂载且绑定 sessionID/sessionTitle/directory/leaderName 四 props
+//      真组件 SessionConversationDrawer 挂载且绑定 sessionID/sessionTitle/directory/leaderName 四 props、
+//      append-to-body 透传（编辑抽屉内嵌套层级正确，组件本体不改）
+//  11. 描述区 Markdown（2026-12-15）：descMode 默认 preview、预览走 marked(breaks+gfm)、编辑态 8 行 textarea、
+//      工具栏八项语法在光标处插入、大编辑弹窗宽 min(1100px,92vw) + 左写右预览 + 草稿独立 + 确定回写
+//  12. 附件与队员网格（2026-12-15）：buildTaskMd 有附件插「## 附件」段（无附件不出现）、formatSize 人读大小、
+//      5MiB 前端拦截、复用 utils/base64.js、串行上传（无 Promise.all）、draftAttachments 草稿与 watch、
+//      buildInput 带 attachments、删除先改草稿再 best-effort 清目录、下载 base64→Blob；
+//      队员槽位 grid repeat(auto-fill,minmax(84px,1fr))、tile 挂 avatar-hover-host + AvatarIcon size 44、
+//      队长 is-leader + 👑、× 移出 @click.stop、点击 tile 仍 onPromote；client.js 三个附件门面方法
+//  13. 附件清盘时机（验收缺陷修复）：TaskBoard 保存成功后按差集清盘
+//  14. 摘要卡 + 编辑抽屉（2026-12-16 三轮返工）：TaskCard 单行摘要（队长头像 24/标题/岗位徽章/队员重叠头像/
+//      附件会话徽章/最近活动时间）整卡点击 emit open、drop 入队走 buildTaskInput；TaskBoard 单一 el-drawer
+//      挂 TaskCardEditor（editingCard 浅拷贝快照驱动、:key 按卡 id 防切卡串草稿、destroy-on-close）；
+//      保存成功新建关抽屉、更新刷新快照，删除成功关抽屉；board-list 单列 flex 撤销双列 grid、不做内部滚动
+//  15. 新建放置位（2026-12-16 缺陷修复）：列表顶部常驻「＋ 新建任务卡」虚线放置位（board-list 内第一项），
+//      点击仍 onCreate 开完整表单抽屉、拖 agent 落上 onNewCardDrop 直接建卡（读 text/agent-name 空名静默、
+//      复用 onSaveCard 新建分支 toast「任务卡已创建」）；TaskBoard 普通块导出 buildNewTaskDropInput：
+//      topAdmin 带队 / 队长即拖入者去重 / 无 topAdmin 拖入者自任 三场景，队员经 TaskCard addMember 逐个加入；
+//      契约修正（2026-12-16 线上缺陷）：新建入参不含 id 字段——JSON 序列化丢弃 undefined，服务端
+//      saveTaskCard 的 !== undefined 判定走创建分支；此前显式补 id:null 被误判为更新分支，按 null
+//      查卡抛「任务卡不存在: null」（17:57 两次 taskboard.save 服务端日志实锤）
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -36,6 +56,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const boardPath = join(root, 'src/components/workbench/TaskBoard.vue')
 const cardPath = join(root, 'src/components/workbench/TaskCard.vue')
+const editorCardPath = join(root, 'src/components/workbench/TaskCardEditor.vue')
 const editorPath = join(root, 'src/components/config/AgentEditor.vue')
 const rolesPath = join(root, 'src/constants/agentRoles.js')
 const avatarPath = join(root, 'src/components/workbench/AvatarIcon.vue')
@@ -44,7 +65,7 @@ let failed = 0
 const fail = (msg) => { failed++; console.log('FAIL ' + msg) }
 const pass = (msg) => console.log('PASS ' + msg)
 
-// ---------- 1. 两组件文件存在 + 编译零错误 ----------
+// ---------- 1. 三组件文件存在 + 编译零错误 ----------
 function compileCheck(path, label) {
   let source
   try {
@@ -83,10 +104,22 @@ function compileCheck(path, label) {
 
 const board = compileCheck(boardPath, 'TaskBoard.vue')
 const card = compileCheck(cardPath, 'TaskCard.vue')
-if (!board || !card) {
+const editorCard = compileCheck(editorCardPath, 'TaskCardEditor.vue')
+if (!board || !card || !editorCard) {
   console.log(`\n${failed + 1} 项失败（组件缺失，先实现再验证）`)
   process.exit(1)
 }
+
+// 拼接源（2026-12-16 三轮改版）：TaskCard.vue 是摘要卡（drop 入队 + emit open/save），
+// 完整编辑表单迁到 TaskCardEditor.vue——编辑类断言（导出/发起面板/会话/描述/附件/队员 tile）
+// 针对「摘要卡 + 编辑器」拼接源执行，功能迁移不丢断言；纯函数块仍在 TaskCard.vue 普通块（见块 2）
+const cardTplSummary = card.descriptor.template?.content ?? ''
+const cardSetupSummary = card.descriptor.scriptSetup?.content ?? ''
+const cardTplEditor = editorCard.descriptor.template?.content ?? ''
+const cardSetupEditor = editorCard.descriptor.scriptSetup?.content ?? ''
+const stylesSummary = (card.descriptor.styles ?? []).map((s) => s.content).join('\n')
+const cardTpl = cardTplSummary + '\n' + cardTplEditor
+const cardSetup = cardSetupSummary + '\n' + cardSetupEditor
 
 // ---------- 2. 纯函数行为：addMember / buildTaskMd ----------
 const plainScript = card.descriptor.script?.content ?? ''
@@ -169,6 +202,29 @@ if (mod) {
     } else {
       fail(`addMember 顺序错误：${JSON.stringify(r3.members)}`)
     }
+  }
+
+  // --- toggleMember（2026-12-17 抽屉内候选网格切换队员）---
+  const toggle = mod.toggleMember
+  if (typeof toggle === 'function') {
+    const t1 = toggle(['a'], '', 'b')
+    if (!t1.error && t1.members.join(',') === 'a,b' && t1.leader === '') pass('toggleMember 未入队→加入：尾部追加、error 空串、leader 不变')
+    else fail(`toggleMember 加入失败：${JSON.stringify(t1)}`)
+    const t2 = toggle(['a'], 'a', 'a')
+    if (!t2.error && t2.members.length === 0 && t2.leader === '') pass('toggleMember 移出队长且队伍清空：members 置空、leader 置空')
+    else fail(`toggleMember 清空场景失败：${JSON.stringify(t2)}`)
+    const t3 = toggle(['a', 'b'], 'a', 'b')
+    if (!t3.error && t3.members.join(',') === 'a' && t3.leader === 'a') pass('toggleMember 移出普通队员：leader 不变')
+    else fail(`toggleMember 移出普通队员失败：${JSON.stringify(t3)}`)
+    const t4 = toggle(['a', 'b', 'c'], 'b', 'b')
+    if (!t4.error && t4.members.join(',') === 'a,c' && t4.leader === 'a') pass('toggleMember 移出队长：顺位给剩余首位')
+    else fail(`toggleMember 队长顺位失败：${JSON.stringify(t4)}`)
+    const t5 = toggle('not-array', '', 'x')
+    const t6 = toggle(['a'], '', '')
+    if (t5.error && Array.isArray(t5.members) && t6.error) pass('toggleMember 非法参数：members 非数组 / name 空串均 error 拦截不抛异常')
+    else fail(`toggleMember 非法参数拦截失败：t5=${JSON.stringify(t5)} t6=${JSON.stringify(t6)}`)
+  } else {
+    fail('toggleMember 不是函数（未从 TaskCard 普通块导出，候选网格切换无法直测）')
   }
 
   // --- buildTaskMd ---
@@ -260,19 +316,92 @@ if (mod) {
     } else {
       fail('buildTaskMd 缺 agentDescriptions 时兜底失败')
     }
+
+    // --- buildTaskMd 附件段（设计文档 2.2）：有附件在任务描述段之后插「## 附件」，无附件不出现 ---
+    const withAtt = build({
+      ...cardData,
+      attachments: [
+        { id: 'a1', name: '需求文档.md', size: 2048, mime: 'text/markdown', createdAt: 1 },
+        { id: 'a2', name: '截图.png', size: 5 * 1024 * 1024, mime: 'image/png', createdAt: 2 }
+      ]
+    })
+    const attLines = withAtt.split('\n')
+    const attIdx = attLines.indexOf('## 附件')
+    if (attIdx !== -1) pass('buildTaskMd 有附件时产出「## 附件」段')
+    else fail('buildTaskMd 有附件时缺「## 附件」段')
+    if (attIdx > attLines.indexOf('## 任务描述') && attIdx < attLines.indexOf('## 执行建议')) {
+      pass('「## 附件」段位置在任务描述段之后、执行建议段之前')
+    } else {
+      fail('「## 附件」段位置不对（须在任务描述段之后、执行建议段之前）')
+    }
+    if (attLines[attIdx + 1] === '' && withAtt.includes('- 需求文档.md（2.0 KB）') && withAtt.includes('- 截图.png（5.0 MB）')) {
+      pass('「## 附件」段标题后空行 + 每行「- 文件名（人读大小）」')
+    } else {
+      fail('「## 附件」段结构不对（须空行后每行「- 文件名（大小）」）')
+    }
+    const noAtt = build({ ...cardData, attachments: [] })
+    if (!noAtt.includes('## 附件')) pass('buildTaskMd 无附件时不出现「## 附件」段（旧结构不变）')
+    else fail('buildTaskMd 无附件时仍产出「## 附件」段')
+    // 附件段标题前空行：与前一段（任务描述内容）分隔
+    if (attLines[attIdx - 1] === '') pass('「## 附件」段标题前有空行（段间空行分隔）')
+    else fail('「## 附件」段标题前缺空行')
+
+    // --- 附件段可寻址（队长裁决 4）：首行给根目录，逐行给「文件名（大小）：根目录/<附件 id>/」 ---
+    const ATT_ROOT = '~/.config/opencode/amui/taskboard/attachments/'
+    const dirLine = `附件目录：${ATT_ROOT}（每个附件一个子目录，目录名为附件 id）`
+    const dirIdx = attLines.indexOf(dirLine)
+    if (dirIdx !== -1) pass('附件段含目录说明行（附件目录 + 一附件一子目录约定）')
+    else fail('附件段缺目录说明行（agent 拿到任务单找不到附件文件）')
+    if (attIdx !== -1 && dirIdx === attIdx + 2 && attLines[attIdx + 1] === '') {
+      pass('目录说明行紧跟「## 附件」标题（中间一个空行），且只出现一次')
+    } else {
+      fail(`目录说明行位置不对（期望在标题后第 2 行，实际 attIdx=${attIdx} dirIdx=${dirIdx}）`)
+    }
+    if ((withAtt.match(/附件目录：/g) || []).length === 1) pass('「附件目录：」全篇只出现一次（不逐行重复根目录说明）')
+    else fail(`「附件目录：」出现 ${(withAtt.match(/附件目录：/g) || []).length} 次（目录行只许出现一次）`)
+    const attListLines = attLines.filter((l) => l.startsWith('- ') && l.includes(ATT_ROOT))
+    if (attListLines.length === 2) pass('每个附件一行列表项（2 个附件 → 2 行）')
+    else fail(`附件列表行数 ${attListLines.length} ≠ 附件数 2`)
+    const expectEnd = [
+      `- 需求文档.md（2.0 KB）：${ATT_ROOT}a1/`,
+      `- 截图.png（5.0 MB）：${ATT_ROOT}a2/`
+    ]
+    const badEnd = expectEnd.filter((line) => !attLines.includes(line))
+    if (badEnd.length === 0) pass('每行以「：根目录/<附件 id>/」结尾（给到该附件的子目录，不给文件全路径）')
+    else fail('附件列表行缺 id 子目录：' + badEnd.join(' | '))
+    const firstListIdx = attLines.findIndex((l) => l.startsWith('- ') && l.includes(ATT_ROOT))
+    if (dirIdx !== -1 && firstListIdx > dirIdx) pass('目录说明行在附件列表行之前')
+    else fail(`目录说明行未在附件列表之前（dirIdx=${dirIdx}，首个列表行=${firstListIdx}）`)
+    if (!noAtt.includes('附件目录：')) pass('buildTaskMd 无附件时不出现目录说明行（整段不出现）')
+    else fail('buildTaskMd 无附件时仍产出目录说明行')
+
+    // --- formatSize 人读大小（导出纯函数） ---
+    const size = mod.formatSize
+    if (typeof size !== 'function') {
+      fail('formatSize 不是函数（未从普通块导出）')
+    } else {
+      const sizeCases = [
+        [0, '0 B'],
+        [512, '512 B'],
+        [2048, '2.0 KB'],
+        [1024 * 1024, '1.0 MB'],
+        [5 * 1024 * 1024, '5.0 MB']
+      ]
+      const bad = sizeCases.filter(([input, expect]) => size(input) !== expect)
+      if (bad.length === 0) pass('formatSize 按 B / KB / MB 输出人读大小（含 5MiB 边界）')
+      else fail('formatSize 输出不符：' + bad.map(([i, e]) => `${i}→期望 ${e} 实际 ${size(i)}`).join('；'))
+    }
   }
 }
 
-// ---------- 4. 拖拽链路：槽位区 dragover/drop + 两端 dataTransfer 类型一致 ----------
-const cardTpl = card.descriptor.template?.content ?? ''
-const cardSetup = card.descriptor.scriptSetup?.content ?? ''
-if (/@dragover\.prevent/.test(cardTpl)) pass('TaskCard 槽位区含 @dragover.prevent（阻止默认以允许 drop）')
-else fail('TaskCard 槽位区缺 @dragover.prevent')
-if (/@drop=|@drop\b/.test(cardTpl)) pass('TaskCard 槽位区含 @drop 事件')
-else fail('TaskCard 槽位区缺 @drop 事件')
-if (/is-dragover|dragging|drag-over/.test(cardTpl + cardSetup)) pass('TaskCard 槽位区含拖拽高亮样式切换（虚线框/变色）')
-else fail('TaskCard 槽位区缺拖拽高亮态')
-if (/getData\(\s*['"]text\/agent-name['"]\s*\)/.test(cardSetup)) pass("TaskCard drop 读 dataTransfer.getData('text/agent-name')")
+// ---------- 4. 拖拽链路：摘要卡整卡 dragover/drop（2026-12-16 三轮改版：摘要卡即放置目标）+ 两端 dataTransfer 类型一致 ----------
+if (/@dragover\.prevent/.test(cardTplSummary)) pass('TaskCard 摘要卡含 @dragover.prevent（阻止默认以允许 drop，整卡接收）')
+else fail('TaskCard 摘要卡缺 @dragover.prevent')
+if (/@drop=|@drop\b/.test(cardTplSummary)) pass('TaskCard 摘要卡含 @drop 事件（整卡接收）')
+else fail('TaskCard 摘要卡缺 @drop 事件')
+if (/is-dragover|dragging|drag-over/.test(cardTplSummary + cardSetupSummary)) pass('TaskCard 摘要卡含拖拽高亮样式切换（虚线框/变色）')
+else fail('TaskCard 摘要卡缺拖拽高亮态')
+if (/getData\(\s*['"]text\/agent-name['"]\s*\)/.test(cardSetupSummary)) pass("TaskCard drop 读 dataTransfer.getData('text/agent-name')")
 else fail("TaskCard drop 未读 dataTransfer('text/agent-name')")
 
 const editorSource = readFileSync(editorPath, 'utf-8')
@@ -330,6 +459,11 @@ if (/TaskCard\b/.test(boardSetup) && /import\s+TaskCard\s+from\s+'\.\/TaskCard\.
 } else {
   fail('TaskBoard 未引用 TaskCard 组件')
 }
+if (/import\s+TaskCardEditor\s+from\s+'\.\/TaskCardEditor\.vue'/.test(boardSetup)) {
+  pass('TaskBoard 引入 TaskCardEditor（编辑抽屉内容组件，2026-12-16 三轮拆分）')
+} else {
+  fail('TaskBoard 未引入 TaskCardEditor（编辑表单组件缺失）')
+}
 
 // ---------- 8. 空态与新建 ----------
 if (boardTpl.includes('拖一个 agent 开始组队')) pass('空态文案「拖一个 agent 开始组队」')
@@ -341,14 +475,14 @@ else fail('新建卡缺默认标题「新任务」')
 if (/保存时|title.*非空|请输入任务标题/.test(cardSetup)) pass('保存校验 title 非空')
 else fail('保存缺 title 非空校验')
 
-// 占位卡 key 稳定 uid：key 用 unsaved-${card.uid}（onCreate 生成递增本地 uid），
-// 不得用列表索引 unsaved-${idx}——store.taskCards 长度变化时索引后移、key 变更导致组件销毁重建草稿丢失
-if (/unsaved-\$\{card\.uid\}/.test(boardTpl)) pass('占位卡 key 用稳定本地 uid（unsaved-${card.uid}）')
-else fail('占位卡 key 未用本地 uid（unsaved-${card.uid}），列表长度变化会丢占位卡草稿')
-if (/unsaved-\$\{idx\}/.test(boardTpl)) fail('占位卡 key 仍用列表索引 unsaved-${idx}（重拉后索引后移丢草稿）')
-else pass('占位卡 key 不再依赖列表索引（无 unsaved-${idx} 模式）')
-if (/\+\+\s*unsavedUidSeq|unsavedUidSeq\s*\+\+/.test(boardSetup)) pass('onCreate 生成本地递增 uid（uidSeq 自增）')
-else fail('onCreate 缺本地递增 uid 生成（uidSeq）')
+// 三轮改版（2026-12-16）：新建不再插本地占位卡——unsavedCards 机制整体移除（反断言），
+// 点「新建任务卡」直接打开空表单抽屉，保存成功后新卡按 createdAt 倒序出现在列表顶部
+if (!/unsavedCards|unsavedUidSeq/.test(boardSetup + boardTpl)) pass('占位卡机制已移除（unsavedCards / unsavedUidSeq 不再存在）')
+else fail('unsavedCards 占位卡机制残留（三轮改版要求新建走抽屉）')
+if (/function onCreate/.test(boardSetup) && /openEditor\(\{/.test(boardSetup)) pass('新建直接打开空表单抽屉（onCreate → openEditor 传无 id 空卡）')
+else fail('onCreate 未走抽屉新建（须调 openEditor 传无 id 空卡）')
+if (/\(b\.createdAt \?\? 0\) - \(a\.createdAt \?\? 0\)/.test(boardSetup)) pass('列表 createdAt 倒序（新卡保存后出现在顶部）')
+else fail('displayCards 缺 createdAt 倒序（新建卡不在顶部）')
 
 // ---------- 9. 发起会话面板（Task 4）：分支只读展示 + 发起成功落卡会话记录 ----------
 // 9.1 分支信息：setup 调 gitBranches（amui RPC 封装），模板含分支信息区文案
@@ -400,6 +534,10 @@ if (/SessionConversationDrawer/.test(cardTpl)
 } else {
   fail('会话抽屉未挂真组件（需 SessionConversationDrawer + 四 props 绑定）')
 }
+// 10.3 嵌套层级（三轮改版）：会话抽屉以 append-to-body 挂 body（attrs 透传，SessionConversationDrawer
+// 本体不改）——编辑抽屉内打开会话抽屉不挂 body 会被父抽屉层叠上下文遮挡
+if (/append-to-body/.test(cardTplEditor)) pass('会话抽屉 append-to-body 透传（编辑抽屉内嵌套层级正确）')
+else fail('会话抽屉缺 append-to-body（嵌套在编辑抽屉内层级会错）')
 // ---------- 11. 终审修复断言（发起面板闸门 + toast 文案） ----------
 // 11.1 发起闸门（review 终审 Important 1）：onConfirmLaunch 函数体内必须先过 ensureTitle 标题闸、
 //     再置 launching（空标题卡发起：会话标题有兜底会创建成功「假成功」，落卡 emit('save') 被插件
@@ -420,6 +558,380 @@ if (cardSetup.includes("ElMessage.success('会话已发起')") && !cardSetupCode
   pass('发起成功 toast 文案为「会话已发起」（不超前承诺登记结果，登记结果由 save 链路 toast 反映）')
 } else {
   fail('发起成功 toast 文案需为「会话已发起」（emit save 是 fire-and-forget，不得承诺已登记）')
+}
+
+// ---------- 12. 描述区 Markdown / 附件 / 队员头像网格（2026-12-15 改版，设计文档 2.2 / 2.3） ----------
+// 编辑表单样式在 TaskCardEditor.vue（三轮拆分），摘要卡样式在 TaskCard.vue——两段拼接后断言
+const cardStyles = stylesSummary + '\n' + (editorCard.descriptor.styles ?? []).map((s) => s.content).join('\n')
+
+// 12.1 描述双态：默认预览，预览走 marked（breaks + gfm），编辑态 8 行等宽 textarea
+if (/const descMode = ref\('preview'\)/.test(cardSetup)) pass("描述区 descMode 默认 'preview'（进卡先看渲染结果）")
+else fail("描述区缺 descMode 默认 'preview'")
+if (/from 'marked'/.test(cardSetup) && /marked\.setOptions\(\{\s*breaks:\s*true,\s*gfm:\s*true\s*\}\)/.test(cardSetup)) {
+  pass('预览走 marked（breaks + gfm，与 DocumentTree 同口径）')
+} else {
+  fail('预览未按 breaks + gfm 调 marked（须与 DocumentTree / DailyNotes 同口径）')
+}
+if (/:rows="8"/.test(cardTpl)) pass('编辑态 textarea 至少 8 行')
+else fail('编辑态 textarea 行数不足 8 行')
+if (/resize:\s*vertical/.test(cardStyles)) pass('编辑态 textarea 允许纵向拉伸（resize: vertical）')
+else fail('编辑态 textarea 缺 resize: vertical')
+if (cardTpl.includes('暂无描述，点编辑补充')) pass('空描述灰字提示「暂无描述，点编辑补充」')
+else fail('空描述缺灰字提示')
+
+// 12.2 工具栏：八个语法按钮在光标处插入（记录 selectionStart/End，插入后恢复焦点）
+const TOOL_LABELS = ['标题', '加粗', '斜体', '行内代码', '代码块', '无序列表', '有序列表', '链接']
+const missingTools = TOOL_LABELS.filter((label) => !cardSetup.includes(label))
+if (missingTools.length === 0) pass(`markdown 工具栏八项齐备（${TOOL_LABELS.join('、')}）`)
+else fail(`markdown 工具栏缺按钮: ${missingTools.join('、')}`)
+if (/selectionStart/.test(cardSetup) && /selectionEnd/.test(cardSetup) && /setSelectionRange\(/.test(cardSetup)) {
+  pass('工具栏按光标选区插入语法并回置光标（selectionStart/End + setSelectionRange）')
+} else {
+  fail('工具栏未按光标选区插入语法（缺 selectionStart/End 或 setSelectionRange）')
+}
+
+// 12.3 大编辑弹窗：宽 min(1100px, 92vw)、左写右预览、弹窗内草稿独立、确定回写
+if (/width="min\(1100px, 92vw\)"/.test(cardTpl) && cardTpl.includes('编辑任务描述')) {
+  pass('大编辑弹窗宽 min(1100px, 92vw) + 标题「编辑任务描述」')
+} else {
+  fail('大编辑弹窗缺宽 min(1100px, 92vw) 或标题「编辑任务描述」')
+}
+if (/const bigDraft = ref\(''\)/.test(cardSetup) && /bigDraft\.value = draftDesc\.value/.test(cardSetup)) {
+  pass('弹窗草稿独立 bigDraft（打开时从 draftDesc 拷贝）')
+} else {
+  fail('弹窗草稿未独立（须打开时从 draftDesc 拷贝到 bigDraft）')
+}
+if (/function confirmBigEdit\(\)[\s\S]{0,200}draftDesc\.value = bigDraft\.value/.test(cardSetup)) {
+  pass('大编辑「确定」回写 draftDesc')
+} else {
+  fail('大编辑「确定」未回写 draftDesc')
+}
+if (/big-edit-preview[\s\S]{0,80}bigPreviewHtml/.test(cardTpl) && /const bigPreviewHtml = computed\(/.test(cardSetup)) {
+  pass('大编辑右栏 marked 实时预览（bigPreviewHtml computed）')
+} else {
+  fail('大编辑缺右栏实时预览（big-edit-preview + bigPreviewHtml）')
+}
+
+// 12.4 附件：5MiB 前端拦截 + base64 复用既有工具 + 串行上传 + 草稿与 watch + buildInput 落卡
+if (/5 \* 1024 \* 1024/.test(cardSetup)) pass('单附件上限 5MiB 常量存在（前端先拦）')
+else fail('缺 5MiB 上限拦截（5 * 1024 * 1024）')
+if (/file\.size > MAX_ATTACHMENT_BYTES/.test(cardSetup)) pass('选文件后先比对 size 再上传（超限不进 base64）')
+else fail('未在上传前用 size 拦截超限文件')
+if (/uint8ArrayToBase64\(/.test(cardSetup) && /from '\.\.\/\.\.\/utils\/base64\.js'/.test(cardSetup)) {
+  pass('文件字节转 base64 复用既有 utils/base64.js（不新造工具）')
+} else {
+  fail('未复用 src/utils/base64.js 的 uint8ArrayToBase64')
+}
+const uploadIdx = cardSetup.indexOf('for (const file of files)')
+const uploadBody = uploadIdx === -1 ? '' : cardSetup.slice(uploadIdx, cardSetup.indexOf('\n  } finally', uploadIdx))
+if (uploadIdx !== -1 && /await rpc\.taskboardAttachmentSave\(/.test(uploadBody)) {
+  pass('上传串行：for 循环内逐个 await taskboardAttachmentSave（不并发写同一目录树）')
+} else {
+  fail('上传未串行（须 for 循环内 await，禁止 Promise.all 并发）')
+}
+if (/Promise\.all/.test(cardSetup.replace(/\/\/[^\n]*/g, ''))) fail('上传链路出现 Promise.all（并发写盘会互斥失败）')
+else pass('上传链路无 Promise.all（串行纪律）')
+if (/type="file"[\s\S]{0,40}multiple/.test(cardTpl)) pass('隐藏文件选择框支持多选（multiple）')
+else fail('文件选择框缺 multiple')
+if (/const draftAttachments = ref\(\[\.\.\.\(props\.card\.attachments \|\| \[\]\)\]\)/.test(cardSetup)) {
+  pass('附件草稿 draftAttachments 以卡上附件初始化')
+} else {
+  fail('缺 draftAttachments 草稿（须以 props.card.attachments 初始化）')
+}
+if (/attachmentsKey\(draftAttachments\.value\)/.test(cardSetup)) pass('附件草稿 watch 同步规则同描述（草稿未改动才跟随服务端）')
+else fail('附件草稿缺 watch 同步规则（与 draftDesc 同口径）')
+if (/attachments:\s*draftAttachments\.value\.map\(/.test(cardSetup)) pass('保存 input 带 attachments 全量元数据（显式传入才覆盖，防清空）')
+else fail('保存 input 未带 attachments（会被插件按「不传不覆盖」保留旧值，草稿增删不生效）')
+// 删除附件（验收缺陷修复）：不再直接清盘；先过标题闸 → 改草稿 → 已落盘卡立刻 emit save 同步元数据，
+// 磁盘目录交给 TaskBoard 保存成功后按差集清理（草稿删了但没保存时不能先删文件）
+const removeFnIdx = cardSetup.indexOf('function onRemoveAttachment')
+const removeFnBody = removeFnIdx === -1 ? '' : cardSetup.slice(removeFnIdx, cardSetup.indexOf('\n}', removeFnIdx))
+const filterIdx = removeFnBody.indexOf('draftAttachments.value.filter')
+const ensureIdx2 = removeFnBody.indexOf('ensureTitle()')
+const emitIdx = removeFnBody.indexOf("emit('save'")
+if (ensureIdx2 !== -1 && ensureIdx2 < filterIdx) pass('删除附件先过 ensureTitle 标题闸（与移出队员同一口径，不通过不动草稿）')
+else fail('删除附件缺 ensureTitle 前置校验（或顺序在改草稿之后）')
+if (filterIdx !== -1) pass('删除附件先从草稿移出（界面立刻生效）')
+else fail('删除附件未改草稿（缺 draftAttachments.value.filter）')
+if (!/taskboardAttachmentRemove/.test(removeFnBody)) pass('删除附件不再直接调 taskboardAttachmentRemove（清盘挪到保存成功后）')
+else fail('删除附件仍直接清盘（会留下「文件已删、卡未保存」的坏记录）')
+if (/props\.card\.id/.test(removeFnBody) && emitIdx !== -1 && emitIdx > filterIdx) {
+  pass('已落盘卡（有 id）删除附件立刻 emit save 同步卡上元数据')
+} else {
+  fail('已落盘卡删除附件未 emit save（卡上元数据要等手动保存才更新）')
+}
+if (removeFnBody.includes('已从任务卡移除附件')) pass('删除附件 toast 文案「已从任务卡移除附件」')
+else fail('删除附件 toast 文案非「已从任务卡移除附件」')
+if (/new Blob\(\[base64ToUint8Array\(/.test(cardSetup) && /a\.download/.test(cardSetup)) {
+  pass('附件下载：base64 → 字节 → Blob → 临时 a[download]')
+} else {
+  fail('附件下载链路缺失（base64 → Blob → a.download）')
+}
+if (cardTpl.includes('attachment-chip') && /formatSize\(att\.size\)/.test(cardTpl)) {
+  pass('附件 chip 展示文件名 + 人读大小（formatSize）')
+} else {
+  fail('附件 chip 缺文件名或人读大小')
+}
+
+// 12.5 队员区：网格排布 + 头像 tile + 队长金色描边 / 👑 + hover × 移出（点击仍转移队长）
+if (/grid-template-columns:\s*repeat\(auto-fill, minmax\(84px, 1fr\)\)/.test(cardStyles)) {
+  pass('队员槽位改网格 repeat(auto-fill, minmax(84px, 1fr))')
+} else {
+  fail('队员槽位未改网格（须 repeat(auto-fill, minmax(84px, 1fr))）')
+}
+if (/class="member-tile avatar-hover-host"/.test(cardTpl)) pass('队员 tile 加 avatar-hover-host（头像悬停动画宿主）')
+else fail('队员 tile 缺 avatar-hover-host class')
+if (/:size="44"/.test(cardTpl) && /class="tile-name"/.test(cardTpl) && /class="tile-role"/.test(cardTpl)) {
+  pass('队员 tile：AvatarIcon size 44 + 名字（12px 省略）+ 岗位名（11px 灰字）')
+} else {
+  fail('队员 tile 结构不全（需 AvatarIcon size 44 + tile-name + tile-role）')
+}
+if (/@click\.stop="onKick\(name\)"/.test(cardTpl)) pass('移出按钮 @click.stop 防误触队长转移')
+else fail('移出按钮缺 @click.stop（会连带触发队长转移）')
+if (/@click="onPromote\(name\)"/.test(cardTpl)) pass('点击 tile 仍走 onPromote 转移队长（语义不变）')
+else fail('点击 tile 未走 onPromote（队长转移语义被改动）')
+if (cardTpl.includes('tile-crown') && /is-leader'?/.test(cardTpl)) pass('队长 tile 金色描边（is-leader）+ 右上 👑 角标')
+else fail('队长 tile 缺 is-leader 或 👑 角标')
+
+// 12.6 队员中文名优先（2026-12-16 用户要求全站中文名主显示）：tile 显示 store 快照中文人格名，title 保留 id
+if (/\{\{\s*personaNameOf\(name\)\s*\|\|\s*name\s*\}\}/.test(cardTplEditor)) {
+  pass('队员 tile 名：personaNameOf(name) 中文人格名优先，未命中回退 id（explore/general 不受影响）')
+} else {
+  fail('队员 tile 名未接 personaNameOf（中文名优先缺失）')
+}
+if (/function\s+personaNameOf\(id\)\s*\{[\s\S]*?store\.agentPersonaNameMap\.get\(id\)/.test(cardSetupEditor)) {
+  pass('personaNameOf 读 store.agentPersonaNameMap（快照映射键 = 文件名去 .md 后缀 = 运行时 id）')
+} else {
+  fail('personaNameOf 未消费 store.agentPersonaNameMap')
+}
+if (/store\.agentPersonaNameMap\.get\(id\)\s*\|\|\s*row\?\.name\s*\|\|\s*id/.test(cardSetupEditor)) {
+  pass('agentNameOf 升级中文优先：人格名 → 运行时 name（英文）→ id 三级回退（会话行队长名同源）')
+} else {
+  fail('agentNameOf 未接中文人格名（须 人格名 → name → id 回退）')
+}
+if (/:title="tileTitle\(name\)"/.test(cardTplEditor) && /`\$\{name\}\$\{role/.test(cardSetupEditor)) {
+  pass('tile title 悬浮保留 agent id（tileTitle 以 id 开头，中文名与 id 可对照）')
+} else {
+  fail('tile title 契约缺失（:title=tileTitle(name) 且 tileTitle 以 id 开头）')
+}
+if (cardTpl.includes('拖左侧 agent 卡片到列表摘要卡上入队')) pass('队员区空态引导文案「拖左侧 agent 卡片到列表摘要卡上入队」保留（drop 入队在摘要卡，抽屉只提示）')
+else fail('队员区空态引导文案缺失或未随三轮改版更新')
+
+// 12.6 附件 RPC 门面（api/client.js）：三个方法与插件侧 RPC 名一致
+const clientSource = readFileSync(join(root, 'src/api/client.js'), 'utf-8')
+const RPC_FACADES = [
+  ['taskboardAttachmentSave', 'taskboard.attachment.save'],
+  ['taskboardAttachmentGet', 'taskboard.attachment.get'],
+  ['taskboardAttachmentRemove', 'taskboard.attachment.remove']
+]
+for (const [method, rpc] of RPC_FACADES) {
+  const re = new RegExp(`${method}:\\s*\\([^)]*\\)\\s*=>\\s*amuiCall\\('${rpc.replace(/\./g, '\\.')}'`)
+  if (re.test(clientSource)) pass(`client.js 门面 ${method} → ${rpc}`)
+  else fail(`client.js 缺门面 ${method} → ${rpc}`)
+}
+
+// ---------- 13. 附件清盘时机（验收缺陷修复）：TaskBoard 保存成功后按差集清盘 ----------
+if (/import \{ getAmuiRpc \} from '\.\.\/\.\.\/api\/client\.js'/.test(boardSetup)) {
+  pass('TaskBoard 复用 api/client.js 的 getAmuiRpc 门面（照 TaskCard 写法）')
+} else {
+  fail('TaskBoard 未复用 getAmuiRpc 门面（附件清理必须走既有客户端）')
+}
+const cleanupIdx = boardSetup.indexOf('function cleanupRemovedAttachments')
+const cleanupBody = cleanupIdx === -1 ? '' : boardSetup.slice(cleanupIdx, boardSetup.indexOf('\n}', cleanupIdx))
+const saveBodyIdx = boardSetup.indexOf('async function onSaveCard')
+const saveBody = saveBodyIdx === -1 ? '' : boardSetup.slice(saveBodyIdx, boardSetup.indexOf('\n}', saveBodyIdx))
+if (/localCard\?\.attachments/.test(cleanupBody) && /input\?\.attachments/.test(cleanupBody) && /new Set\(/.test(cleanupBody)) {
+  pass('清盘按差集：保存前 localCard.attachments 与入参 input.attachments 比 id 集合')
+} else {
+  fail('清盘未按差集计算（须比对 localCard.attachments 与 input.attachments）')
+}
+if (/Array\.isArray\(localCard\?\.attachments\)/.test(cleanupBody) && /removedIds\.length === 0\) return/.test(cleanupBody)) {
+  pass('新建卡兜底：localCard 无 attachments 字段时差集为空直接返回（不报错）')
+} else {
+  fail('新建卡兜底缺失（本地占位卡没有 attachments，差集计算会抛错）')
+}
+if (/for \(const id of removedIds\)/.test(cleanupBody) && /await rpc\.taskboardAttachmentRemove\(id\)/.test(cleanupBody)) {
+  pass('对每个被移除 id 逐个 best-effort 调 taskboardAttachmentRemove')
+} else {
+  fail('清盘未逐个调用 taskboardAttachmentRemove')
+}
+if (/console\.warn/.test(cleanupBody) && !/ElMessage\.(error|warning)/.test(cleanupBody)) {
+  pass('清盘失败只 console.warn（不弹提示，不影响保存结果与成功 toast）')
+} else {
+  fail('清盘失败处理不对（须只 console.warn，不得弹提示干扰保存结果）')
+}
+const savedIdx = saveBody.indexOf('await store.saveTaskboard(input)')
+const cleanupCallIdx = saveBody.indexOf('cleanupRemovedAttachments(localCard, input)')
+if (savedIdx !== -1 && cleanupCallIdx !== -1 && savedIdx < cleanupCallIdx) {
+  pass('清盘时机在保存成功之后（避免「文件已删、卡未保存」留下坏记录）')
+} else {
+  fail('清盘时机不对（必须在 await store.saveTaskboard 之后调用 cleanupRemovedAttachments）')
+}
+if (/清理被移除附件/.test(boardSetup) && /附件不存在/.test(boardSetup)) {
+  pass('清盘逻辑带成因注释（文件先删、卡未保存会留下点下载报「附件不存在」的坏记录）')
+} else {
+  fail('清盘逻辑缺成因注释（同类缺陷容易被后人改回去）')
+}
+
+// ---------- 14. 摘要卡 + 编辑抽屉（2026-12-16 三轮返工） ----------
+// 14.1 摘要卡形态：单行摘要结构 + emit open/save，无动作按钮与行内编辑草稿
+if (/defineEmits\(\['open', 'save'\]\)/.test(cardSetupSummary) && /@click="emit\('open', card\)"/.test(cardTplSummary)) {
+  pass('摘要卡整卡点击 emit open（TaskBoard 据此打开编辑抽屉）')
+} else {
+  fail('摘要卡缺 open 事件接线（点击整卡应开抽屉）')
+}
+if (/defineEmits\(\['open', 'save'\]\)/.test(cardSetupSummary)) pass('摘要卡 emit 契约精简为 open/save（动作按钮移除，编辑在抽屉）')
+else fail('摘要卡 emit 契约不对（应只剩 open/save）')
+if (!/card-actions/.test(cardTplSummary)) pass('摘要卡无动作按钮区（摘要形态）')
+else fail('摘要卡仍有 card-actions（摘要形态被破坏）')
+if (!/draftTitle|draftDesc/.test(cardSetupSummary)) pass('摘要卡不持行内编辑草稿（草稿只在编辑抽屉）')
+else fail('摘要卡残留编辑草稿（title/description 草稿应只在 TaskCardEditor）')
+// 摘要行内容：队长头像（24）+ 标题 + 岗位徽章 + 队员重叠头像组 + 附件/会话徽章 + 最近活动时间
+if (/:size="24"/.test(cardTplSummary) && /class="summary-title"/.test(cardTplSummary)) pass('摘要行含队长头像（24px）+ 标题')
+else fail('摘要行缺队长头像或标题')
+if (/summary-crew/.test(cardTplSummary) && /summary-crew-avatar \+ \.summary-crew-avatar\s*\{[^}]*margin-left:\s*-6px/.test(stylesSummary)) {
+  pass('队员重叠头像组（负 margin 叠放）')
+} else {
+  fail('队员重叠头像组缺失')
+}
+if (/summary-meta/.test(cardTplSummary) && /summary-time/.test(cardTplSummary)) pass('摘要行含附件数/会话数徽章 + 最近活动时间')
+else fail('摘要行缺徽章或时间展示')
+// 14.2 drop 入队组装：摘要卡 emit save 走 buildTaskInput 纯数据版（编辑器草稿版 buildInput 与其字段一致）
+if (/buildTaskInput\(props\.card/.test(cardSetupSummary)) pass('摘要卡 drop 入队走 buildTaskInput 组装保存入参（纯数据版）')
+else fail('摘要卡 drop 未接 buildTaskInput（保存入参组装缺失）')
+// 14.3 编辑抽屉：TaskBoard 挂单一实例，editingCard 浅拷贝快照驱动
+if (/editorVisible/.test(boardSetup) && /editingCard/.test(boardSetup)) pass('编辑抽屉状态（editorVisible + editingCard）')
+else fail('TaskBoard 缺编辑抽屉状态')
+if (/:title="drawerTitle"/.test(boardTpl) && /size="680px"/.test(boardTpl)) pass('抽屉 680px + 动态标题（新建/编辑任务卡）')
+else fail('抽屉缺 680px 宽或动态标题')
+if (/:card="editingCard"/.test(boardTpl) && /:agents="agents"/.test(boardTpl) && /@save="onSaveCard"/.test(boardTpl) && /@remove="onRemoveCard"/.test(boardTpl)) {
+  pass('抽屉挂 TaskCardEditor：card/agents 透传 + save/remove 中转契约不变')
+} else {
+  fail('抽屉内 TaskCardEditor 绑定不全（card/agents/save/remove）')
+}
+if (/:key="editingCard\.id \?\? 'new'"/.test(boardTpl) && /destroy-on-close/.test(boardTpl)) pass('编辑器按卡 id 强制重建（切卡草稿不串）+ destroy-on-close')
+else fail('抽屉缺 :key 或 destroy-on-close（切换编辑不同卡可能串草稿）')
+if (/function openEditor\(card\)/.test(boardSetup) && /\{\s*\.\.\.card\s*\}/.test(boardSetup)) pass('openEditor 浅拷贝快照（store 重拉不覆盖抽屉未保存编辑）')
+else fail('openEditor 非快照模式（直绑 store 对象会覆盖抽屉草稿）')
+// 14.4 保存/删除后的抽屉处理：新建关抽屉；更新且抽屉开着同一卡刷新 editingCard（快照同步入队结果等变更）
+const boardSaveBody = boardSetup.slice(
+  boardSetup.indexOf('async function onSaveCard'),
+  boardSetup.indexOf('async function cleanupRemovedAttachments')
+)
+if (/editorVisible\.value = false/.test(boardSaveBody) && /\{\s*\.\.\.localCard,\s*\.\.\.saved\s*\}/.test(boardSaveBody)) {
+  pass('保存成功：新建关抽屉，更新刷新 editingCard（表单同步入队结果等变更）')
+} else {
+  fail('保存成功后抽屉处理缺失（新建须关抽屉、更新须刷新快照）')
+}
+if (/editingCard\.value && editingCard\.value\.id === id/.test(boardSetup)) pass('删除成功且抽屉开着该卡时关抽屉')
+else fail('删除成功未处理抽屉关闭')
+// 14.5 board-list 单列：撤销二轮双列 grid，纵向列表随内容加长、不做内部滚动（整页滚动改版）
+const boardStylesAll = (board.descriptor.styles ?? []).map((s) => s.content).join('\n')
+const listMatch = boardStylesAll.match(/\.board-list\s*\{[^}]*\}/)
+const listBlock = listMatch ? listMatch[0] : ''
+if (listBlock && /display:\s*flex/.test(listBlock) && /flex-direction:\s*column/.test(listBlock) && !/grid-template-columns/.test(listBlock)) {
+  pass('board-list 单列 flex（撤销双列 grid）')
+} else {
+  fail('board-list 布局不对（须单列 flex 且无 grid-template-columns）')
+}
+if (listBlock && !/overflow-y:\s*auto/.test(listBlock)) pass('列表不做内部滚动（整页滚动改版，随内容加长）')
+else fail('board-list 仍有内部滚动（整页滚动改版要求随内容加长）')
+
+// ---------- 15. 新建放置位（2026-12-16 缺陷修复）：列表顶部常驻「＋ 新建任务卡」虚线放置位 ----------
+// 修复第三轮返工引入的「新任务无法拖拽入队」缺陷：新建改抽屉后遮罩挡住左栏卡片墙、抽屉内无 drop 接收区，
+// 放置位点击仍走 onCreate 开抽屉，拖 agent 落上直接建卡（不走抽屉）
+// 15.1 放置位位置与文案：board-list 容器内、TaskCard 列表之前
+const slotIdx = boardTpl.indexOf('class="new-card-slot"')
+const listTagIdx = boardTpl.indexOf('board-list')
+const taskCardIdx = boardTpl.indexOf('<TaskCard')
+if (slotIdx !== -1 && listTagIdx !== -1 && taskCardIdx !== -1 && slotIdx > listTagIdx && slotIdx < taskCardIdx) {
+  pass('放置位常驻列表容器内第一项（board-list 内、TaskCard 之前）')
+} else {
+  fail('放置位位置不对（须渲染在 board-list 容器内、TaskCard 列表之前）')
+}
+if (boardTpl.includes('＋ 新建任务卡') && boardTpl.includes('拖 Agent 到此快速建卡，点击打开完整表单')) {
+  pass('放置位文案：标题「＋ 新建任务卡」+ muted 副文案「拖 Agent 到此快速建卡，点击打开完整表单」')
+} else {
+  fail('放置位缺标题或副文案（居中「＋ 新建任务卡」+ 下方「拖 Agent 到此快速建卡，点击打开完整表单」）')
+}
+// 15.2 放置位事件接线：整卡可点击开抽屉、整卡可 drop（事件组写法照抄 TaskCard 的 is-dragover）
+const slotBlock = slotIdx === -1 ? '' : boardTpl.slice(slotIdx, boardTpl.indexOf('</div>', slotIdx))
+if (slotBlock.includes('@click="onCreate"')) pass('放置位点击仍开完整表单抽屉（onCreate）')
+else fail('放置位点击未接 onCreate（点击仍须打开完整表单抽屉）')
+if (/@dragover\.prevent="newCardDragover = true"/.test(slotBlock) && /@dragenter\.prevent="newCardDragover = true"/.test(slotBlock) && /@dragleave="newCardDragover = false"/.test(slotBlock) && /@drop\.prevent="onNewCardDrop"/.test(slotBlock)) {
+  pass('放置位 drop 接线：dragover/dragenter 高亮、dragleave 复位、drop 走 onNewCardDrop（照抄 TaskCard）')
+} else {
+  fail('放置位 drop 接线不全（dragover/dragenter 置高亮、dragleave 复位、drop.prevent 接 onNewCardDrop）')
+}
+// 15.3 onNewCardDrop 契约：读 text/agent-name 空名静默、drop 复位高亮、组装后复用 onSaveCard
+const dropFnIdx = boardSetup.indexOf('function onNewCardDrop')
+const dropFnBody = dropFnIdx === -1 ? '' : boardSetup.slice(dropFnIdx, boardSetup.indexOf('\n}', dropFnIdx))
+if (/getData\('text\/agent-name'\)/.test(dropFnBody) && /if \(!name\) return/.test(dropFnBody)) {
+  pass('onNewCardDrop 读 text/agent-name（与 AgentEditor dragstart / TaskCard.onDrop 契约一致），空名静默返回')
+} else {
+  fail('onNewCardDrop 契约不对（须 getData text/agent-name，空名直接 return 不 toast）')
+}
+if (/newCardDragover\.value = false/.test(dropFnBody)) pass('onNewCardDrop 先复位放置位拖拽高亮')
+else fail('onNewCardDrop 未复位拖拽高亮（drop 后 is-dragover 会残留）')
+if (/ElMessage\.warning/.test(dropFnBody) && /onSaveCard\(input,\s*\{\s*attachments:\s*\[\]\s*\}\)/.test(dropFnBody)) {
+  pass('onNewCardDrop 组装失败 warning 中止、成功复用 onSaveCard 保存链路（无 id 字段走新建分支）')
+} else {
+  fail('onNewCardDrop 未复用 onSaveCard 或缺 warning 拦截（组装失败须 warning 中止，成功走 onSaveCard(input, { attachments: [] })）')
+}
+// 15.4 组装纯函数 buildNewTaskDropInput：普通块导出，动态导入后断言三种队长默认场景
+const boardPlain = board.descriptor.script?.content ?? ''
+if (!boardPlain) {
+  fail('TaskBoard 缺普通 <script> 块（buildNewTaskDropInput 必须从非 setup 块导出，供校验脚本直接 import）')
+} else {
+  // 剥掉相对 import（临时文件解析不到 .vue），注入 TaskCard.vue 普通块 addMember/buildTaskInput 真实源码
+  // + AvatarIcon.vue 普通块的 crownVisible（保持单一事实源），拼临时 mjs 动态导入（照抄块 2 的注入模式）
+  const boardBody = boardPlain.replace(/^\s*import[^\n]*\n/gm, '')
+  const cardPlainForSlot = plainScript.replace(/^\s*import[^\n]*\n/gm, '')
+  const avatarPlainForSlot = (parse(readFileSync(avatarPath, 'utf-8'), { filename: 'AvatarIcon.vue' }).descriptor.script?.content ?? '').trim()
+  const patchedBoard = [
+    `import { matchRole } from '${pathToFileURL(rolesPath).href}'`,
+    avatarPlainForSlot,
+    cardPlainForSlot,
+    boardBody
+  ].join('\n')
+  const tmpBoardFile = join(tmpdir(), `verify-taskboard-newslot-${Date.now()}.mjs`)
+  let boardMod = null
+  try {
+    writeFileSync(tmpBoardFile, patchedBoard)
+    boardMod = await import(pathToFileURL(tmpBoardFile).href)
+  } catch (e) {
+    fail(`buildNewTaskDropInput 动态导入失败: ${e.message}`)
+  } finally {
+    rmSync(tmpBoardFile, { force: true })
+  }
+  const buildFn = boardMod?.buildNewTaskDropInput
+  if (typeof buildFn !== 'function') {
+    fail('buildNewTaskDropInput 不是函数（未从 TaskBoard 普通块导出）')
+  } else {
+    // 三场景统一契约：返回对象不含 id 字段（'id' in r 为假）——JSON.stringify 丢弃 undefined，
+    // 服务端 saveTaskCard 的 !== undefined 判定走创建分支；显式 id:null 会被误判为更新（线上缺陷）
+    // 场景一：正常（topAdmin 存在且 ≠ 拖入者）——队长带队，members=[topAdmin, 拖入者]
+    const r1 = buildFn('队长甲', '队员乙')
+    if (r1 && !('id' in r1) && r1.title === '新任务' && r1.description === '' && r1.leader === '队长甲' && Array.isArray(r1.members) && r1.members.length === 2 && r1.members[0] === '队长甲' && r1.members[1] === '队员乙' && Array.isArray(r1.attachments) && r1.attachments.length === 0) {
+      pass('buildNewTaskDropInput 正常场景：topAdmin 带队，members=[topAdmin, 拖入者]，不含 id 字段')
+    } else {
+      fail('buildNewTaskDropInput 正常场景不对（应 leader=topAdmin、members=[topAdmin, 拖入者]、title「新任务」、不含 id 字段）')
+    }
+    // 场景二：topAdmin 等于拖入者——拖入者自任队长，members 去重只含自己
+    const r2 = buildFn('队员乙', '队员乙')
+    if (r2 && !('id' in r2) && r2.leader === '队员乙' && Array.isArray(r2.members) && r2.members.length === 1 && r2.members[0] === '队员乙') {
+      pass('buildNewTaskDropInput 队长即拖入者：members 去重只含自己，不含 id 字段')
+    } else {
+      fail('buildNewTaskDropInput 队长等于拖入者断言失败（leader 应为拖入者，members 去重为单人，不含 id 字段）')
+    }
+    // 场景三：defaultLeader 为空——拖入者自任队长
+    const r3 = buildFn('', '队员丙')
+    if (r3 && !('id' in r3) && r3.leader === '队员丙' && Array.isArray(r3.members) && r3.members.length === 1 && r3.members[0] === '队员丙') {
+      pass('buildNewTaskDropInput 无 topAdmin：拖入者自任队长，不含 id 字段')
+    } else {
+      fail('buildNewTaskDropInput 无队长断言失败（leader 应为拖入者自任，members 单人，不含 id 字段）')
+    }
+  }
 }
 
 console.log(failed ? `\n${failed} 项失败` : '\nTaskBoard 拖拽任务栏全部契约断言通过')
