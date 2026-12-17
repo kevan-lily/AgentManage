@@ -1,8 +1,9 @@
 // TaskBoard 拖拽任务栏验证：照抄 scripts/verify-agentboard-sfc.mjs（compiler-sfc 解析 + 临时 mjs 动态导入纯函数）
 // 断言十五类契约：
 //   1. TaskBoard.vue / TaskCard.vue / TaskCardEditor.vue 三组件文件存在 + parse / compileScript / compileTemplate 零错误
-//   2. TaskCard 普通 <script> 块导出 addMember / buildTaskMd / formatSize / buildTaskInput / relativeTime 纯函数，行为断言：
+//   2. TaskCard 普通 <script> 块导出 addMember / toggleMember / buildTaskMd / formatSize / buildTaskInput / relativeTime 纯函数，行为断言：
 //      addMember 新增成功（新数组含 name、error 空串）、重复返回 error 非空且 members 不变（引用级）；
+//      toggleMember 未入队→加入、移出普通队员 leader 不变、移出队长顺位剩余首位、清空置空、非法入参 error 拦截；
 //      buildTaskMd 无队长抛「请先设置队长」、产出含「队长」「队员」「任务描述」「执行建议」四段、
 //      段间以空行分隔（照设计文档 5.4 模板）、
 //      队员职责行数等于队员数、未设岗队员用通用文案、设岗队员输出岗位 duty、最高管理员括号注明
@@ -714,7 +715,7 @@ if (/:title="tileTitle\(name\)"/.test(cardTplEditor) && /`\$\{name\}\$\{role/.te
 } else {
   fail('tile title 契约缺失（:title=tileTitle(name) 且 tileTitle 以 id 开头）')
 }
-// 12.6 候选网格（2026-12-17 抽屉内多选添加队员）：区块标题/候选卡/高亮/空态/切换保存契约
+// 12.5.1 候选网格（2026-12-17 抽屉内多选添加队员）：区块标题/候选卡/高亮/空态/切换保存契约
 if (cardTpl.includes('添加队员')) pass('候选网格区块标题「添加队员」存在')
 else fail('候选网格区块标题「添加队员」缺失')
 if (/class="candidate-tile avatar-hover-host"/.test(cardTpl)) pass('候选网格候选卡 class="candidate-tile avatar-hover-host" 存在')

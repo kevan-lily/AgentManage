@@ -6,9 +6,11 @@
   - 新建场景：TaskBoard 传无 id 空卡对象（引用稳定），保存成功后新卡出现在列表顶部（createdAt 倒序）
   - drop 入队不在此处：摘要卡（TaskCard）整卡是 drop 目标，入队后 store 重拉、props.card 换新引用，
     本组件 watch 按草稿规则同步（members 直绑 props.card 自动刷新）
+  - 队员管理含候选网格（2026-12-17 添加队员）：队员区下方平铺工位 agent 候选卡，点击切换走
+    toggleMember（加入/移出/队长顺位）+ 既有保存链路，勾选集=队员全集
   - SessionConversationDrawer 经 attrs 透传 append-to-body（组件本体不改）：编辑抽屉内嵌套会话抽屉
     需要挂 body 才有正确层级；发起面板与大编辑 el-dialog 同样 append-to-body
-  - 纯函数（addMember/buildTaskMd/formatSize/relativeTime）仍在 TaskCard.vue 非 setup 块导出，
+  - 纯函数（addMember/toggleMember/buildTaskMd/formatSize/relativeTime）仍在 TaskCard.vue 非 setup 块导出，
     本组件按需 import（校验脚本从 TaskCard 提取纯函数块直接测行为，锚点不变）
 -->
 <script setup>
@@ -677,7 +679,7 @@ async function onConfirmLaunch() {
     <!-- 队员区：头像小卡片网格（auto-fill 自适应列数）；drop 入队在摘要卡上（整卡是放置目标），
          抽屉内只负责网格展示、点击转队长与移出 -->
     <div class="member-slot">
-      <div v-if="!card.members || !card.members.length" class="slot-empty">关闭抽屉后，拖左侧 agent 卡片到列表摘要卡上入队</div>
+      <div v-if="!card.members || !card.members.length" class="slot-empty">暂无队员，点击下方候选卡即可添加</div>
       <!-- 队员 tile：点击整块转移队长（目标仍在 members 内）；👑 右上角标标识队长；hover 出现 × 移出 -->
       <div
         v-for="name in card.members"
