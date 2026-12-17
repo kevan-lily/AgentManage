@@ -42,7 +42,23 @@ import {
 } from "./services/insights.ts"
 import { defaultEdgesPath, listEdges, saveEdges } from "./services/edges.ts"
 import { defaultDdlPath, readDdlEntries } from "./services/ddl.ts"
-import { defaultTaskboardPath, listTaskCards, removeTaskCard, saveTaskCard } from "./services/taskboard.ts"
+import {
+  GitLogError,
+  appendGitLogEntry,
+  defaultGitlogPath,
+  filterByLocalDate,
+  readGitLogEntries,
+} from "./services/gitlog.ts"
+import {
+  AttachmentError,
+  defaultTaskboardPath,
+  listTaskCards,
+  readAttachment,
+  removeAttachment,
+  removeTaskCard,
+  saveAttachment,
+  saveTaskCard,
+} from "./services/taskboard.ts"
 import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
@@ -61,6 +77,8 @@ export interface HandlerDeps {
   readonly ddlPath?: string
   /** 任务板存储文件路径（默认 ~/.config/opencode/amui/taskboard/taskboard.json） */
   readonly taskboardPath?: string
+  /** Git 提交日志存储文件路径（默认 ~/.config/opencode/amui/gitlog/gitlog.json） */
+  readonly gitlogPath?: string
 }
 
 /**
@@ -270,9 +288,74 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
       // 删除任务卡；目标不存在抛错（与 insight 的幂等删除语义不同），损坏文件写前先留备份
       return removeTaskCard(deps.taskboardPath ?? defaultTaskboardPath(), input.id)
     },
+    "taskboard.attachment.save": async (input, context) => {
+      // 上传附件：文件名清洗、5 MiB 上限、防穿越与 meta 落盘全在服务层；附件落在任务板同目录 attachments/ 下
+      try {
+        return {
+          attachment: await saveAttachment(deps.taskboardPath ?? defaultTaskboardPath(), input),
+        }
+      } catch (error) {
+        // AttachmentError 转 ctx.error：业务码已在 rpc 契约 errors 里声明，中文 message 才能到前端；
+        // 其它错误（如「附件内容为空」无业务码）原样抛出，仍走 rpc.internal。
+        // 这里再按 save 声明的码收窄一次：服务层共享同一错误类，但本方法只声明了这两个码
+        if (
+          error instanceof AttachmentError &&
+          (error.code === "attachment_invalid" || error.code === "attachment_too_large")
+        ) {
+          throw context.error(error.code, error.message, {})
+        }
+        throw error
+      }
+    },
+    "taskboard.attachment.get": async (input, context) => {
+      // 读附件：按 id 找目录取内容文件，base64 回传（id 非法/不存在/磁盘超限由服务层抛 AttachmentError）
+      try {
+        return {
+          attachment: await readAttachment(deps.taskboardPath ?? defaultTaskboardPath(), input.id),
+        }
+      } catch (error) {
+        // get 三个码全声明了，AttachmentError 的业务码集合与契约一致，可直接透传
+        if (error instanceof AttachmentError) throw context.error(error.code, error.message, {})
+        throw error
+      }
+    },
+    "taskboard.attachment.remove": async (input, context) => {
+      // 删附件：目录不存在幂等成功（前端删卡清理可能重复调用），id 非法由服务层抛 AttachmentError
+      try {
+        return await removeAttachment(deps.taskboardPath ?? defaultTaskboardPath(), input.id)
+      } catch (error) {
+        // remove 只声明了 attachment_invalid：其它码不该出现，真出现就原样抛（不谎报业务码）
+        if (error instanceof AttachmentError && error.code === "attachment_invalid") {
+          throw context.error(error.code, error.message, {})
+        }
+        throw error
+      }
+    },
     "git.branches": async (input) => {
       // 列项目分支（只读查询命令，无写操作）；非 git 仓库/目录不存在由服务层抛错
       return listBranches(input.directory)
+    },
+    "gitlog.record": async (input, context) => {
+      // 记录 git_admin 提交日志：入参校验与归一由服务层把关，原子写；
+      // GitLogError 已声明业务码 gitlog_invalid，转 ctx.error 让中文 message 原样到前端
+      try {
+        const entry = await appendGitLogEntry(deps.gitlogPath ?? defaultGitlogPath(), input)
+        return { ok: true, entry }
+      } catch (error) {
+        if (error instanceof GitLogError) throw context.error(error.code, error.message, {})
+        throw error
+      }
+    },
+    "gitlog.list": async (input) => {
+      // 列 Git 提交日志：time 降序（readGitLogEntries 已排序）；
+      // date 按本机时区当天过滤（缺省/空串返回全部）；limit 缺省 100、上限 500（非正数回落默认）
+      const entries = await readGitLogEntries(deps.gitlogPath ?? defaultGitlogPath())
+      const filtered = typeof input.date === "string" && input.date !== "" ? filterByLocalDate(entries, input.date) : entries
+      const limit =
+        typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0
+          ? Math.min(Math.floor(input.limit), 500)
+          : 100
+      return { version: 1, entries: filtered.slice(0, limit) }
     },
   }
 }

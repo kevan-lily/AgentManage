@@ -1,7 +1,8 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { TaskCard, TaskCardSession } from "./services/taskboard.ts"
+import type { TaskCard, TaskCardAttachment, TaskCardSession } from "./services/taskboard.ts"
 import type { DdlEntry } from "./services/ddl.ts"
+import type { GitLogCommit, GitLogEntry } from "./services/gitlog.ts"
 
 /** 字段类型表：key -> 期望类型名；"array" 映射 Array.isArray 判定（typeof 不返回 "array"） */
 type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" | "array" }
@@ -347,13 +348,19 @@ export const Amui = Rpc.define({
       }),
     },
     /**
-     * 列文件 agent：{} → [{ name, path }]。
+     * 列文件 agent：{} → [{ name, path, description, mode?, model? }]。
      * 扫 configHome/agents/*.md 与 configHome/agent/*.md（两个历史目录名都兼容，同名去重取复数）；
-     * 目录缺失返回空数组。内置 agent（build/plan 等）不在文件系统，前端经内置 API client.agent.list 获取。
+     * 目录缺失返回空数组。description/mode/model 解析自文件 frontmatter
+     * （双引号标量解包；坏 frontmatter 不抛错——description 空串、mode/model 缺省）。
+     * 内置 agent（build/plan 等）不在文件系统，前端经内置 API client.agent.list 获取。
      */
     "agents.list.files": {
       input: objectShape<Record<string, never>>({}),
-      output: arrayShape<{ name: string; path: string }>({ name: "string", path: "string" }),
+      output: arrayShape<{ name: string; path: string; description: string; mode?: string; model?: string }>({
+        name: "string",
+        path: "string",
+        description: "string",
+      }),
     },
     /**
      * 读 agent 定义文件：{ name } → { text, exists }；name 校验 ^[\w-]+$
@@ -498,6 +505,8 @@ export const Amui = Rpc.define({
           directory?: string
           /** 该卡已发起的 OpenCode 会话（normalizeCard 对旧文件缺键归一 []） */
           sessions?: TaskCardSession[]
+          /** 该卡上传的附件元数据（normalizeCard 对旧文件缺键归一 []） */
+          attachments?: TaskCardAttachment[]
           createdAt: number
           updatedAt: number
         }>
@@ -520,6 +529,8 @@ export const Amui = Rpc.define({
         directory?: string
         /** 已发起会话列表；可选——显式传入才覆盖，前端不传时不清掉已记录的会话 */
         sessions?: TaskCardSession[]
+        /** 附件元数据列表；可选——显式传入才覆盖，不传时保留卡上既有附件 */
+        attachments?: TaskCardAttachment[]
       }>({ title: "string", members: "array" }),
       output: objectShape<{ card: TaskCard }>({}),
     },
@@ -527,6 +538,60 @@ export const Amui = Rpc.define({
     "taskboard.remove": {
       input: objectShape<{ id: string }>({ id: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 上传任务卡附件：{ name, mime, dataBase64 } → { attachment }。
+     * name 与 dataBase64 必填（mime 可缺省，服务端回落 application/octet-stream）。
+     * 服务端负责文件名清洗（去路径段与控制字符）、uuid 生成、5 MiB 上限与空内容校验；
+     * 落盘布局 <taskboard 目录>/attachments/<id>/<清洗后文件名>，同目录写 `.amui-meta.json`，
+     * 卡片只存元数据（附件本体不进 taskboard.json，任务板文件体积保持稳定）。
+     * size 按实际解码字节数计算，不采信前端上报值。
+     * errors 是 RPC 边界透传业务错误的唯一通道：这里声明过的码，handlers 用 ctx.error
+     * 抛出的中文 message 才能原样到前端；没声明就只能被统一吞成英文 rpc.internal。
+     */
+    "taskboard.attachment.save": {
+      input: objectShape<{ name: string; mime: string; dataBase64: string }>({
+        name: "string",
+        dataBase64: "string",
+      }),
+      output: objectShape<{ attachment: TaskCardAttachment }>({}),
+      errors: {
+        // 参数/文件名非法，message 为中文「附件 id 非法」等
+        attachment_invalid: objectShape<Record<string, never>>({}),
+        // 内容超 5 MiB（5242880 字节），message 为「附件超过 5MB 上限」
+        attachment_too_large: objectShape<Record<string, never>>({}),
+      },
+    },
+    /**
+     * 读任务卡附件：{ id } → { attachment: { id, name, size, mime, createdAt, dataBase64 } }。
+     * 只按 id 找目录、优先按 meta.storedName 取内容文件，不采信前端传的文件名；
+     * 目录或内容文件不存在抛「附件不存在」，id 非 uuid 形态抛「附件 id 非法」。
+     * errors 同上：不声明就只剩英文 rpc.internal。
+     */
+    "taskboard.attachment.get": {
+      input: objectShape<{ id: string }>({ id: "string" }),
+      output: objectShape<{ attachment: TaskCardAttachment & { dataBase64: string } }>({}),
+      errors: {
+        // id 非 uuid 形态，message「附件 id 非法」
+        attachment_invalid: objectShape<Record<string, never>>({}),
+        // 目录或内容文件不存在，message「附件不存在」
+        attachment_not_found: objectShape<Record<string, never>>({}),
+        // 磁盘上被手工塞入超过 5 MiB 的文件（读取侧防护），message「附件超过 5MB 上限」
+        attachment_too_large: objectShape<Record<string, never>>({}),
+      },
+    },
+    /**
+     * 删任务卡附件：{ id } → { ok }。
+     * 幂等：目录不存在也返回 { ok: true }（前端删卡清理可能重复调用）。
+     * errors 同上：id 非法必须能带中文原因回到前端。
+     */
+    "taskboard.attachment.remove": {
+      input: objectShape<{ id: string }>({ id: "string" }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+      errors: {
+        // id 非 uuid 形态，message「附件 id 非法」
+        attachment_invalid: objectShape<Record<string, never>>({}),
+      },
     },
     /**
      * 列项目分支：{ directory } → { directory, current, branches }。
@@ -540,6 +605,42 @@ export const Amui = Rpc.define({
         directory: "string",
         branches: "array",
       }),
+    },
+    /**
+     * 记录 git_admin 提交日志：{ commits?, tag?, branch?, pushed?, pushBranch?, conflict?,
+     * conflictNote?, directory?, agent?, time? } → { ok, entry }。
+     * 所有入参字段均可选，未传由服务层补默认值（commits=[]、agent="git_admin"、time=Date.now() 等）；
+     * objectShape 字段表会把未传字段的 undefined 误判为类型不匹配，故类型校验交给服务层
+     * （传了类型错/超长由服务层抛 GitLogError，经 errors 声明的 gitlog_invalid 透传中文 message）。
+     * entry 是完整 GitLogEntry 对象（字段类型由服务层返回值保证，objectShape 无 object 形态故不逐字段校验）。
+     */
+    "gitlog.record": {
+      input: objectShape<{
+        commits?: GitLogCommit[]
+        tag?: string
+        branch?: string
+        pushed?: boolean
+        pushBranch?: string
+        conflict?: boolean
+        conflictNote?: string
+        directory?: string
+        agent?: string
+        time?: number
+      }>({}),
+      output: objectShape<{ ok: boolean; entry: GitLogEntry }>({ ok: "boolean" }),
+      errors: {
+        // 入参字段类型错/超长/commit hash 非法，message 为中文校验原因
+        gitlog_invalid: objectShape<Record<string, never>>({}),
+      },
+    },
+    /**
+     * 列 Git 提交日志：{ date?, limit? } → { version, entries }，time 降序。
+     * date 传 YYYY-MM-DD 按本机时区当天过滤，不传返回全部；
+     * limit 缺省 100、上限 500（非正数回落默认）；文件缺失/损坏返回空态。
+     */
+    "gitlog.list": {
+      input: objectShape<{ date?: string; limit?: number }>({}),
+      output: objectShape<{ version: number; entries: GitLogEntry[] }>({ version: "number", entries: "array" }),
     },
   },
   events: {},

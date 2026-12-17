@@ -16,7 +16,7 @@ const taskFiles = [
   'TokenStats.vue', 'TokenChart.vue', 'StatsCards.vue', 'SystemStatus.vue',
   'AlertsPanel.vue', 'Dashboard.vue',
   'InsightStream.vue',
-  'AgentMatters.vue',
+  'AgentMatters.vue', 'GitAdminLog.vue',
   'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue',
   'SessionTimeline.vue', 'SessionMessagesDialog.vue',
   'StatusBar.vue'
@@ -201,7 +201,8 @@ if (files.some((x) => x.f === probeFile)) {
   }
 }
 
-  // ---------- 8. 首页第二轮契约：TokenStats 移除 + DDL 审计独占整行（2026-12-17） ----------
+  // ---------- 8. 首页第三轮契约：槽位互换 + Git 提交日志整行（2026-12-17） ----------
+  // 布局：briefing-row → gitlog-row → workbench-row（左工作文档 | 右栏 ProjectStats / TaskTimeline / DdlAuditCard）→ quick-row
   // 注意：verify 主循环已覆盖全部 dashboard .vue 编译（TokenStats.vue / TokenChart.vue 文件保留仍参与编译）
   const dashPath = join(here, '../src/components/dashboard/Dashboard.vue')
   const dashSrc = readFileSync(dashPath, 'utf-8')
@@ -212,13 +213,52 @@ if (files.some((x) => x.f === probeFile)) {
     else fail('Dashboard 仍引用 TokenStats（第二轮要求删除）')
     if (!/tokenStatsRef/.test(dashScript) && !/tokenStatsRef/.test(dashTpl)) pass('Dashboard 已移除 tokenStatsRef 与刷新调用')
     else fail('Dashboard 仍残留 tokenStatsRef')
-    if (/class="ddl-row"/.test(dashTpl) && dashTpl.indexOf('<DdlAuditCard') > dashTpl.indexOf('class="workbench-row"')) pass('DdlAuditCard 移出 side-col，位于 workbench-row 之后独占整行（.ddl-row）')
-    else fail('DdlAuditCard 未移至 workbench-row 之后独占整行')
-    if (/\.ddl-row\s*\{[^}]*display:\s*grid/.test(dashSrc)) pass('Dashboard 含 .ddl-row 网格独占样式')
-    else fail('Dashboard 缺少 .ddl-row 网格独占样式')
-    const sideCol = dashTpl.slice(dashTpl.indexOf('class="side-col"'), dashTpl.indexOf('</div>', dashTpl.indexOf('class="side-col"')))
-    if (!sideCol.includes('<DdlAuditCard') && !sideCol.includes('<TokenStats')) pass('side-col 内不再含 DdlAuditCard / TokenStats')
-    else fail('side-col 内仍含 DdlAuditCard 或 TokenStats')
+
+    // side-col 区块（side-col 内无嵌套 div，首个 </div> 即区块结尾）
+    const sideIdx = dashTpl.indexOf('class="side-col"')
+    const sideCol = (() => {
+      if (sideIdx === -1) return ''
+      const end = dashTpl.indexOf('</div>', sideIdx)
+      return end === -1 ? '' : dashTpl.slice(sideIdx, end)
+    })()
+    // quick-row 区块（原 ddl-row 位置，独占底部整行）
+    const quickIdx = dashTpl.indexOf('class="quick-row"')
+    const quickBlock = (() => {
+      if (quickIdx === -1) return ''
+      const start = dashTpl.lastIndexOf('<div', quickIdx)
+      const end = dashTpl.indexOf('</div>', quickIdx)
+      return start === -1 || end === -1 ? '' : dashTpl.slice(start, end)
+    })()
+
+    // DdlAuditCard 在 side-col 内且位于 TaskTimeline 之后
+    if (sideCol.includes('<DdlAuditCard') && sideCol.includes('ref="ddlAuditRef"') && sideCol.indexOf('<DdlAuditCard') > sideCol.indexOf('<TaskTimeline')) pass('DdlAuditCard 位于 side-col 内且位于 TaskTimeline 之后')
+    else fail('DdlAuditCard 须位于 side-col 内且位于 TaskTimeline 之后')
+
+    // QuickActions 移出 side-col 并位于底部整行 .quick-row
+    if (quickIdx !== -1 && quickBlock.includes('<QuickActions') && quickBlock.includes('ref="quickActionsRef"') && !sideCol.includes('<QuickActions') && dashTpl.indexOf('class="quick-row"') > dashTpl.indexOf('class="workbench-row"')) pass('QuickActions 已移出 side-col，位于 workbench-row 之后的 .quick-row 独占整行')
+    else fail('QuickActions 未移至底部 .quick-row 独占整行')
+
+    // GitAdminLog 位于 briefing-row 与 workbench-row 之间的 .gitlog-row
+    const briefingIdx = dashTpl.indexOf('class="briefing-row"')
+    const gitlogIdx = dashTpl.indexOf('class="gitlog-row"')
+    const workbenchIdx = dashTpl.indexOf('class="workbench-row"')
+    if (briefingIdx !== -1 && gitlogIdx !== -1 && workbenchIdx !== -1 && gitlogIdx > briefingIdx && gitlogIdx < workbenchIdx && dashTpl.indexOf('<GitAdminLog') > gitlogIdx && dashTpl.indexOf('<GitAdminLog') < workbenchIdx) pass('GitAdminLog 位于 briefing-row 与 workbench-row 之间的 .gitlog-row')
+    else fail('GitAdminLog 未位于 briefing-row 与 workbench-row 之间')
+
+    if (dashScript.includes("import GitAdminLog from './GitAdminLog.vue'")) pass("Dashboard script 含 import GitAdminLog from './GitAdminLog.vue'")
+    else fail('Dashboard 缺少 GitAdminLog 导入')
+    if (/gitLogRef\.value\?\.refresh/.test(dashScript)) pass('Dashboard 统一刷新回调接入 gitLogRef.value?.refresh()')
+    else fail('Dashboard 统一刷新回调未接入 gitLogRef.value?.refresh()')
+
+    if (/\.quick-row\s*\{[^}]*display:\s*grid/.test(dashSrc)) pass('Dashboard 含 .quick-row 网格独占样式')
+    else fail('Dashboard 缺少 .quick-row 网格独占样式')
+    if (/\.gitlog-row\s*\{[^}]*display:\s*grid/.test(dashSrc)) pass('Dashboard 含 .gitlog-row 网格独占样式')
+    else fail('Dashboard 缺少 .gitlog-row 网格独占样式')
+    if (!/class="ddl-row"/.test(dashTpl) && !/\.ddl-row\s*\{/.test(dashSrc)) pass('Dashboard 已移除旧 .ddl-row 容器与样式')
+    else fail('Dashboard 仍残留旧 .ddl-row 容器或样式')
+
+    if (!sideCol.includes('<TokenStats')) pass('side-col 内不再含 TokenStats')
+    else fail('side-col 内仍含 TokenStats')
     if (files.some((x) => x.f === 'TokenStats.vue')) pass('TokenStats.vue 文件保留（首页不再引用）')
     else fail('TokenStats.vue 文件被误删（本轮要求保留）')
   }

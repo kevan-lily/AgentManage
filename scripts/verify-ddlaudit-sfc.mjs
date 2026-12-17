@@ -203,7 +203,7 @@ if (!propsMatch) {
   )
 }
 
-// ---------- 7. Dashboard.vue 挂载：模板含 DdlAuditCard（workbench-row 之后 .ddl-row 独占整行）且 import 路径正确 ----------
+// ---------- 7. Dashboard.vue 挂载：模板含 DdlAuditCard（位于 side-col 内、TaskTimeline 之后）且 import 路径正确 ----------
 let dashboardSource = ''
 try {
   dashboardSource = readFileSync(dashboardPath, 'utf-8')
@@ -215,24 +215,18 @@ if (dashboardSource) {
   const dashScript = dashboardSource.slice(dashboardSource.indexOf('<script'))
   assert(dashTpl.includes('<DdlAuditCard'), 'Dashboard 模板含 <DdlAuditCard> 挂载')
   assert(dashTpl.includes('ref="ddlAuditRef"'), 'Dashboard 模板 DdlAuditCard 带 ref="ddlAuditRef"')
-  // 第二轮（2026-12-17）：DdlAuditCard 已移出 side-col，改在 workbench-row 之后的 .ddl-row 独占整行
-  const workbenchIdx = dashTpl.indexOf('class="workbench-row"')
-  const ddlRowIdx = dashTpl.indexOf('class="ddl-row"')
-  const ddlRowBlock = (() => {
-    if (ddlRowIdx === -1) return ''
-    const start = dashTpl.lastIndexOf('<div', ddlRowIdx)
-    const end = dashTpl.indexOf('</div>', ddlRowIdx)
-    return start === -1 || end === -1 ? '' : dashTpl.slice(start, end)
-  })()
+  // 第三轮（2026-12-17 槽位互换）：DdlAuditCard 移回 side-col 内，位于 TaskTimeline 之后
+  const sideColIdx = dashTpl.indexOf('class="side-col"')
   const sideColBlock = (() => {
-    const sideIdx = dashTpl.indexOf('class="side-col"')
-    if (sideIdx === -1) return ''
-    const end = dashTpl.indexOf('</div>', sideIdx)
-    return end === -1 ? '' : dashTpl.slice(sideIdx, end)
+    if (sideColIdx === -1) return ''
+    const end = dashTpl.indexOf('</div>', sideColIdx)
+    return end === -1 ? '' : dashTpl.slice(sideColIdx, end)
   })()
+  const timelineIdxInSide = sideColBlock.indexOf('<TaskTimeline')
+  const ddlIdxInSide = sideColBlock.indexOf('<DdlAuditCard')
   assert(
-    workbenchIdx !== -1 && ddlRowIdx > workbenchIdx && ddlRowBlock.includes('<DdlAuditCard') && ddlRowBlock.includes('ref="ddlAuditRef"') && !sideColBlock.includes('<DdlAuditCard'),
-    'DdlAuditCard 位于 workbench-row 之后的 .ddl-row 容器内（独占整行，已移出 side-col）'
+    sideColIdx !== -1 && timelineIdxInSide !== -1 && ddlIdxInSide > timelineIdxInSide && sideColBlock.includes('ref="ddlAuditRef"'),
+    'DdlAuditCard 位于 side-col 内且位于 TaskTimeline 之后（右栏半边展示）'
   )
   assert(
     dashScript.includes("import DdlAuditCard from './DdlAuditCard.vue'"),

@@ -68,6 +68,10 @@ export async function getAmuiRpc() {
     insightDelete: (id) => amuiCall('insight.delete', { id }),
     // 列 DDL 审计条目：{ limit?, agent? } → { version, entries }；createdAt 倒序，command 已在服务层做密码遮蔽
     ddlList: (input = {}) => amuiCall('ddl.list', input),
+    // 列 git_admin 提交日志：{ date?, limit? } → { version, entries }；time 倒序，date 为本地时区 YYYY-MM-DD 当天过滤
+    gitLogList: (input = {}) => amuiCall('gitlog.list', input),
+    // 记录 git_admin 提交日志：{ commits?, tag?, branch?, pushed?, pushBranch?, conflict?, conflictNote?, directory?, agent?, time? } → { ok, entry }
+    gitLogRecord: (input) => amuiCall('gitlog.record', input),
     // 读图谱语义边：{} → { version, generatedAt, model, edges }；文件缺失时 generatedAt=0、edges=[]
     edgeList: () => amuiCall('edge.list', {}),
     // 读文档树：{} → { groups }；白名单根分组（全局配置 / 接口文档 / 项目文档）
@@ -108,10 +112,16 @@ export async function getAmuiRpc() {
     backupImport: (archiveBase64) => amuiCall('backup.import', { archiveBase64 }),
     // 列任务卡：{} → { cards }；读 amui/taskboard/taskboard.json，目录缺失返回空数组
     taskboardList: () => amuiCall('taskboard.list', {}),
-    // 新建/更新任务卡：{ id?, title, description, leader, members, directory? } → { card }；无 id 新建、有 id 更新（保留 createdAt），directory 显式传入才覆盖
+    // 新建/更新任务卡：{ id?, title, description, leader, members, directory?, attachments? } → { card }；无 id 新建、有 id 更新（保留 createdAt），directory/attachments 显式传入才覆盖
     taskboardSave: (input) => amuiCall('taskboard.save', input),
     // 删除任务卡：{ id } → { ok }；目标不存在时插件侧抛错（非幂等），前端按失败提示处理
     taskboardRemove: (id) => amuiCall('taskboard.remove', { id }),
+    // 上传任务卡附件：{ name, mime, dataBase64 } → { attachment }；单附件上限 5MiB，服务端按实际字节数校验
+    taskboardAttachmentSave: (input) => amuiCall('taskboard.attachment.save', input),
+    // 读任务卡附件：{ id } → { attachment }（含 dataBase64 内容）；非法 id 由插件侧拒绝
+    taskboardAttachmentGet: (id) => amuiCall('taskboard.attachment.get', { id }),
+    // 删任务卡附件：{ id } → { ok }；目录不存在时插件侧幂等成功（前端按 best-effort 处理）
+    taskboardAttachmentRemove: (id) => amuiCall('taskboard.attachment.remove', { id }),
     // 列 git 仓库分支：{ directory } → { directory, current, branches }；非 git 目录 / git 不可用由插件侧抛错（前端降级处理）
     gitBranches: (directory) => amuiCall('git.branches', { directory })
   }

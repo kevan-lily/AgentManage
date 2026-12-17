@@ -13,19 +13,24 @@
       <AgentMatters ref="briefingCardRef" />
     </div>
 
-    <!-- 第二行：文档工作台——左工作文档全高主导，右栏堆叠其余模块（TokenStats 已从首页移除，右栏保留 ProjectStats / TaskTimeline / QuickActions） -->
+    <!-- 第二行：Git 提交日志（第三轮新增，整行，位于员工事项下方） -->
+    <div class="gitlog-row">
+      <GitAdminLog ref="gitLogRef" />
+    </div>
+
+    <!-- 第三行：文档工作台——左工作文档全高主导，右栏堆叠其余模块（TokenStats 已从首页移除，右栏为 ProjectStats / TaskTimeline / DdlAuditCard） -->
     <div class="workbench-row">
       <DocumentTree class="doc-widget" ref="documentTreeRef" />
       <div class="side-col">
         <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
         <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
-        <QuickActions ref="quickActionsRef" />
+        <DdlAuditCard ref="ddlAuditRef" />
       </div>
     </div>
 
-    <!-- DDL 审计行：移出右栏后独占整行（样式沿用 briefing-row 的网格独占模式） -->
-    <div class="ddl-row">
-      <DdlAuditCard ref="ddlAuditRef" />
+    <!-- 快捷操作行：从右栏移到底部独占整行（原 DDL 审计位置，样式沿用网格独占模式） -->
+    <div class="quick-row">
+      <QuickActions ref="quickActionsRef" />
     </div>
 
     <!-- 自动刷新提示 -->
@@ -48,6 +53,7 @@ import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import DdlAuditCard from './DdlAuditCard.vue'
 import AgentMatters from './AgentMatters.vue'
+import GitAdminLog from './GitAdminLog.vue'
 
 const usageStore = useUsageStore()
 
@@ -59,6 +65,7 @@ const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
 const briefingCardRef = ref(null) // 员工事项卡（自带首拉，refresh 供统一刷新回调调用）
 const ddlAuditRef = ref(null) // DDL 审计卡（自带首拉，refresh 供统一刷新回调调用）
+const gitLogRef = ref(null) // Git 提交日志卡（自带首拉，refresh 供统一刷新回调调用）
 const countdown = ref(30)
 let refreshTimer = null
 
@@ -105,6 +112,10 @@ async function refreshAllComponents() {
   // 7. 刷新 DDL 审计卡（与简报卡同模式：ref.refresh() 由卡片内部拉数，内部有防重入锁）
   if (ddlAuditRef.value?.refresh) {
     ddlAuditRef.value.refresh()
+  }
+  // 8. 刷新 Git 提交日志卡（同模式：ref.refresh() 内部拉数，内部有防重入锁）
+  if (gitLogRef.value?.refresh) {
+    gitLogRef.value.refresh()
   }
 }
 
@@ -156,8 +167,17 @@ onUnmounted(() => {
   align-items: start;
 }
 
-/* DDL 审计行：移出右栏后独占整行（复用 briefing-row 的网格独占模式） */
-.ddl-row {
+/* Git 提交日志行：员工事项下方整行（复用 briefing-row 的网格独占模式） */
+.gitlog-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* 快捷操作行：从右栏移到底部独占整行（复用 briefing-row 的网格独占模式） */
+.quick-row {
   width: 100%;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
