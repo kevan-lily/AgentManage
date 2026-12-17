@@ -1,6 +1,7 @@
 // Task 11 发起会话验证：照抄 scripts/verify-taskboard-sfc.mjs（compiler-sfc 解析 + 文本断言）
-// 断言八类契约（Task 11「真执行」按钮全部落在 TaskCard.vue；Task 4 面板重做后契约同步更新）：
-//   1. TaskCard.vue 编译零错误（parse / compileScript / compileTemplate 三道全过）
+// 断言八类契约（2026-12-16 三轮返工：面板随完整编辑表单从 TaskCard.vue 迁入 TaskCardEditor.vue，
+// 断言宿主改为两文件拼接，摘要卡只保留 drop 入队与 open 事件）：
+//   1. TaskCard.vue / TaskCardEditor.vue 编译零错误（parse / compileScript / compileTemplate 三道全过）
 //   2. 「发起会话」按钮存在且默认启用（不做隐藏开关；spike 已实测通过）
 //   3. 选目标项目交互：打开面板时拉取项目清单（store.loadProjects / rememberedProjects / projects
 //      三来源至少其一），且卡上 directory 已填时作为默认选中
@@ -22,47 +23,60 @@ import { dirname, join } from 'node:path'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const cardPath = join(root, 'src/components/workbench/TaskCard.vue')
+const editorCardPath = join(root, 'src/components/workbench/TaskCardEditor.vue')
 
 let failed = 0
 const fail = (msg) => { failed++; console.log('FAIL ' + msg) }
 const pass = (msg) => console.log('PASS ' + msg)
 
 // ---------- 1. 文件存在 + 编译零错误 ----------
-let source
-try {
-  source = readFileSync(cardPath, 'utf-8')
-} catch {
-  console.log('FAIL TaskCard.vue 组件文件不存在: ' + cardPath)
-  process.exit(1)
-}
-const { descriptor, errors } = parse(source, { filename: 'TaskCard.vue' })
-const fileErrors = [...errors]
-if (descriptor.scriptSetup || descriptor.script) {
+// 2026-12-16 三轮返工：发起会话面板随完整编辑表单从 TaskCard 迁入 TaskCardEditor（摘要卡 + 抽屉拆分），
+// 断言宿主改为两文件拼接（面板逻辑在编辑器，摘要卡只保留 drop 入队与 open 事件）
+function compileOne(path, label) {
+  let source
   try {
-    compileScript(descriptor, { id: 'TaskCard.vue' })
-  } catch (e) {
-    fileErrors.push(e)
+    source = readFileSync(path, 'utf-8')
+  } catch {
+    console.log('FAIL ' + label + ' 组件文件不存在: ' + path)
+    process.exit(1)
   }
-}
-if (descriptor.template) {
-  const tpl = compileTemplate({
-    id: 'TaskCard.vue',
-    filename: 'TaskCard.vue',
-    source: descriptor.template.content,
-    compilerOptions: { mode: 'module' }
-  })
-  fileErrors.push(...tpl.errors)
-}
-if (fileErrors.length > 0) {
-  fail('TaskCard.vue SFC 编译错误')
-  for (const e of fileErrors) console.log('  ', e.message ?? e)
-} else {
-  pass('TaskCard.vue SFC 编译零错误')
+  const { descriptor, errors } = parse(source, { filename: label })
+  const fileErrors = [...errors]
+  if (descriptor.scriptSetup || descriptor.script) {
+    try {
+      compileScript(descriptor, { id: label })
+    } catch (e) {
+      fileErrors.push(e)
+    }
+  }
+  if (descriptor.template) {
+    const tpl = compileTemplate({
+      id: label,
+      filename: label,
+      source: descriptor.template.content,
+      compilerOptions: { mode: 'module' }
+    })
+    fileErrors.push(...tpl.errors)
+  }
+  if (fileErrors.length > 0) {
+    fail(label + ' SFC 编译错误')
+    for (const e of fileErrors) console.log('  ', e.message ?? e)
+  } else {
+    pass(label + ' SFC 编译零错误')
+  }
+  return descriptor
 }
 
-// setup 与 template 原文（文本断言直接打关键字）
-const setupText = descriptor.scriptSetup?.content || descriptor.script?.content || ''
-const templateText = descriptor.template?.content || ''
+const cardDescriptor = compileOne(cardPath, 'TaskCard.vue')
+const editorDescriptor = compileOne(editorCardPath, 'TaskCardEditor.vue')
+
+// setup 与 template 原文（文本断言直接打关键字；两文件拼接，面板断言在编辑器段命中）
+const setupText = [cardDescriptor, editorDescriptor]
+  .map((d) => d.scriptSetup?.content || d.script?.content || '')
+  .join('\n')
+const templateText = [cardDescriptor, editorDescriptor]
+  .map((d) => d.template?.content || '')
+  .join('\n')
 
 // ---------- 2. 「发起会话」按钮存在且默认启用 ----------
 // 精确断言按钮事件绑定（模板注释里的历史文案不算数）
@@ -89,11 +103,27 @@ if (/selectedDirectory\.value\s*=\s*props\.card\.directory/.test(setupText)) {
   fail('未实现「卡上 directory 已填则默认选中」（缺 selectedDirectory.value = props.card.directory）')
 }
 
-// ---------- 4. 选队长交互：默认当前卡 leader ----------
-if (/(默认.*leader|leader.*默认|selectedLeader\.value = )/.test(setupText)) {
-  pass('队长选择默认当前卡 leader')
+// ---------- 4. 选队长交互：会话入口锁首席技术官（2026-12-17 用户拍板，不再可选） ----------
+if (/LAUNCH_LEADER\s*=\s*'lizhengkai_skill'/.test(setupText)) {
+  pass('队长锁首席技术官：常量 LAUNCH_LEADER = lizhengkai_skill')
 } else {
-  fail('队长选择未默认当前卡 leader')
+  fail('缺常量 LAUNCH_LEADER = lizhengkai_skill（发起会话必须锁首席技术官）')
+}
+if (!/leaderOptions/.test(setupText + templateText) && !/selectedLeader/.test(setupText + templateText)) {
+  pass('已删除队长下拉选项（leaderOptions / selectedLeader 不再存在）')
+} else {
+  fail('仍残留队长下拉（leaderOptions / selectedLeader 必须删除）')
+}
+const launchSessionBody = extractFnBody(setupText, 'onLaunchSession')
+if (launchSessionBody && !/请先设置队长/.test(launchSessionBody)) {
+  pass('onLaunchSession 无「请先设置队长」拦截（不再依赖任务卡草稿队长）')
+} else {
+  fail('onLaunchSession 仍拦截「请先设置队长」')
+}
+if (templateText.includes('会话指令统一由首席技术官发起') && /agentNameOf\(LAUNCH_LEADER\)/.test(templateText)) {
+  pass('发起面板「队长」字段只读展示首席技术官 + 说明文案')
+} else {
+  fail('发起面板「队长」字段缺只读展示（未显示首席技术官/说明文案）')
 }
 
 // ---------- 5. prompt 复用 buildTaskMd + 调度指令（Task 4 起组装抽入 promptText computed） ----------
@@ -106,6 +136,11 @@ if (promptBlock && promptBlock.includes('buildTaskMd(')) {
   pass('promptText computed 内复用 buildTaskMd 产出任务单主体（预览与提交共用）')
 } else {
   fail('promptText computed 未复用 buildTaskMd（任务单主体必须走既有产出）')
+}
+if (promptBlock && /leader:\s*LAUNCH_LEADER/.test(promptBlock)) {
+  pass('promptText 的 taskMd leader 恒为 LAUNCH_LEADER')
+} else {
+  fail('promptText 的 taskMd leader 必须恒为 LAUNCH_LEADER')
 }
 if (promptBlock && /调度/.test(promptBlock)) {
   pass('prompt 前置调度指令（含「调度」语义文案）')
@@ -125,15 +160,28 @@ if (/session\.create/.test(setupText) && /location\s*:\s*\{\s*directory/.test(se
   fail('session.create 未以 location.directory 传会话目标目录')
 }
 if (/agentNameOf/.test(setupText)) {
-  pass('存在 agentNameOf 映射函数（id → name，附件 agents 需 name）')
+  pass('存在 agentNameOf 映射函数（id → 展示名，仅用于显示）')
 } else {
-  fail('缺 agentNameOf 映射函数（附件 agents 需以 name 传递）')
+  fail('缺 agentNameOf 映射函数（摘要行与抽屉头部显示需要）')
+}
+// 2026-12-16 修复：执行者必须在 session.create 时用 agent 指定（Agent.ID）。
+// 只往 prompt 传 agents 不行——那是「agent 附件」语义，实测会话 agent 落成 null，
+// 服务端用默认 build 跑，任务卡配置的队长被架空。
+if (/session\.create/.test(setupText) && /agent\s*:\s*LAUNCH_LEADER/.test(setupText)) {
+  pass('session.create 传 agent: LAUNCH_LEADER（执行者恒为首席技术官）')
+} else {
+  fail('session.create 未传 agent: LAUNCH_LEADER（执行者必须锁首席技术官）')
 }
 if (/session\.prompt/.test(setupText) && /sessionID/.test(setupText) && /text:/.test(setupText)
-  && /agents\s*:\s*\[\s*\{\s*name/.test(setupText)) {
-  pass('session.prompt 带 sessionID/text/agents（agent 附件）')
+  && !/agents\s*:\s*\[\s*\{\s*name/.test(setupText)) {
+  pass('session.prompt 带 sessionID/text 且不传 agents（执行者已由 create 决定）')
 } else {
-  fail('session.prompt 缺 sessionID/text/agents（agents 形状须为 [{ name }]）')
+  fail('session.prompt 形状不对：应为 sessionID + text，不再传 agents 附件')
+}
+if (/:leader-agent-id="conversationSession\.leaderName"/.test(templateText)) {
+  pass('抽屉另传 leader-agent-id（switchAgent 要用 id，display 用 name）')
+} else {
+  fail('抽屉缺 :leader-agent-id 绑定（只有展示名会导致切换执行者失败）')
 }
 
 // ---------- 7. 结果路径（Task 4 起：成功不跳项目页，改 toast + 会话记录落卡 + 会话抽屉） ----------
@@ -142,10 +190,10 @@ if (routerPushText(setupText)) {
 } else {
   pass('发起成功不再跳项目页（Task 4 契约：无 /project/detail 跳转）')
 }
-if (/props\.card\.sessions/.test(setupText) && /leaderName:\s*selectedLeader\.value/.test(setupText)) {
-  pass('发起成功会话记录落卡（sessions 合并既有列表全量，leaderName 记面板选定队长）')
+if (/props\.card\.sessions/.test(setupText) && /leaderName:\s*LAUNCH_LEADER/.test(setupText)) {
+  pass('发起成功会话记录落卡（sessions 合并既有列表全量，leaderName 恒记 LAUNCH_LEADER）')
 } else {
-  fail('发起成功缺会话记录落卡（须合并 props.card.sessions 全量列表，leaderName 取 selectedLeader）')
+  fail('发起成功缺会话记录落卡（须合并 props.card.sessions 全量列表，leaderName 取 LAUNCH_LEADER）')
 }
 if (/conversationSession/.test(setupText)) {
   pass('发起成功打开会话抽屉（conversationSession 占位，Task 5 换真组件）')

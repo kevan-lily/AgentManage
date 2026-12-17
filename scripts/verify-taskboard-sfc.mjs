@@ -14,7 +14,8 @@
 //      setData('text/agent-name')——两端 dataTransfer 类型一致
 //   5. 导出任务单（编辑抽屉 TaskCardEditor 内）：模板含「导出任务单」按钮，setup 走 Blob 下载 +
 //      navigator.clipboard 双通道，无队长拦截（leader 为空时先报「请先设置队长」，不调 buildTaskMd 不产文件）
-//   6. 队长转移：点击队员行换 leader 且校验目标仍在 members 内；首位入队者默认队长（摘要卡 drop 端）
+//   6. 队长转移：点击队员行换 leader 且校验目标仍在 members 内；首位入队者默认队长（摘要卡 drop 端）；
+//      2026-12-17 草稿语义：抽屉内转移/移出/候选切换改草稿，校验目标为草稿队员 draftMembers
 //   7. 持久化链路：TaskBoard setup 调 store.loadTaskboard / saveTaskboard / removeTaskboard 且挂载即拉取；
 //      编辑器删除走 ElMessageBox.confirm 二次确认；TaskBoard 删除失败 catch 后 toast 含原因（remove 非幂等）
 //   8. 空态与新建（三轮改版）：TaskBoard 模板含空态文案「拖一个 agent 开始组队」与「新建任务卡」按钮；
@@ -33,7 +34,9 @@
 //      5MiB 前端拦截、复用 utils/base64.js、串行上传（无 Promise.all）、draftAttachments 草稿与 watch、
 //      buildInput 带 attachments、删除先改草稿再 best-effort 清目录、下载 base64→Blob；
 //      队员槽位 grid repeat(auto-fill,minmax(84px,1fr))、tile 挂 avatar-hover-host + AvatarIcon size 44、
-//      队长 is-leader + 👑、× 移出 @click.stop、点击 tile 仍 onPromote；client.js 三个附件门面方法
+//      队长 is-leader + 👑、× 移出 @click.stop、点击 tile 仍 onPromote；client.js 三个附件门面方法；
+//      候选网格（2026-12-17）：切换只改草稿 draftMembers/draftLeader、不 emit save，点「保存」统一落盘
+//      （用户反馈推翻设计文档「变更即保存」，断言 12.5.1 与块 6 同步按草稿语义改写）
 //  13. 附件清盘时机（验收缺陷修复）：TaskBoard 保存成功后按差集清盘
 //  14. 摘要卡 + 编辑抽屉（2026-12-16 三轮返工）：TaskCard 单行摘要（队长头像 24/标题/岗位徽章/队员重叠头像/
 //      附件会话徽章/最近活动时间）整卡点击 emit open、drop 入队走 buildTaskInput；TaskBoard 单一 el-drawer
@@ -437,8 +440,10 @@ if (leaderIdx !== -1 && buildIdx !== -1 && leaderIdx < buildIdx) {
 }
 
 // ---------- 6. 队长转移：仍在 members 内 + 首位入队默认队长 ----------
-if (/members\.includes\(/.test(cardSetup)) pass('队长转移校验目标仍在 members 内')
-else fail('队长转移缺 members.includes 校验（leader 换位必须仍在队伍内）')
+// 2026-12-17 草稿语义：抽屉内转移队长/移出队员/候选切换都改草稿，校验目标必须在草稿队员
+// （draftMembers）内；摘要卡 drop 端（TaskCard setup）仍校验卡上 members，不受草稿改动影响
+if (/draftMembers\.value\.includes\(/.test(cardSetup)) pass('队长转移校验目标仍在草稿队员内（draftMembers.value.includes，2026-12-17 草稿语义）')
+else fail('队长转移缺草稿队员校验（leader 换位必须仍在 draftMembers 内）')
 if (/card\.leader\s*\|\|\s*name|leader\s*\|\|\s*name/.test(cardSetup)) pass('首位入队者默认队长（leader 为空时取新队员）')
 else fail('入队缺「首位默认队长」逻辑')
 
@@ -501,11 +506,48 @@ if ((navJump.test(cardSetup) && /project\/detail/.test(cardSetup)) || (navJump.t
   pass('发起成功不再跳项目页（无 router.push/replace /project/detail 跳转）')
 }
 // 9.3 sessions 落卡：合并既有 props.card.sessions 全量列表 + 新记录（只传新一条会清掉既有记录），
-// leaderName 取发起面板选定的队长（selectedLeader），不是卡片当前 leader
-if (/\.\.\.\(props\.card\.sessions\s*\|\|\s*\[\]\)/.test(cardSetup) && /leaderName:\s*selectedLeader\.value/.test(cardSetup)) {
-  pass('发起落卡 sessions：合并既有 props.card.sessions + 新记录，leaderName 用面板选定队长')
+// 2026-12-17 会话入口锁首席技术官：leaderName 与 session.create 的 agent 恒为 LAUNCH_LEADER
+if (/\.\.\.\(props\.card\.sessions\s*\|\|\s*\[\]\)/.test(cardSetup) && /leaderName:\s*LAUNCH_LEADER/.test(cardSetup)) {
+  pass('发起落卡 sessions：合并既有 props.card.sessions + 新记录，leaderName 恒用 LAUNCH_LEADER')
 } else {
-  fail('发起落卡 sessions 缺失或不安全（必须展开合并 props.card.sessions 全量列表，leaderName 取 selectedLeader）')
+  fail('发起落卡 sessions 缺失或不安全（必须展开合并 props.card.sessions 全量列表，leaderName 恒取 LAUNCH_LEADER）')
+}
+// 9.3b 发起会话锁首席技术官（2026-12-17 用户拍板）：常量 + session.create 执行者 + taskMd leader 全链路恒等
+if (/LAUNCH_LEADER\s*=\s*'lizhengkai_skill'/.test(cardSetup)) {
+  pass('发起会话常量 LAUNCH_LEADER = lizhengkai_skill')
+} else {
+  fail('缺少常量 LAUNCH_LEADER = lizhengkai_skill（会话入口必须锁首席技术官）')
+}
+if (/session\.create\(\{[\s\S]{0,400}?agent:\s*LAUNCH_LEADER/.test(cardSetup)) {
+  pass('session.create 的 agent 恒为 LAUNCH_LEADER（发起面板不再可选其它执行者）')
+} else {
+  fail('session.create 的 agent 必须恒为 LAUNCH_LEADER')
+}
+if (/leader:\s*LAUNCH_LEADER/.test(cardSetup)) {
+  pass('promptText 的 buildTaskMd leader 恒为 LAUNCH_LEADER')
+} else {
+  fail('buildTaskMd 的 leader 必须恒为 LAUNCH_LEADER')
+}
+if (!/leaderOptions/.test(cardSetup + cardTpl) && !/selectedLeader/.test(cardSetup + cardTpl)) {
+  pass('发起面板已删除 leaderOptions / selectedLeader（队长不再可选）')
+} else {
+  fail('发起面板仍残留 leaderOptions / selectedLeader（会话执行者必须锁死）')
+}
+const onLaunchSessionBody = (cardSetup.match(/async function onLaunchSession\(\) \{[\s\S]*?\n\}/) || [''])[0]
+if (onLaunchSessionBody && !/请先设置队长/.test(onLaunchSessionBody) && /dialogVisible\.value\s*=\s*true/.test(onLaunchSessionBody)) {
+  pass('onLaunchSession 删除「请先设置队长」拦截（发起不再依赖任务卡草稿队长）')
+} else {
+  fail('onLaunchSession 仍拦截「请先设置队长」或缺打开面板逻辑')
+}
+if (cardTpl.includes('会话指令统一由首席技术官发起') && /agentNameOf\(LAUNCH_LEADER\)/.test(cardTpl) && /roleNameOf\(LAUNCH_LEADER\)/.test(cardTpl)) {
+  pass('发起面板「队长」字段只读展示首席技术官（头像名 + 岗位 tag + 说明文案）')
+} else {
+  fail('发起面板「队长」字段缺只读展示（agentNameOf/roleNameOf LAUNCH_LEADER + 说明文案）')
+}
+if (/name === LAUNCH_LEADER/.test(cardTpl)) {
+  pass('队员阵容 👑 队长角标按 LAUNCH_LEADER 判定')
+} else {
+  fail('队员阵容 👑 队长角标未按 LAUNCH_LEADER 判定')
 }
 // 9.4 分支信息降级文案：非 git 仓库 / git 不可用时灰字提示，不阻塞发起
 if (cardTpl.includes('分支信息不可用')) pass('分支信息降级文案「分支信息不可用」存在（失败不阻塞发起）')
@@ -715,12 +757,14 @@ if (/:title="tileTitle\(name\)"/.test(cardTplEditor) && /`\$\{name\}\$\{role/.te
 } else {
   fail('tile title 契约缺失（:title=tileTitle(name) 且 tileTitle 以 id 开头）')
 }
-// 12.5.1 候选网格（2026-12-17 抽屉内多选添加队员）：区块标题/候选卡/高亮/空态/切换保存契约
+// 12.5.1 候选网格（2026-12-17 抽屉内多选添加队员）：区块标题/候选卡/高亮/空态/切换草稿契约。
+// 2026-12-17 用户反馈推翻设计文档「变更即保存」：切换只改草稿、点「保存」统一落盘，
+// 断言随之改写——onToggleCandidate 不得 emit save / ensureTitle，须写回 draftMembers/draftLeader
 if (cardTpl.includes('添加队员')) pass('候选网格区块标题「添加队员」存在')
 else fail('候选网格区块标题「添加队员」缺失')
 if (/class="candidate-tile avatar-hover-host"/.test(cardTpl)) pass('候选网格候选卡 class="candidate-tile avatar-hover-host" 存在')
 else fail('候选网格候选卡 class="candidate-tile avatar-hover-host" 缺失')
-if (cardTpl.includes('onToggleCandidate')) pass('候选卡点击绑定 onToggleCandidate（勾选切换即保存）')
+if (cardTpl.includes('onToggleCandidate')) pass('候选卡点击绑定 onToggleCandidate（勾选切换即改草稿，2026-12-17 草稿语义）')
 else fail('候选卡未绑定 onToggleCandidate')
 if (cardTpl.includes('is-in-team')) pass('候选卡已入队高亮 is-in-team')
 else fail('候选卡缺 is-in-team 高亮态')
@@ -728,8 +772,21 @@ if (cardTpl.includes('工位清单为空')) pass('候选网格空态文案「工
 else fail('候选网格空态文案「工位清单为空」缺失')
 if (cardSetup.includes("import { buildTaskMd, formatSize, toggleMember } from './TaskCard.vue'")) pass('TaskCardEditor 引入 toggleMember（普通块导出直测契约）')
 else fail('TaskCardEditor 未按契约引入 toggleMember')
-if (/function onToggleCandidate[\s\S]{0,200}if \(!ensureTitle\(\)\) return/.test(cardSetup)) pass('onToggleCandidate 走 ensureTitle 前置校验（未填标题拦截，不 emit save）')
-else fail('onToggleCandidate 缺 ensureTitle 前置校验')
+// 2026-12-17 用户反馈推翻「变更即保存」（原断言：onToggleCandidate 走 ensureTitle + emit save）：
+// 抽屉内选人只改草稿，点「保存」统一落盘——onToggleCandidate 改为 toggleMember 结果写回
+// draftMembers/draftLeader，不得再含 emit('save') 与 ensureTitle()（标题闸留给 onSave/onConfirmLaunch）
+const toggleFnIdx = cardSetup.indexOf('function onToggleCandidate')
+const toggleFnBody = toggleFnIdx === -1 ? '' : cardSetup.slice(toggleFnIdx, cardSetup.indexOf('\n}', toggleFnIdx))
+if (toggleFnBody.includes('toggleMember(draftMembers.value, draftLeader.value, id)') && toggleFnBody.includes('draftMembers.value = res.members') && toggleFnBody.includes('draftLeader.value = res.leader')) {
+  pass('onToggleCandidate 走 toggleMember 写回草稿（draftMembers/draftLeader，2026-12-17 草稿语义）')
+} else {
+  fail('onToggleCandidate 未写回草稿（须 toggleMember(draftMembers.value, draftLeader.value, id) 结果写回 draftMembers/draftLeader）')
+}
+if (toggleFnBody && !toggleFnBody.includes("emit('save'") && !toggleFnBody.includes('ensureTitle()')) {
+  pass('onToggleCandidate 只改草稿不落盘（无 emit save、无 ensureTitle，标题闸留给 onSave/onConfirmLaunch）')
+} else {
+  fail('onToggleCandidate 仍走即时保存（2026-12-17 草稿语义要求删除 emit save 与 ensureTitle）')
+}
 
 // 12.6 附件 RPC 门面（api/client.js）：三个方法与插件侧 RPC 名一致
 const clientSource = readFileSync(join(root, 'src/api/client.js'), 'utf-8')

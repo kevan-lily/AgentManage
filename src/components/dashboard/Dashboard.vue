@@ -3,14 +3,14 @@
     <!-- 顶部细状态条：健康检测全在这里（服务状态/版本/主机/延迟/活跃会话数） -->
     <StatusBar />
 
-    <!-- 简报卡行：每日简报独占整行（容器复用 insight-row 的网格独占模式，单卡自然占满） -->
-    <div class="briefing-row">
-      <BriefingCard ref="briefingCardRef" />
-    </div>
-
-    <!-- 第一行：Agent 思维片段（独占整行；原顶部欢迎栏已删，今日三数并入 TokenStats 卡头） -->
+    <!-- 第一行：Agent 思维片段（挪到员工简报上方，2026-12-17 用户要求思维片段上移；原顶部欢迎栏已删，今日三数并入 TokenStats 卡头） -->
     <div class="insight-row">
       <InsightStream ref="insightStreamRef" />
+    </div>
+
+    <!-- 员工事项行：首页员工事项卡片网格独占整行（容器复用 insight-row 的网格独占模式，单卡自然占满） -->
+    <div class="briefing-row">
+      <AgentMatters ref="briefingCardRef" />
     </div>
 
     <!-- 第二行：文档工作台——左工作文档全高主导，右栏堆叠其余模块 -->
@@ -45,7 +45,7 @@ import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import TokenStats from './TokenStats.vue'
 import DdlAuditCard from './DdlAuditCard.vue'
-import BriefingCard from '../workbench/BriefingCard.vue'
+import AgentMatters from './AgentMatters.vue'
 
 const usageStore = useUsageStore()
 
@@ -56,7 +56,7 @@ const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
 const tokenStatsRef = ref(null)
-const briefingCardRef = ref(null) // 每日简报卡（自带首拉，refresh 供统一刷新回调调用）
+const briefingCardRef = ref(null) // 员工事项卡（自带首拉，refresh 供统一刷新回调调用）
 const ddlAuditRef = ref(null) // DDL 审计卡（自带首拉，refresh 供统一刷新回调调用）
 const countdown = ref(30)
 let refreshTimer = null
@@ -101,7 +101,7 @@ async function refreshAllComponents() {
   if (quickActionsRef.value?.loadRecentItems) {
     quickActionsRef.value.loadRecentItems()
   }
-  // 7. 刷新每日简报卡（并入既有 30 秒定时器，未新建定时器）
+  // 7. 刷新员工事项卡（并入既有 30 秒定时器，未新建定时器）
   if (briefingCardRef.value?.refresh) {
     briefingCardRef.value.refresh()
   }

@@ -16,6 +16,7 @@ const taskFiles = [
   'TokenStats.vue', 'TokenChart.vue', 'StatsCards.vue', 'SystemStatus.vue',
   'AlertsPanel.vue', 'Dashboard.vue',
   'InsightStream.vue',
+  'AgentMatters.vue',
   'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue',
   'SessionTimeline.vue', 'SessionMessagesDialog.vue',
   'StatusBar.vue'
@@ -143,6 +144,36 @@ for (const { dir, f: file } of files) {
   } else {
     const inTask = taskFiles.includes(file) ? '（本任务清单）' : '（非本任务，仅回归）'
     pass(`${file} 编译零错误${inTask}`)
+  }
+}
+
+// ---------- SessionMessagesDialog modelValue 契约（2026-12-16 简报侧实测确证空壳缺陷） ----------
+// 漏声明时 v-model 落入 attrs：模板侧 el-dialog 靠 attrs 透传能弹壳，但 props.modelValue 恒 undefined，
+// watch 守卫 (!visible || !sid) 恒提前返回、永不拉取 → 永远「该会话没有消息记录」
+{
+  const dlgPath = join(here, '../src/components/project/SessionMessagesDialog.vue')
+  const dlgSrc = readFileSync(dlgPath, 'utf-8')
+  const { descriptor: dlgDesc } = parse(dlgSrc, { filename: 'SessionMessagesDialog.vue' })
+  const dlgSetup = dlgDesc.scriptSetup?.content ?? ''
+  const dlgBindings = (() => {
+    try {
+      return compileScript(dlgDesc, { id: 'SessionMessagesDialog.vue' }).bindings ?? {}
+    } catch {
+      return {}
+    }
+  })()
+  const mv = dlgBindings['modelValue']
+  if (mv === 'props' || mv?.type === 'props') pass('SessionMessagesDialog props.modelValue 已声明（setup 绑定 type=props）')
+  else fail('SessionMessagesDialog props.modelValue 未声明（v-model 落入 attrs，弹窗有壳无内容）')
+  if (/modelValue[\s\S]{0,80}type:\s*Boolean[\s\S]{0,40}default:\s*false/.test(dlgSetup)) {
+    pass('SessionMessagesDialog modelValue 类型 Boolean 默认 false')
+  } else {
+    fail('SessionMessagesDialog modelValue 须为 { type: Boolean, default: false }')
+  }
+  if (/props\.modelValue,\s*props\.sessionId/.test(dlgSetup)) {
+    pass('watch 源读取 props.modelValue（守卫可见性走真 prop，不再恒真跳过拉取）')
+  } else {
+    fail('watch 源未读取 props.modelValue（守卫恒真、永不拉取，空壳复现）')
   }
 }
 

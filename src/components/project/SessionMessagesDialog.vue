@@ -1,5 +1,7 @@
 <template>
-  <!-- 会话上下文对话框（共享组件）：SessionTimeline 与首页 TokenStats 的最近会话卡共用 -->
+  <!-- 会话上下文对话框（共享组件，只读）：SessionTimeline 与首页 TokenStats 的最近会话卡共用；
+       2026-12-17 与会话抽屉统一口径：按 m.segments 原顺序渲染 思考过程（默认展开浅灰块）→
+       工具调用行（🔧 名称 + 未执行红字）→ 正文纯文本；删除旧工具折叠逻辑 -->
   <el-dialog
     :model-value="props.modelValue"
     :title="title || '（无标题会话）'"
@@ -14,17 +16,16 @@
             <span class="msg-role">{{ m.role === 'user' ? '用户' : '助手' }}</span>
             <span class="msg-clock">{{ formatClock(m.created) }}</span>
           </div>
-          <div v-for="(t, ti) in m.texts" :key="'t' + ti" class="msg-text">{{ t }}</div>
-          <div v-if="m.tools.length > 0" class="msg-tools">
-            <div class="tools-toggle" @click="toolsOpen[m.id] = !toolsOpen[m.id]">
-              ⚙ {{ m.tools.length }} 次工具调用 <span class="tools-arrow">{{ toolsOpen[m.id] ? '▾' : '▸' }}</span>
+          <template v-for="(seg, si) in m.segments" :key="m.id + '-seg-' + si">
+            <details v-if="seg.type === 'reasoning'" class="seg-reasoning" open>
+              <summary class="seg-reasoning-summary">💭 思考过程</summary>
+              <div class="seg-reasoning-body">{{ seg.text }}</div>
+            </details>
+            <div v-else-if="seg.type === 'tool'" class="seg-tool">
+              🔧 {{ seg.name || '工具' }}<span v-if="seg.executed === false" class="seg-tool-une">（未执行）</span>
             </div>
-            <div v-if="toolsOpen[m.id]" class="tools-list">
-              <div v-for="tool in m.tools" :key="tool.id" class="tool-line">
-                {{ tool.name }}<span v-if="tool.executed === false">（未执行）</span>
-              </div>
-            </div>
-          </div>
+            <div v-else class="msg-text">{{ seg.text }}</div>
+          </template>
         </div>
       </template>
       <el-empty v-else-if="!dialogLoading" description="该会话没有消息记录" :image-size="70" />
@@ -42,6 +43,9 @@ import { getOpencodeClient } from '../../api/client.js'
 import { extractMessages } from '../../utils/sessionmessage.js'
 
 const props = defineProps({
+  // v-model 开关（2026-12-16 补声明）：漏声明时 v-model 落入 attrs，props.modelValue 恒 undefined，
+  // watch 守卫恒提前返回，弹窗有壳无内容——2026-12-16 简报侧实测确证
+  modelValue: { type: Boolean, default: false },
   // 要查看的会话 id（弹开时拉取消息）
   sessionId: { type: String, default: '' },
   // 对话框标题（会话标题）
@@ -51,10 +55,9 @@ const emit = defineEmits(['update:modelValue'])
 
 const dialogLoading = ref(false)
 const messages = ref([])
-const toolsOpen = ref({}) // 消息 id → 工具折叠展开态
 
-// 解析消息：text 段为正文，tool 段聚合成折叠行，reasoning（思考过程）忽略——文本为主口径
-// 映射逻辑抽到 utils/sessionmessage.js 的 extractMessages（与后续会话抽屉共用，保证口径不漂移）
+// 解析消息（2026-12-17）：按 segments 原顺序展示 reasoning（思考过程）/ tool（工具轨迹）/ text（正文）
+// 映射逻辑抽到 utils/sessionmessage.js 的 extractMessages（与会话抽屉共用同一份 segments 口径）
 const parsedMessages = computed(() => extractMessages(messages.value))
 
 // 弹开（且拿到 sessionId）时拉取消息
@@ -64,7 +67,6 @@ watch(
     if (!visible || !sid) return
     dialogLoading.value = true
     messages.value = []
-    toolsOpen.value = {}
     try {
       const client = await getOpencodeClient()
       const r = await client.message.list({ sessionID: sid, limit: '200' })
@@ -132,36 +134,46 @@ function formatClock(ts) {
   word-break: break-word;
   margin-bottom: 4px;
 }
-/* 工具调用折叠行：默认收起只显示次数，点开列工具名 */
-.msg-tools {
-  margin-top: 4px;
-}
-.tools-toggle {
-  display: inline-block;
+/* 思考过程（reasoning）：默认展开浅灰块 + 左竖线，与抽屉同款数值 */
+.seg-reasoning {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 2px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
   font-size: 12px;
   color: #64748b;
+}
+.seg-reasoning-summary {
   cursor: pointer;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  transition: color 0.15s;
+  user-select: none;
+  outline: none;
 }
-.tools-toggle:hover {
-  color: #2563eb;
+.seg-reasoning-body {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
-.tools-arrow {
-  font-size: 10px;
-}
-.tools-list {
-  margin-top: 6px;
-  padding-left: 12px;
-  border-left: 2px solid #e2e8f0;
-}
-.tool-line {
+/* 工具调用轨迹：逐行等宽展示名称，未执行红字 */
+.seg-tool {
+  margin: 4px 0;
   font-size: 12px;
-  color: #475569;
-  line-height: 1.9;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #6b7280;
+  font-family: 'SF Mono', Monaco, ui-monospace, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.seg-tool-une {
+  color: #dc2626;
+}
+@media (prefers-color-scheme: dark) {
+  .seg-reasoning {
+    background: #111827;
+    border-left-color: #374151;
+    color: #94a3b8;
+  }
+  .seg-tool {
+    color: #9ca3af;
+  }
 }
 </style>

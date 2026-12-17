@@ -5,9 +5,14 @@
     会话记录区），字段绑定与数据流不变：保存/删除仍 emit 给 TaskBoard 中转（onSaveCard/onRemoveCard 契约不变）
   - 新建场景：TaskBoard 传无 id 空卡对象（引用稳定），保存成功后新卡出现在列表顶部（createdAt 倒序）
   - drop 入队不在此处：摘要卡（TaskCard）整卡是 drop 目标，入队后 store 重拉、props.card 换新引用，
-    本组件 watch 按草稿规则同步（members 直绑 props.card 自动刷新）
-  - 队员管理含候选网格（2026-12-17 添加队员）：队员区下方平铺工位 agent 候选卡，点击切换走
-    toggleMember（加入/移出/队长顺位）+ 既有保存链路，勾选集=队员全集
+    本组件 watch 按草稿规则同步（draftMembers/draftLeader 与 title/desc/attachments 同口径草稿规则）
+  - 队员管理含候选网格（2026-12-17 添加队员）：队员区下方平铺工位 agent 候选卡，勾选集=队员全集。
+    2026-12-17 用户反馈推翻设计文档「变更即保存」旧语义：抽屉内选人/移出/转队长只改草稿
+    （draftMembers/draftLeader），点「保存」按钮统一落盘——用户可以连续勾选多个队员再一次性保存。
+    保留即时保存的链路：摘要卡拖拽入队（TaskCard emit save）、已落盘卡删附件同步（onRemoveAttachment）
+  - 发起会话面板：队长只读展示首席技术官（2026-12-17 会话入口锁首席技术官，leaderOptions/selectedLeader 已删）；
+    onLaunchSession 不再拦截「请先设置队长」；promptText 的 taskMd leader、session.create 的 agent、
+    落卡会话记录 leaderName 恒取 LAUNCH_LEADER='lizhengkai_skill'；任务卡草稿队长/队员/保存/导出/转移队长逻辑不变
   - SessionConversationDrawer 经 attrs 透传 append-to-body（组件本体不改）：编辑抽屉内嵌套会话抽屉
     需要挂 body 才有正确层级；发起面板与大编辑 el-dialog 同样 append-to-body
   - 纯函数（addMember/toggleMember/buildTaskMd/formatSize/relativeTime）仍在 TaskCard.vue 非 setup 块导出，
@@ -46,11 +51,20 @@ const draftTitle = ref(props.card.title || '')
 const draftDesc = ref(props.card.description || '')
 // 附件草稿：与描述同口径——选中文件即上传落盘，但只有点保存才写进卡片；删除同样是先改草稿
 const draftAttachments = ref([...(props.card.attachments || [])])
+// 队员/队长草稿（2026-12-17 用户反馈推翻「变更即保存」）：抽屉内选人/移出/转队长只改这两份草稿，
+// 点「保存」按钮统一落盘——用户可以连续勾选多个队员再一次性保存；口径与 title/desc/attachments 一致
+const draftMembers = ref([...(props.card.members || [])])
+const draftLeader = ref(props.card.leader || '')
 
 
 // 附件列表比对键（id 序列）：用于判断草稿是否还等于「旧服务端值」，判定规则与 description 一致
 function attachmentsKey(list) {
   return (Array.isArray(list) ? list : []).map((a) => `${a?.id ?? ''}:${a?.name ?? ''}:${a?.size ?? ''}`).join('|')
+}
+
+// 队员列表比对键（id 序列）：队员草稿 watch 同步用，口径同 attachmentsKey（序列化后比较）
+function membersKey(list) {
+  return (Array.isArray(list) ? list : []).join('|')
 }
 
 watch(() => props.card, (next, prev) => {
@@ -64,6 +78,15 @@ watch(() => props.card, (next, prev) => {
   const prevKey = attachmentsKey(prev?.attachments)
   if (draftAttachments.value.length === 0 || attachmentsKey(draftAttachments.value) === prevKey) {
     draftAttachments.value = [...(next.attachments || [])]
+  }
+  // 队员同步规则同附件（序列化 key 比较）：草稿为空或仍等于旧服务端列表才跟随新值，用户已增删过的草稿保留
+  const prevMembersKey = membersKey(prev?.members)
+  if (draftMembers.value.length === 0 || membersKey(draftMembers.value) === prevMembersKey) {
+    draftMembers.value = [...(next.members || [])]
+  }
+  // 队长同步规则同标题（单值直接比较）：草稿等于旧服务端值（用户没动过）才跟随新值，动过则保留
+  if (draftLeader.value === '' || draftLeader.value === (prev?.leader ?? '')) {
+    draftLeader.value = next.leader || ''
   }
 })
 
@@ -245,14 +268,16 @@ function tileTitle(name) {
 }
 
 // 组装保存 input（RPC 合同：无 id 新建 / 有 id 更新；directory 显式传入才覆盖——卡上有值才带键；
-// attachments 显式传入才覆盖，所以每次保存都带草稿全量元数据，避免把已上传附件清空）
+// attachments 显式传入才覆盖，所以每次保存都带草稿全量元数据，避免把已上传附件清空）。
+// leader/members 取草稿全量阵容（2026-12-17 草稿语义）：所有 emit save 路径（保存按钮、附件删除
+// 同步、会话记录落卡、发起会话落卡）统一带上抽屉内未保存的队员变更
 function buildInput(patch = {}) {
   const input = {
     ...(props.card.id ? { id: props.card.id } : {}),
     title: draftTitle.value.trim(),
     description: draftDesc.value,
-    leader: props.card.leader || '',
-    members: [...(props.card.members || [])],
+    leader: draftLeader.value,
+    members: [...draftMembers.value],
     attachments: draftAttachments.value.map((a) => ({
       id: a.id,
       name: a.name,
@@ -274,26 +299,27 @@ function ensureTitle() {
   return true
 }
 
-// 点击队员行转移队长：目标必须仍在 members 内（点击行即队员，防御性再校验一次）
+// 点击队员行转移队长（2026-12-17 草稿语义）：只改草稿不落盘，点「保存」统一提交；
+// 目标必须仍在草稿队员内（点击行即队员，防御性再校验一次）；标题闸留给 onSave / onConfirmLaunch
 function onPromote(name) {
-  if (name === props.card.leader) return
-  if (!props.card.members.includes(name)) return
-  if (!ensureTitle()) return
-  emit('save', buildInput({ leader: name }), props.card)
+  if (name === draftLeader.value) return
+  if (!draftMembers.value.includes(name)) return
+  draftLeader.value = name
 }
 
-// 移出队员：队长被移出则顺位给剩余首位，队伍清空则队长置空
+// 移出队员（2026-12-17 草稿语义）：从草稿移出，队长被移出则顺位给剩余首位，队伍清空则队长置空；
+// 只改草稿不落盘，点「保存」统一提交；标题闸留给 onSave / onConfirmLaunch
 function onKick(name) {
-  if (!ensureTitle()) return
-  const next = (props.card.members || []).filter((m) => m !== name)
-  const leader = props.card.leader === name ? (next[0] || '') : props.card.leader
-  emit('save', buildInput({ members: next, leader }), props.card)
+  const next = draftMembers.value.filter((m) => m !== name)
+  draftMembers.value = next
+  if (draftLeader.value === name) draftLeader.value = next[0] || ''
 }
 
-// 候选网格（2026-12-17 抽屉内多选添加队员）：勾选集=队员全集，点击切换即入队/移出；
-// 变更走既有保存链路（ensureTitle → buildInput → emit save），队长顺位语义由 toggleMember 承载
+// 候选网格（2026-12-17 抽屉内多选添加队员）：勾选集=草稿队员全集，点击切换只改草稿不落盘——
+// 2026-12-17 用户反馈推翻「变更即保存」：选人/移出/转队长都先攒在草稿里，点「保存」统一落盘，
+// 用户可以连续勾选多个队员再一次性保存；队长顺位语义仍由 toggleMember 纯函数承载
 function isInTeam(id) {
-  return (props.card.members || []).includes(id)
+  return draftMembers.value.includes(id)
 }
 
 function candidateTitle(id) {
@@ -303,29 +329,31 @@ function candidateTitle(id) {
 }
 
 function onToggleCandidate(id) {
-  if (!ensureTitle()) return
-  const res = toggleMember(props.card.members || [], props.card.leader || '', id)
+  const res = toggleMember(draftMembers.value, draftLeader.value, id)
   if (res.error) {
     ElMessage.warning(res.error)
     return
   }
-  emit('save', buildInput({ members: res.members, leader: res.leader }), props.card)
+  draftMembers.value = res.members
+  draftLeader.value = res.leader
 }
 
-// 保存：title 非空校验通过后整卡 emit，由容器走 saveTaskboard 持久化
+// 保存：草稿统一落盘入口（2026-12-17 草稿语义）——抽屉内 title/描述/附件/队员/队长的全部未保存
+// 变更经 buildInput 一次性 emit，由容器走 saveTaskboard 持久化
 function onSave() {
   if (!ensureTitle()) return
   emit('save', buildInput(), props.card)
 }
 
-// 导出任务单：无队长直接报错拦截（不产文件）；有队长走 Blob 下载 + 剪贴板复制双通道
+// 导出任务单：无队长直接报错拦截（不产文件）；有队长走 Blob 下载 + 剪贴板复制双通道。
+// 阵容取草稿（2026-12-17 草稿语义）：未保存的队员/队长变更也反映进导出的任务单
 async function onExport() {
-  if (!props.card.leader) {
+  if (!draftLeader.value) {
     ElMessage.error('请先设置队长')
     return
   }
   // agentDescriptions 仅运行时注入 buildTaskMd（岗位识别），不进 save input、不落盘
-  const md = buildTaskMd({ ...props.card, agentDescriptions: props.agentDescMap })
+  const md = buildTaskMd({ ...props.card, members: draftMembers.value, leader: draftLeader.value, agentDescriptions: props.agentDescMap })
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -366,10 +394,14 @@ const store = useOpenCodeStore()
 // 发起中状态：置真期间按钮 loading 禁点，完成（成功或失败）后复位——防重复点击
 const launching = ref(false)
 
+// 会话指令统一由首席技术官岗位发起（2026-12-17 用户拍板）：发起会话面板的「队长」只读展示该岗位，
+// session.create 的 agent、落卡会话记录的 leaderName、任务单预览的 leader 全链路恒取它。
+// 任务卡草稿队长（draftLeader）仍可编辑：保存 / 导出 / 转移队长逻辑不受影响（同样 2026-12-17 拍板）
+const LAUNCH_LEADER = 'lizhengkai_skill'
+
 // 项目/队长选择面板：打开时拉项目清单，卡上 directory 已填则默认选中
 const dialogVisible = ref(false)
 const selectedDirectory = ref('')
-const selectedLeader = ref('')
 const projectsLoading = ref(false)
 
 // 项目下拉选项：内置项目（GET /api/project 的 canonical）+ 最近记忆目录合并去重
@@ -421,14 +453,10 @@ function directoryName(directory) {
   return segments.length > 0 ? segments[segments.length - 1] : normalized || directory
 }
 
-// 打开面板：无队长直接拦截（与导出任务单同款前置校验）；有队长则装载选项并给默认值。
+// 打开面板：2026-12-17 会话入口锁首席技术官——不再检查草稿队长（发起不再依赖任务卡草稿队长），
+// 面板内「队长」只读展示 LAUNCH_LEADER，不再有下拉选项。
 // selectedDirectory 先清空再赋目标值：重开面板且目录未变时也能触发 watch 重新拉分支
 async function onLaunchSession() {
-  if (!props.card.leader) {
-    ElMessage.error('请先设置队长')
-    return
-  }
-  selectedLeader.value = props.card.leader
   selectedDirectory.value = ''
   branchInfo.value = null
   branchesFailed.value = false
@@ -454,12 +482,6 @@ async function onLaunchSession() {
   projectOptions.value = [...builtin, ...remembered]
 }
 
-// 队长下拉选项：当前队长 ∪ 全体队员（队长必须在队伍语义内，默认当前 leader）
-const leaderOptions = computed(() => {
-  const names = [props.card.leader, ...(props.card.members || [])].filter(Boolean)
-  return [...new Set(names)]
-})
-
 // agent id → 展示名映射：任务卡存的是工位 agent id（mergeAgentView 的 id = agent 文件名），
 // 中文人格名优先（2026-12-16 全站中文名主显示：store 快照映射，键 = 文件名去 .md 后缀 = id），
 // 再退运行时 name（实测为英文显示名如 General，不是中文名），清单里找不到时用 id 兜底。
@@ -475,16 +497,16 @@ function personaNameOf(id) {
 }
 
 // prompt 全文（调度指令一句 + 任务单主体）：面板「任务单预览」折叠块与发起提交共用同一份产出，
-// 实时反映行内草稿（title/description/attachments 合并未保存编辑、队长取面板选定值）；agentDescriptions
-// 仅运行时注入 buildTaskMd（岗位识别），不进 save input、不落盘；
-// 未选队长（理论上不会，打开面板已前置校验）返回空串防 buildTaskMd 抛错
+// 实时反映行内草稿（title/description/attachments 合并未保存编辑、members 取草稿阵容——2026-12-17
+// 草稿语义：未保存的队员变更进预览）；agentDescriptions 仅运行时注入 buildTaskMd
+// （岗位识别），不进 save input、不落盘；leader 恒取 LAUNCH_LEADER（会话指令锁首席技术官）
 const promptText = computed(() => {
-  if (!selectedLeader.value) return ''
   const md = buildTaskMd({
     ...props.card,
     title: draftTitle.value.trim(),
     description: draftDesc.value,
-    leader: selectedLeader.value,
+    leader: LAUNCH_LEADER,
+    members: draftMembers.value,
     attachments: draftAttachments.value,
     agentDescriptions: props.agentDescMap
   })
@@ -531,17 +553,14 @@ function relativeTime(ms) {
   return `${Math.floor(month / 12)} 年前`
 }
 
-// 确认发起：组 prompt（promptText computed）→ 创建会话（directory 为目标项目、agent 指定队长）
-// → 发消息 → 成功 toast + 会话记录落卡（sessions 合并既有全量列表，leaderName 记发起时
-// 选定队长 id）+ 打开会话抽屉；失败 toast 含原因；launching 防重复：入口直接 return，finally 复位
+// 确认发起：组 prompt（promptText computed）→ 创建会话（directory 为目标项目、agent 恒为
+// LAUNCH_LEADER=首席技术官）→ 发消息 → 成功 toast + 会话记录落卡（sessions 合并既有全量列表，
+// leaderName 恒记 LAUNCH_LEADER）+ 打开会话抽屉；失败 toast 含原因；launching 防重复：
+// 入口直接 return，finally 复位
 async function onConfirmLaunch() {
   if (launching.value) return
   if (!selectedDirectory.value) {
     ElMessage.warning('请选择目标项目')
-    return
-  }
-  if (!selectedLeader.value) {
-    ElMessage.warning('请选择队长')
     return
   }
   // 标题非空闸：空标题卡发起时 session.create/prompt 都会成功（会话标题有兜底），但落卡
@@ -558,10 +577,11 @@ async function onConfirmLaunch() {
     // SessionCreateInput 才有 agent 字段；SessionPromptInput 没有 agent，只有 agents（agent 附件，
     // 语义是把该 agent 当上下文附进消息，不决定谁来执行）。此前只在 prompt 传 agents，
     // 会话 agent 落成 null，服务端取默认 primary（build）开跑，任务卡的队长被架空。
-    // selectedLeader 是工位 agent id，与 GET /api/agent 的 Agent.ID 同值（mergeAgentView 以文件名作 id）
+    // 执行者恒为首席技术官（2026-12-17 用户拍板）：LAUNCH_LEADER 是工位 agent id，
+    // 与 GET /api/agent 的 Agent.ID 同值（mergeAgentView 以文件名作 id）
     const created = await client.session.create({
       title,
-      agent: selectedLeader.value,
+      agent: LAUNCH_LEADER,
       location: { directory: selectedDirectory.value }
     })
     if (!created?.id) throw new Error('会话创建返回缺少 id')
@@ -572,12 +592,12 @@ async function onConfirmLaunch() {
       text: promptText.value
     })
     // 落卡会话记录：sessions = 既有列表全量 + 新一条（save 对 sessions 是「显式传入才覆盖」语义，
-    // 只传新一条会清掉既有记录）；leaderName 记发起面板选定的队长，后续续聊走这个人
+    // 只传新一条会清掉既有记录）；leaderName 恒记首席技术官 LAUNCH_LEADER（会话入口锁首席技术官）
     const record = {
       sessionID: created.id,
       title,
       directory: selectedDirectory.value,
-      leaderName: selectedLeader.value,
+      leaderName: LAUNCH_LEADER,
       createdAt: Date.now(),
       lastMessageAt: Date.now()
     }
@@ -677,19 +697,20 @@ async function onConfirmLaunch() {
     </div>
 
     <!-- 队员区：头像小卡片网格（auto-fill 自适应列数）；drop 入队在摘要卡上（整卡是放置目标），
-         抽屉内只负责网格展示、点击转队长与移出 -->
+         抽屉内只负责网格展示、点击转队长与移出；网格绑定草稿阵容（2026-12-17 草稿语义，
+         未保存的选人/移出/转队长即时回显） -->
     <div class="member-slot">
-      <div v-if="!card.members || !card.members.length" class="slot-empty">暂无队员，点击下方候选卡即可添加</div>
-      <!-- 队员 tile：点击整块转移队长（目标仍在 members 内）；👑 右上角标标识队长；hover 出现 × 移出 -->
+      <div v-if="!draftMembers.length" class="slot-empty">暂无队员，点击下方候选卡即可添加</div>
+      <!-- 队员 tile：点击整块转移队长（目标仍在草稿队员内）；👑 右上角标标识队长；hover 出现 × 移出 -->
       <div
-        v-for="name in card.members"
+        v-for="name in draftMembers"
         :key="name"
         class="member-tile avatar-hover-host"
-        :class="{ 'is-leader': name === card.leader }"
+        :class="{ 'is-leader': name === draftLeader }"
         :title="tileTitle(name)"
         @click="onPromote(name)"
       >
-        <span v-if="name === card.leader" class="tile-crown">👑</span>
+        <span v-if="name === draftLeader" class="tile-crown">👑</span>
         <!-- 移出：stop 防误触整块的队长转移 -->
         <button type="button" class="tile-kick" title="移出队伍" @click.stop="onKick(name)">×</button>
         <AvatarIcon :role-key="roleKeyOf(name)" :agent-name="name" :size="44" />
@@ -700,7 +721,8 @@ async function onConfirmLaunch() {
     </div>
 
     <!-- 候选网格（2026-12-17 抽屉内多选添加队员）：工位 agent 全量候选，已入队打勾高亮、队长 👑；
-         点击切换即 emit save（toggleMember 承载加入/移出/队长顺位），摘要卡拖拽入队链路保留不变 -->
+         点击切换只改草稿（toggleMember 承载加入/移出/队长顺位；2026-12-17 用户反馈推翻即时保存：
+         选人只改草稿，点「保存」统一落盘），摘要卡拖拽入队链路保留不变 -->
     <div class="candidate-block">
       <div class="candidate-title">添加队员</div>
       <div v-if="!agents || !agents.length" class="candidate-empty">工位清单为空，无法添加队员</div>
@@ -714,7 +736,7 @@ async function onConfirmLaunch() {
           @click="onToggleCandidate(a.id)"
         >
           <span v-if="isInTeam(a.id)" class="candidate-check">✓</span>
-          <span v-if="isInTeam(a.id) && a.id === card.leader" class="candidate-crown">👑</span>
+          <span v-if="isInTeam(a.id) && a.id === draftLeader" class="candidate-crown">👑</span>
           <AvatarIcon :role-key="roleKeyOf(a.id)" :agent-name="a.id" :size="32" />
           <span class="candidate-name">{{ personaNameOf(a.id) || a.id }}</span>
           <span v-if="roleNameOf(a.id)" class="candidate-role">{{ roleNameOf(a.id) }}</span>
@@ -731,7 +753,7 @@ async function onConfirmLaunch() {
     </div>
   </div>
 
-    <!-- 发起会话面板：选目标项目（选定后只读展示分支）+ 选队长（默认当前 leader，带头像岗位）
+    <!-- 发起会话面板：选目标项目（选定后只读展示分支）+ 队长只读展示首席技术官
          + 队员阵容只读区 + 任务单预览折叠（实时反映草稿） -->
     <el-dialog
       v-model="dialogVisible"
@@ -788,28 +810,25 @@ async function onConfirmLaunch() {
 
         <div class="launch-field">
           <span class="launch-label">队长</span>
-          <el-select v-model="selectedLeader" class="launch-select" :disabled="launching">
-            <!-- 下拉项：头像（岗位配色）+ 名字 + 岗位 tag，写法对齐卡上队员 tile 的排布习惯 -->
-            <el-option v-for="name in leaderOptions" :key="name" :label="name" :value="name">
-              <div class="leader-option">
-                <AvatarIcon :role-key="roleKeyOf(name)" :agent-name="name" :size="24" />
-                <span class="leader-option-name">{{ name }}</span>
-                <el-tag v-if="roleNameOf(name)" size="small" effect="plain">{{ roleNameOf(name) }}</el-tag>
-              </div>
-            </el-option>
-          </el-select>
-          <div class="launch-hint">队长负责拆解调度，队员按岗位承接；prompt 为任务单全文</div>
+          <!-- 2026-12-17 用户拍板：会话指令统一由首席技术官发起，队长字段只读展示不可选 -->
+          <div class="launch-leader">
+            <AvatarIcon :role-key="roleKeyOf(LAUNCH_LEADER)" :agent-name="LAUNCH_LEADER" :size="24" />
+            <span class="launch-leader-name">{{ agentNameOf(LAUNCH_LEADER) }}</span>
+            <el-tag v-if="roleNameOf(LAUNCH_LEADER)" size="small" effect="plain">{{ roleNameOf(LAUNCH_LEADER) }}</el-tag>
+          </div>
+          <div class="launch-hint">会话指令统一由首席技术官发起；队长负责拆解调度，队员按岗位承接</div>
         </div>
 
-        <!-- 队员阵容：只读展示（增减队员在卡上槽位区操作），队长随面板选定值高亮 -->
+        <!-- 队员阵容：只读展示（增减队员在卡上槽位区操作），队长降至首席技术官时 👑 高亮；
+             绑定草稿阵容（2026-12-17 草稿语义：未保存的队员变更也进发起面板与任务单预览） -->
         <div class="launch-field">
           <span class="launch-label">队员阵容</span>
-          <div v-if="card.members && card.members.length" class="crew-chips">
-            <div v-for="name in card.members" :key="name" class="crew-chip">
+          <div v-if="draftMembers.length" class="crew-chips">
+            <div v-for="name in draftMembers" :key="name" class="crew-chip">
               <AvatarIcon :role-key="roleKeyOf(name)" :agent-name="name" :size="22" />
               <span class="crew-chip-name">{{ name }}</span>
               <el-tag v-if="roleNameOf(name)" size="small" effect="plain">{{ roleNameOf(name) }}</el-tag>
-              <span v-if="name === selectedLeader" class="leader-badge">👑 队长</span>
+              <span v-if="name === LAUNCH_LEADER" class="leader-badge">👑 队长</span>
             </div>
           </div>
           <div v-else class="launch-hint">暂无队员</div>
@@ -1358,19 +1377,24 @@ async function onConfirmLaunch() {
   padding: 2px;
 }
 
-/* 队长下拉项：头像 + 名字 + 岗位 tag 横排（对齐卡上队员 tile 的排布习惯） */
-.leader-option {
+/* 队长只读展示（2026-12-17 锁首席技术官）：头像 + 名字 + 岗位 tag 横排 */
+.launch-leader {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
 }
 
-.leader-option-name {
+.launch-leader-name {
   font-size: 13px;
+  font-weight: 600;
   color: var(--el-text-color-primary);
 }
 
-/* 队员阵容只读 chips：不可点（增减队员在卡上槽位区操作），队长随面板选定值高亮 */
+/* 队员阵容只读 chips：不可点（增减队员在卡上槽位区操作），队长为首席技术官时 👑 高亮 */
 .crew-chips {
   display: flex;
   flex-direction: column;
