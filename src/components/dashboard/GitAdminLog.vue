@@ -1,17 +1,19 @@
 <!--
-  GitAdminLog：首页「Git 提交日志」卡（2026-12-17 首页第三轮，位于员工事项与工作台之间整行）
+  GitAdminLog：首页「Git 提交日志」卡（2026-12-17 按项目卡片化改造，位于员工事项与工作台之间整行）
   - 数据链：getAmuiRpc().gitLogList（gitlog.list RPC，time 倒序）
     入参：今日 { date: 本地时区 YYYY-MM-DD } / 全部 {}
     返回：{ version, entries: GitLogEntry[] }，兼容 r?.entries ?? r?.data?.entries ?? []
-  - 卡头：🌿 标题「Git 提交日志」+ git_admin 标识 +「今日 / 全部」切换（默认今日）+ 记录数 + 刷新按钮
+  - 卡头：🌿 标题「Git 提交日志」+ git_admin 标识 +「今日 / 全部」切换（默认今日）+「N 个项目 · M 条记录」+ 刷新按钮
   - 汇总条：当前筛选下 记录数 / 提交数 / 已推送数 / 冲突数
-  - 时间线：左侧 HH:mm（全部模式附 MM-DD）+ 竖向时间轴与节点圆点；右侧信息卡：
-    分支 chip / tag 徽章 / 推送徽章（已推送 → pushBranch 或 未推送）/ 冲突徽章 + conflictNote 文案
+  - 项目卡片网格：按 normalizeDirectory(directory) 分组，每卡展示项目名称、记录数、当前分支、最新 tag、
+    最新提交记录（短哈希 + 提交信息 + 改动文件数），折叠提示「点击卡片查看提交历史轨迹」
+  - 点击卡片（含键盘 Enter / 空格）展开该项目提交历史轨迹（同一时刻只展开一张）：左侧 HH:mm（全部模式附 MM-DD）
+    + 竖向时间轴与节点圆点；右侧信息卡：分支 chip / tag 徽章 / 推送徽章 / 冲突徽章 + conflictNote 文案
     + commit 列表（短哈希 7 位 + 提交信息截断 + 改动文件数与文件名预览；commits 为空时不出 commit 区）
   - 三分支齐备：首载 v-loading（仅 loading && entries.length === 0，30 秒统一刷新不闪整卡）
     / el-empty 空态（今日/全部对应文案）/ el-alert 错误态
-  - 纯函数（localDateStr / shortHash / formatHm / formatMd / previewFiles / fileCount）从普通 <script> 块导出，
-    零依赖，校验脚本可直接 import 测行为
+  - 纯函数（localDateStr / shortHash / formatHm / formatMd / previewFiles / fileCount / filesTitle /
+    normalizeDirectory / projectName / buildProjectGroups）从普通 <script> 块导出，零依赖，校验脚本可直接 import 测行为
 -->
 <script>
 // ===== 纯函数（零依赖，从非 setup 块导出：校验脚本把本块源码写入临时 mjs 直接 import，
@@ -95,6 +97,79 @@ export function filesTitle(files) {
   if (!Array.isArray(files)) return ''
   return files.filter((f) => typeof f === 'string' && f !== '').join('\n')
 }
+
+/**
+ * 规范化项目目录：去掉末尾斜杠作为分组键；非字符串返回空串。
+ * @param {string} directory 记录所属项目目录
+ * @returns {string}
+ */
+export function normalizeDirectory(directory) {
+  if (typeof directory !== 'string') return ''
+  return directory.replace(/\/+$/, '')
+}
+
+/**
+ * 项目名称：取目录路径最后一段；空串或空白返回「未指定项目」。
+ * @param {string} directory 记录所属项目目录
+ * @returns {string}
+ */
+export function projectName(directory) {
+  const dir = normalizeDirectory(directory)
+  if (!dir) return '未指定项目'
+  const parts = dir.split('/').filter((s) => s.trim() !== '')
+  if (!parts.length) return '未指定项目'
+  return parts[parts.length - 1].trim() || '未指定项目'
+}
+
+/**
+ * 按项目目录分组并汇总每张卡片所需数据。
+ * - 组内记录按 time 降序
+ * - 组间按组内最新 time 降序
+ * - 当前分支取组内最新记录的 branch
+ * - 最新 tag 取组内最新非空 tag
+ * - 最新提交取组内最新含 commits 记录的首个 commit
+ * @param {Array} entries 当前筛选结果列表
+ * @returns {Array<{directory:string,name:string,entries:Array,recordCount:number,commitCount:number,pushedCount:number,conflictCount:number,currentBranch:string,latestTag:string,latestCommit:object|null}>}
+ */
+export function buildProjectGroups(entries) {
+  const list = Array.isArray(entries) ? entries : []
+  const map = new Map()
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue
+    const directory = normalizeDirectory(e.directory)
+    let group = map.get(directory)
+    if (!group) {
+      group = { directory, name: projectName(directory), entries: [] }
+      map.set(directory, group)
+    }
+    group.entries.push(e)
+  }
+  const timeOf = (e) => (typeof e?.time === 'number' && Number.isFinite(e.time) ? e.time : -Infinity)
+  const groups = [...map.values()]
+  for (const g of groups) {
+    g.entries.sort((a, b) => timeOf(b) - timeOf(a))
+    let commits = 0
+    let pushed = 0
+    let conflicts = 0
+    for (const e of g.entries) {
+      commits += Array.isArray(e.commits) ? e.commits.length : 0
+      if (e.pushed) pushed++
+      if (e.conflict) conflicts++
+    }
+    const latest = g.entries[0]
+    g.recordCount = g.entries.length
+    g.commitCount = commits
+    g.pushedCount = pushed
+    g.conflictCount = conflicts
+    g.currentBranch = typeof latest?.branch === 'string' ? latest.branch.trim() : ''
+    const tagEntry = g.entries.find((e) => typeof e.tag === 'string' && e.tag.trim() !== '')
+    g.latestTag = tagEntry ? tagEntry.tag : ''
+    const commitEntry = g.entries.find((e) => Array.isArray(e.commits) && e.commits.length > 0)
+    g.latestCommit = commitEntry ? commitEntry.commits[0] : null
+  }
+  groups.sort((a, b) => timeOf(b.entries[0]) - timeOf(a.entries[0]))
+  return groups
+}
 </script>
 
 <script setup>
@@ -112,6 +187,17 @@ const entries = ref([]) // GitLogEntry 列表（按接口返回顺序，time 倒
 const emptyText = computed(() =>
   filter.value === 'today' ? '今日暂无 git_admin 提交记录' : '暂无 git_admin 提交记录'
 )
+
+// 当前展开的项目卡片键（dir 规范化后的 directory；空串代表未指定项目组）
+const expandedKey = ref(null)
+
+// 点击卡片切换展开：同键收起，异键展开（同一时刻只展开一张）
+function toggleExpand(key) {
+  expandedKey.value = expandedKey.value === key ? null : key
+}
+
+// 按项目分组后的卡片数据（基于当前筛选结果，不额外发请求）
+const groups = computed(() => buildProjectGroups(entries.value))
 
 // 汇总条：当前筛选下的记录数 / 提交数 / 已推送数 / 冲突数
 const stats = computed(() => {
@@ -186,7 +272,7 @@ defineExpose({ refresh })
           </el-radio-group>
         </div>
         <div class="header-actions">
-          <span class="record-count">{{ entries.length }} 条记录</span>
+          <span class="record-count">{{ groups.length }} 个项目 · {{ entries.length }} 条记录</span>
           <el-button size="small" text :icon="Refresh" class="refresh-btn" :loading="loading" @click="refresh">刷新</el-button>
         </div>
       </div>
@@ -224,36 +310,82 @@ defineExpose({ refresh })
         </div>
       </div>
 
-      <div class="timeline">
-        <div v-for="e in entries" :key="e.id" class="tl-row">
-          <!-- 左侧时间列：HH:mm（全部模式附 MM-DD） -->
-          <div class="tl-time">
-            <span class="tl-hm">{{ formatHm(e.time) }}</span>
-            <span v-if="filter === 'all'" class="tl-md">{{ formatMd(e.time) }}</span>
+      <div class="project-grid">
+        <div
+          v-for="g in groups"
+          :key="g.directory || '__empty__'"
+          class="project-card"
+          :class="{ expanded: expandedKey === g.directory }"
+          role="button"
+          tabindex="0"
+          :aria-expanded="expandedKey === g.directory"
+          @click="toggleExpand(g.directory)"
+          @keydown.enter.prevent="toggleExpand(g.directory)"
+          @keydown.space.prevent="toggleExpand(g.directory)"
+        >
+          <!-- 卡片顶部：项目名称 + 记录数 + 展开箭头 -->
+          <div class="pc-head">
+            <span class="pc-name" :title="g.directory || '未指定项目'">{{ g.name }}</span>
+            <span class="pc-count">{{ g.recordCount }} 条</span>
+            <span class="pc-arrow" :class="{ open: expandedKey === g.directory }">▾</span>
           </div>
-          <!-- 时间轴竖线与节点圆点 -->
-          <div class="tl-axis">
-            <span class="tl-dot" :class="{ conflict: e.conflict }" />
-          </div>
-          <!-- 右侧信息卡 -->
-          <div class="tl-card">
-            <div class="tl-badges">
-              <el-tag v-if="e.branch" size="small" type="primary" effect="plain" class="branch-chip">分支 {{ e.branch }}</el-tag>
-              <el-tag v-if="e.tag" size="small" type="warning" effect="plain">tag: {{ e.tag }}</el-tag>
-              <el-tag v-if="e.pushed" size="small" type="success">已推送 → {{ e.pushBranch || '远端' }}</el-tag>
-              <el-tag v-else size="small" type="info" effect="plain">未推送</el-tag>
-              <el-tag v-if="e.conflict" size="small" type="danger">有冲突</el-tag>
-              <span v-if="e.conflict && e.conflictNote" class="conflict-note">{{ e.conflictNote }}</span>
+          <!-- 摘要区：当前分支 / 最新 tag / 最新提交记录 -->
+          <div class="pc-summary">
+            <div class="pc-summary-item">
+              <span class="pc-label">当前分支</span>
+              <span class="pc-value pc-branch">{{ g.currentBranch || '—' }}</span>
             </div>
-            <!-- commit 列表：commits 为空时不渲染该区 -->
-            <div v-if="e.commits && e.commits.length" class="commit-list">
-              <div v-for="(c, idx) in e.commits" :key="(c.hash || 'commit') + '-' + idx" class="commit-row">
-                <span class="commit-hash" :title="c.hash">{{ shortHash(c.hash) || '—' }}</span>
-                <span class="commit-msg" :title="c.message">{{ c.message || '（无提交信息）' }}</span>
-                <span class="commit-files-count" :title="filesTitle(c.files)">{{ fileCount(c.files) }} 个文件</span>
-                <span v-if="previewFiles(c.files).length" class="file-chips">
-                  <span v-for="(f, fi) in previewFiles(c.files)" :key="f + '-' + fi" class="file-chip" :title="f">{{ f }}</span>
-                </span>
+            <div class="pc-summary-item">
+              <span class="pc-label">最新 tag</span>
+              <span class="pc-value">{{ g.latestTag || '暂无 tag' }}</span>
+            </div>
+            <div class="pc-summary-item">
+              <span class="pc-label">最新提交记录</span>
+              <template v-if="g.latestCommit">
+                <span class="commit-hash" :title="g.latestCommit.hash">{{ shortHash(g.latestCommit.hash) || '—' }}</span>
+                <span class="pc-commit-msg" :title="g.latestCommit.message">{{ g.latestCommit.message || '（无提交信息）' }}</span>
+                <span class="commit-files-count" :title="filesTitle(g.latestCommit.files)">{{ fileCount(g.latestCommit.files) }} 个文件</span>
+              </template>
+              <span v-else class="pc-muted">暂无提交记录</span>
+            </div>
+          </div>
+          <!-- 折叠提示 -->
+          <div v-if="expandedKey !== g.directory" class="pc-hint">点击卡片查看提交历史轨迹</div>
+          <!-- 展开区：该项目提交历史轨迹（时间线） -->
+          <div v-else class="pc-history">
+            <div class="timeline">
+              <div v-for="e in g.entries" :key="e.id" class="tl-row">
+                <!-- 左侧时间列：HH:mm（全部模式附 MM-DD） -->
+                <div class="tl-time">
+                  <span class="tl-hm">{{ formatHm(e.time) }}</span>
+                  <span v-if="filter === 'all'" class="tl-md">{{ formatMd(e.time) }}</span>
+                </div>
+                <!-- 时间轴竖线与节点圆点 -->
+                <div class="tl-axis">
+                  <span class="tl-dot" :class="{ conflict: e.conflict }" />
+                </div>
+                <!-- 右侧信息卡 -->
+                <div class="tl-card">
+                  <div class="tl-badges">
+                    <el-tag v-if="e.branch" size="small" type="primary" effect="plain" class="branch-chip">分支 {{ e.branch }}</el-tag>
+                    <el-tag v-if="e.tag" size="small" type="warning" effect="plain">tag: {{ e.tag }}</el-tag>
+                    <el-tag v-if="e.pushed" size="small" type="success">已推送 → {{ e.pushBranch || '远端' }}</el-tag>
+                    <el-tag v-else size="small" type="info" effect="plain">未推送</el-tag>
+                    <el-tag v-if="e.conflict" size="small" type="danger">有冲突</el-tag>
+                    <span v-if="e.conflict && e.conflictNote" class="conflict-note">{{ e.conflictNote }}</span>
+                  </div>
+                  <!-- commit 列表：commits 为空时不渲染该区 -->
+                  <div v-if="e.commits && e.commits.length" class="commit-list">
+                    <div v-for="(c, idx) in e.commits" :key="(c.hash || 'commit') + '-' + idx" class="commit-row">
+                      <span class="commit-hash" :title="c.hash">{{ shortHash(c.hash) || '—' }}</span>
+                      <span class="commit-msg" :title="c.message">{{ c.message || '（无提交信息）' }}</span>
+                      <span class="commit-files-count" :title="filesTitle(c.files)">{{ fileCount(c.files) }} 个文件</span>
+                      <span v-if="previewFiles(c.files).length" class="file-chips">
+                        <span v-for="(f, fi) in previewFiles(c.files)" :key="f + '-' + fi" class="file-chip" :title="f">{{ f }}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -333,6 +465,117 @@ defineExpose({ refresh })
   font-size: 12px;
   color: #9ca3af;
   margin-top: 2px;
+}
+
+/* 项目卡片网格 */
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #eef0f4;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  outline: none;
+}
+.project-card:hover,
+.project-card:focus-visible {
+  border-color: #bfdbfe;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+.project-card.expanded {
+  grid-column: 1 / -1;
+  border-color: #93c5fd;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.1);
+}
+.pc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pc-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-count {
+  font-size: 11px;
+  color: #2563eb;
+  background: #eff6ff;
+  border-radius: 999px;
+  padding: 1px 8px;
+  flex-shrink: 0;
+}
+.pc-arrow {
+  font-size: 12px;
+  color: #9ca3af;
+  transition: transform 0.15s;
+  flex-shrink: 0;
+}
+.pc-arrow.open {
+  transform: rotate(180deg);
+  color: #2563eb;
+}
+.pc-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.pc-summary-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.pc-label {
+  color: #9ca3af;
+  flex-shrink: 0;
+  width: 76px;
+}
+.pc-value {
+  color: #374151;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-branch {
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+}
+.pc-commit-msg {
+  flex: 1;
+  min-width: 0;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-muted {
+  color: #9ca3af;
+}
+.pc-hint {
+  font-size: 11px;
+  color: #9ca3af;
+  text-align: right;
+}
+.pc-history {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px dashed #e5e7eb;
 }
 
 /* 时间线 */
@@ -493,8 +736,14 @@ defineExpose({ refresh })
   white-space: nowrap;
 }
 
-/* 窄屏：时间列收窄，commit 信息换行显示 */
+/* 窄屏：卡片单列，时间列收窄，commit 信息换行显示 */
 @media (max-width: 720px) {
+  .project-grid {
+    grid-template-columns: 1fr;
+  }
+  .pc-label {
+    width: 64px;
+  }
   .tl-time {
     width: 42px;
   }

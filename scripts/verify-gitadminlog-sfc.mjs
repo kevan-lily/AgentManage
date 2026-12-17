@@ -2,9 +2,11 @@
 // 断言八类契约：
 //   1. 组件存在 + parse/compileScript/compileTemplate 零错误
 //   2. 纯函数（普通 <script> 块导出、零 import）：shortHash 取前 7 位 / localDateStr 本地时区 YYYY-MM-DD /
-//      formatHm / formatMd / fileCount / previewFiles / filesTitle 行为断言
+//      formatHm / formatMd / fileCount / previewFiles / filesTitle 行为断言；
+//      新增 projectName / normalizeDirectory / buildProjectGroups 行为断言
 //   3. defineExpose({ refresh })
-//   4. 模板契约：标题 + git_admin 标识 + 今日/全部切换（默认今日）+ 汇总条四项 + 时间线 + 徽章 + 空态/错误态 + 首载 loading 口径
+//   4. 模板契约：标题 + git_admin 标识 + 今日/全部切换（默认今日）+ 项目卡片网格（g.name / g.currentBranch /
+//      g.latestTag / g.latestCommit）+ 点击展开（expandedKey）+ 展开区时间线 + 汇总条四项 + 空态/错误态 + 首载 loading 口径
 //   5. 数据链：getAmuiRpc().gitLogList 调用、今日传 date / 全部传 {}、r?.entries ?? r?.data?.entries ?? [] 兼容口径
 //   6. client.js 门面含 gitLogList / gitLogRecord（gitlog.list / gitlog.record）
 //   7. 模板绑定对照：引用标识符均有定义
@@ -62,7 +64,7 @@ if (!plainScript) {
 }
 let mod = null
 if (plainScript) {
-  const requiredExports = ['localDateStr', 'shortHash', 'formatHm', 'formatMd', 'fileCount', 'previewFiles', 'filesTitle']
+  const requiredExports = ['localDateStr', 'shortHash', 'formatHm', 'formatMd', 'fileCount', 'previewFiles', 'filesTitle', 'projectName', 'normalizeDirectory', 'buildProjectGroups']
   const missingExports = requiredExports.filter((n) => !new RegExp(`export\\s+function\\s+${n}\\b`).test(plainScript))
   assert(missingExports.length === 0, `普通 <script> 块导出纯函数: ${requiredExports.join(' / ')}（缺: ${missingExports.join(', ') || '无'}）`)
   if (/^\s*import\s/m.test(plainScript)) {
@@ -109,6 +111,39 @@ if (mod) {
   assert(Array.isArray(pv) && pv.length === 3 && pv[0] === 'a.js' && pv[2] === 'c.js', `previewFiles 最多取前 3 个：实际 ${JSON.stringify(pv)}`)
   assert(Array.isArray(mod.previewFiles(null)) && mod.previewFiles(null).length === 0, 'previewFiles 非数组返回空数组')
   assert(mod.filesTitle(['a.js', 'b.js']) === 'a.js\nb.js', 'filesTitle 换行拼接完整文件清单')
+
+  // normalizeDirectory：去尾部斜杠，非字符串返回空串
+  assert(mod.normalizeDirectory('/a/b/AgentManangeUI/') === '/a/b/AgentManangeUI', `normalizeDirectory 去尾部斜杠：实际 ${JSON.stringify(mod.normalizeDirectory('/a/b/AgentManangeUI/'))}`)
+  assert(mod.normalizeDirectory('/a/b///') === '/a/b', `normalizeDirectory 去多个尾部斜杠：实际 ${JSON.stringify(mod.normalizeDirectory('/a/b///'))}`)
+  assert(mod.normalizeDirectory(null) === '' && mod.normalizeDirectory(undefined) === '' && mod.normalizeDirectory(123) === '', 'normalizeDirectory 非字符串返回空串')
+
+  // projectName：取路径最后一段；尾部斜杠容错；空串/空白返回「未指定项目」
+  assert(mod.projectName('/a/b/AgentManangeUI') === 'AgentManangeUI', `projectName 取最后一段：实际 ${JSON.stringify(mod.projectName('/a/b/AgentManangeUI'))}`)
+  assert(mod.projectName('/a/b/AgentManangeUI/') === 'AgentManangeUI', 'projectName 尾部斜杠容错')
+  assert(mod.projectName('') === '未指定项目' && mod.projectName('   ') === '未指定项目' && mod.projectName(null) === '未指定项目', 'projectName 空串或空白返回「未指定项目」')
+
+  // buildProjectGroups：按 directory 分组、组内 time 降序、组间按组内最新 time 降序、分支/tag/最新提交/计数正确
+  const sampleEntries = [
+    { id: 'r1', directory: '/a/ProjA/', time: 1000, branch: 'main', tag: '', pushed: false, conflict: false, commits: [{ hash: 'aaa11112222', message: 'm1', files: ['x.js'] }] },
+    { id: 'r2', directory: '/a/ProjB', time: 3000, branch: 'dev', tag: 'v1.2.0', pushed: true, conflict: true, conflictNote: '冲突说明', commits: [{ hash: 'bbb11112222', message: 'm2', files: ['y.js', 'z.js'] }] },
+    { id: 'r3', directory: '/a/ProjA', time: 2000, branch: 'feat', tag: 'v1.0.0', pushed: true, conflict: false, commits: [] },
+    { id: 'r4', directory: '', time: 500, branch: '', tag: '', pushed: false, conflict: false, commits: [] },
+    { id: 'r5', directory: '/a/ProjA', time: 1500, branch: 'old', tag: 'v0.9.0', pushed: false, conflict: true, commits: [{ hash: 'ccc11112222', message: 'm3', files: [] }] }
+  ]
+  const groups = mod.buildProjectGroups(sampleEntries)
+  assert(Array.isArray(groups) && groups.length === 3, `buildProjectGroups 按 directory 分组（ProjA/ProjB/空串）：实际 ${groups.length} 组`)
+  assert(groups.map((g) => g.directory).join('|') === '/a/ProjB|/a/ProjA|', `buildProjectGroups 组间按组内最新 time 降序：实际 ${JSON.stringify(groups.map((g) => g.directory))}`)
+  const gb = groups[0]
+  const ga = groups[1]
+  const ge = groups[2]
+  assert(gb.name === 'ProjB' && gb.recordCount === 1 && gb.commitCount === 1 && gb.pushedCount === 1 && gb.conflictCount === 1, 'buildProjectGroups 组内计数正确')
+  assert(gb.currentBranch === 'dev' && gb.latestTag === 'v1.2.0' && gb.latestCommit?.hash === 'bbb11112222', 'buildProjectGroups 当前分支 / 最新 tag / 最新提交取值正确')
+  assert(ga.name === 'ProjA' && ga.entries.map((e) => e.id).join(',') === 'r3,r5,r1', `buildProjectGroups 组内按 time 降序：实际 ${ga.entries.map((e) => e.id).join(',')}`)
+  assert(ga.recordCount === 3 && ga.commitCount === 2 && ga.pushedCount === 1 && ga.conflictCount === 1, 'buildProjectGroups ProjA 计数正确（记录/提交/已推送/冲突）')
+  assert(ga.currentBranch === 'feat' && ga.latestTag === 'v1.0.0', 'buildProjectGroups 当前分支与最新非空 tag 取组内最新记录')
+  assert(ga.latestCommit?.hash === 'ccc11112222' && ga.latestCommit?.message === 'm3', 'buildProjectGroups 最新提交跳过空 commits 取首条含 commits 记录的首个 commit')
+  assert(ge.name === '未指定项目' && ge.directory === '' && ge.recordCount === 1 && ge.currentBranch === '' && ge.latestTag === '' && ge.latestCommit === null, 'buildProjectGroups 空 directory 单独成组且空值兜底')
+  assert(Array.isArray(mod.buildProjectGroups(null)) && mod.buildProjectGroups(undefined).length === 0, 'buildProjectGroups 非数组返回空数组')
 }
 
 // ---------- 4. defineExpose({ refresh }) ----------
@@ -122,6 +157,16 @@ assert(templateText.includes('el-radio-group') && templateText.includes('今日'
 const setupContent = descriptor.scriptSetup?.content ?? ''
 assert(/const\s+filter\s*=\s*ref\('today'\)/.test(setupContent), "默认筛选为今日（filter = ref('today')）")
 assert(templateText.includes('刷新'), '卡头含刷新按钮')
+assert(templateText.includes('个项目') && templateText.includes('条记录'), '卡头含「N 个项目 · M 条记录」')
+assert(/v-for="g in groups"/.test(templateText), '模板遍历项目分组（v-for="g in groups"）')
+assert(templateText.includes('g.name') && templateText.includes('g.currentBranch') && templateText.includes('g.latestTag') && templateText.includes('g.latestCommit'), '项目卡片含项目名称 / 当前分支 / 最新 tag / 最新提交记录')
+assert(templateText.includes('@click="toggleExpand') && templateText.includes('expandedKey'), '卡片可点击切换展开（expandedKey + toggleExpand）')
+assert(/v-for="e in g\.entries"/.test(templateText), '展开区遍历该组提交历史（v-for="e in g.entries"）')
+assert(templateText.includes('点击卡片查看提交历史轨迹'), '含折叠提示文案「点击卡片查看提交历史轨迹」')
+assert(templateText.includes('role="button"') && templateText.includes('aria-expanded') && templateText.includes('@keydown.enter') && templateText.includes('@keydown.space'), '卡片支持键盘 Enter / 空格切换与无障碍属性')
+assert(/const\s+expandedKey\s*=\s*ref\(\s*null\s*\)/.test(setupContent), 'setup 定义 expandedKey = ref(null)')
+assert(/function\s+toggleExpand\s*\(/.test(setupContent), 'setup 定义 toggleExpand 切换展开')
+assert(/const\s+groups\s*=\s*computed\(\s*\(\)\s*=>\s*buildProjectGroups\(\s*entries\.value\s*\)\s*\)/.test(setupContent), 'setup 用 computed 计算 groups = buildProjectGroups(entries.value)')
 assert(templateText.includes('记录数') && templateText.includes('提交数') && templateText.includes('已推送') && templateText.includes('冲突数'), '汇总条含 记录数 / 提交数 / 已推送 / 冲突数 四项')
 assert(templateText.includes('timeline') && templateText.includes('tl-axis') && templateText.includes('tl-dot'), '记录区含时间线（竖线与节点圆点）')
 assert(templateText.includes('formatHm') && templateText.includes('formatMd'), '时间列使用 HH:mm（全部模式附 MM-DD）')
