@@ -145,6 +145,47 @@ if (mod && typeof mod.aggregateByAgent === 'function') {
   const bad = aggregateByAgent([{ id: 'x', title: 'x', agent: 'a', time: {} }], 1)
   assert(bad.length === 0, '缺 time.created 的 session 被过滤不崩溃')
 
+  // 3c-1. 旧创建但今日有更新的会话纳入今日范围（2026-12-18）
+  const mkWithUpdated = (id, agent, created, updated, extra = {}) => ({
+    id, title: `t-${id}`, agent, time: { created, updated }, ...extra
+  })
+  const oldCreated = startMs - 3 * DAY + 3600_000 // 3 天前创建
+  const updatedToday = startMs + 3600_000          // 今日 1 点更新
+  const oldUpdated = startMs - 3 * DAY + 3600_000  // 3 天前更新
+  const todayWithOldCreated = aggregateByAgent([
+    mkWithUpdated('u1', 'agentOld', oldCreated, updatedToday, { outcome: 'succeeded' })
+  ], 1)
+  assert(todayWithOldCreated.length === 1 && todayWithOldCreated[0].count === 1
+    && todayWithOldCreated[0].sessions[0].id === 'u1',
+    'created 在今日外、updated 在今日内 → 纳入今日范围')
+  // 3c-2. created 与 updated 都在今日外 → 不纳入；运行中命中 runningMap → 纳入
+  const bothOld = [mkWithUpdated('u2', 'agentOld', oldCreated, oldUpdated)]
+  assert(aggregateByAgent(bothOld, 1).length === 0, 'created/updated 都在今日外且未运行 → 不纳入')
+  const runningMap = { u2: { type: 'running' } }
+  const withRunning = aggregateByAgent(bothOld, 1, Date.now(), runningMap)
+  assert(withRunning.length === 1 && withRunning[0].count === 1, 'created/updated 都在今日外但 runningMap 命中 → 纳入')
+  assert(aggregateByAgent(bothOld, 1, Date.now(), { u2: { type: 'idle' } }).length === 0, 'runningMap 非 running 类型 → 不纳入')
+  // 3c-3. updated 缺失/非有限数且未运行 → 不纳入；缺 created 仍过滤
+  const oldNoUpdated = { id: 'u3', title: 't-u3', agent: 'agentOld', time: { created: oldCreated } }
+  const oldNaNUpdated = mkWithUpdated('u4', 'agentOld', oldCreated, NaN)
+  assert(aggregateByAgent([oldNoUpdated, oldNaNUpdated], 1).length === 0,
+    '旧创建且 updated 缺失/非法、未运行 → 不纳入')
+  assert(aggregateByAgent([{ id: 'u5', agent: 'agentOld', time: { updated: updatedToday } }], 1).length === 0,
+    '缺 time.created 的会话仍被过滤（即使 updated 在今日内）')
+  // 3c-4. 不传 runningMap（三参旧调用）行为兼容
+  assert(aggregateByAgent(bothOld, 1, Date.now()).length === 0, '不传 runningMap 时旧三参调用兼容')
+  // 3c-5. Minor 补充（2026-12-18 Task 2 顺手补）：runningMap 传 null 不崩溃；updated: Infinity 不纳入今日范围
+  let nullRunRes = null
+  try {
+    nullRunRes = aggregateByAgent([mkWithUpdated('n1', 'agentOld', oldCreated, updatedToday)], 1, Date.now(), null)
+  } catch {
+    nullRunRes = null
+  }
+  assert(Array.isArray(nullRunRes) && nullRunRes.length === 1 && nullRunRes[0].sessions[0].id === 'n1',
+    'aggregateByAgent 第 4 参 runningMap 传 null 不崩溃且 updated 在今日内仍纳入')
+  assert(aggregateByAgent([mkWithUpdated('n2', 'agentOld', oldCreated, Infinity)], 1).length === 0,
+    'updated: Infinity（非有限数）→ 不纳入今日范围')
+
   // 3f. failed 计数（outcome === 'failed'）与 latestTitle（组内最近会话标题）
   assert(byName['agentA']?.failed === 1, `agentA failed 计数 1（实际 ${byName['agentA']?.failed}）`)
   assert(byName['agentB']?.failed === 0, `agentB failed 计数 0（实际 ${byName['agentB']?.failed}）`)
@@ -589,9 +630,9 @@ assert(/>=\s*CONTEXT_DANGER_TOKENS\s*\?\s*2/.test(lvlLine) && />=\s*CONTEXT_WARN
     assert(expr.includes("'工作中'"), ':title working 且未超阈值显示「工作中」')
   }
 }
-// 模板两处项目标识绑定（放大态 el-tag + 收起态小字 span，均 v-if 有值才渲染）
+// 模板三处项目标识绑定（放大态 el-tag + 收起态小字 span + 「查看全部」列表项项目 tag，均 v-if 有值才渲染）
 const projIfCount = (templateSrc.match(/v-if="projectNameOf\(s\)"/g) || []).length
-assert(projIfCount === 2, `模板恰两处 v-if="projectNameOf(s)"（放大态项目 tag + 收起态项目小字，实际 ${projIfCount} 处）`)
+assert(projIfCount === 3, `模板恰三处 v-if="projectNameOf(s)"（放大态项目 tag + 收起态项目小字 + 查看全部列表项项目 tag，2026-12-18 Task 2 新增第三处，实际 ${projIfCount} 处）`)
 assert(/<el-tag v-if="projectNameOf\(s\)" size="small" effect="plain" class="task-project-tag"/.test(templateSrc),
   '放大态 session-header：时间前 el-tag.task-project-tag（size=small effect=plain）')
 {
@@ -622,6 +663,105 @@ assert(/<span v-if="projectNameOf\(s\)" class="matter-task-project"/.test(templa
 assert(!source.includes('REFRESH_MS'), '防回潮：源文件不再出现 REFRESH_MS（固定周期已改动态 refreshIntervalMs）')
 assert(!source.includes('status-dot'), '防回潮：源文件不再出现 status-dot（状态灯已删，岗位 tag 承载状态色）')
 assert(!source.includes('status-tag'), '防回潮：源文件不再出现 status-tag（文字状态徽章已删）')
+
+// ---------- 6j. 「查看全部」全量会话列表契约（2026-12-18 Task 2）：纯函数 + 状态 + 模板 + 样式 ----------
+// 纯函数导出断言（普通 <script> 块，零依赖）
+assert(/export\s+function\s+activityTsOf/.test(plainScript), 'activityTsOf 从普通 script 块导出（查看全部列表排序依据）')
+assert(/export\s+function\s+allSessionsByActivity/.test(plainScript), 'allSessionsByActivity 从普通 script 块导出（查看全部列表数据源）')
+if (mod && typeof mod.activityTsOf === 'function' && typeof mod.allSessionsByActivity === 'function') {
+  pass('activityTsOf / allSessionsByActivity 可从普通 <script> 块独立导入')
+  const { activityTsOf, allSessionsByActivity } = mod
+  // activityTsOf：优先有效 time.updated，非有限数回退有效 time.created，都无效返回 0
+  assert(activityTsOf({ time: { created: 1000, updated: 2000 } }) === 2000, 'activityTsOf：优先有效 time.updated')
+  assert(activityTsOf({ time: { created: 1000 } }) === 1000, 'activityTsOf：updated 缺失回退 time.created')
+  assert(activityTsOf({ time: { created: 1000, updated: NaN } }) === 1000, 'activityTsOf：updated 为 NaN 回退 time.created')
+  assert(activityTsOf({ time: { created: 1000, updated: Infinity } }) === 1000, 'activityTsOf：updated 为 Infinity 回退 time.created')
+  assert(activityTsOf({ time: {} }) === 0 && activityTsOf({}) === 0 && activityTsOf(undefined) === 0,
+    'activityTsOf：时间都无效/缺失/非对象 → 返回 0')
+  // allSessionsByActivity：updated 新的排前（b 活动 900 > a 活动 500）
+  const orderOut = allSessionsByActivity([
+    { id: 'a', time: { created: 1000, updated: 500 } },
+    { id: 'b', time: { created: 900, updated: 900 } }
+  ])
+  assert(orderOut.map((s) => s.id).join(',') === 'b,a',
+    `allSessionsByActivity：updated 新的排前（实际 ${orderOut.map((s) => s.id).join(',')}）`)
+  // updated 缺失回退 created 参与排序（b 回退 created=900 > a 的 updated=800 → b 排前）
+  const fbOut = allSessionsByActivity([
+    { id: 'a', time: { created: 1000, updated: 800 } },
+    { id: 'b', time: { created: 900 } }
+  ])
+  assert(fbOut.map((s) => s.id).join(',') === 'b,a',
+    `allSessionsByActivity：updated 缺失回退 created 参与排序（实际 ${fbOut.map((s) => s.id).join(',')}）`)
+  // updated 为 NaN / Infinity 时回退 created
+  const badOut = allSessionsByActivity([
+    { id: 'a', time: { created: 1000, updated: NaN } },
+    { id: 'b', time: { created: 900, updated: Infinity } }
+  ])
+  assert(badOut.map((s) => s.id).join(',') === 'a,b',
+    `allSessionsByActivity：updated 为 NaN/Infinity 回退 created（实际 ${badOut.map((s) => s.id).join(',')}）`)
+  // 活动时间都无效（0）的会话排最后
+  const missOut = allSessionsByActivity([
+    { id: 'a', time: {} },
+    { id: 'b', time: { created: 1000, updated: 1000 } }
+  ])
+  assert(missOut.map((s) => s.id).join(',') === 'b,a',
+    `allSessionsByActivity：活动时间都无效的会话排最后（实际 ${missOut.map((s) => s.id).join(',')}）`)
+  // 相同活动时间按 String(id) 升序稳定兜底
+  const tieOut = allSessionsByActivity([
+    { id: 'b', time: { created: 1000, updated: 1000 } },
+    { id: 'a', time: { created: 1000, updated: 1000 } }
+  ])
+  assert(tieOut.map((s) => s.id).join(',') === 'a,b',
+    `allSessionsByActivity：相同活动时间按 String(id) 升序兜底（实际 ${tieOut.map((s) => s.id).join(',')}）`)
+  // 不修改入参数组（浅拷贝后排序）
+  const noMutateSrc = [
+    { id: 'b', time: { created: 500, updated: 500 } },
+    { id: 'a', time: { created: 1000, updated: 1000 } }
+  ]
+  const snapshot = JSON.stringify(noMutateSrc.map((s) => s.id))
+  allSessionsByActivity(noMutateSrc)
+  assert(JSON.stringify(noMutateSrc.map((s) => s.id)) === snapshot,
+    'allSessionsByActivity：不修改入参数组顺序（浅拷贝后排序）')
+  // 空数组/undefined/null 返回 [] 不抛错
+  assert(allSessionsByActivity([]).length === 0 && allSessionsByActivity(undefined).length === 0
+      && allSessionsByActivity(null).length === 0,
+    'allSessionsByActivity：空数组/undefined/null → [] 不抛错')
+} else if (mod) {
+  fail(`activityTsOf / allSessionsByActivity 不是函数（实际 ${typeof mod.activityTsOf} / ${typeof mod.allSessionsByActivity}）`)
+}
+// setup 状态与加载量断言
+assert(/const\s+showAllSessions\s*=\s*ref\(false\)/.test(setupSrc), 'showAllSessions ref 默认 false（展开态开关）')
+assert(/loadProjectSessions\(props\.directory,\s*500\)/.test(setupSrc), 'loadData 拉取 500 条（查看全部跨全部时间口径）')
+assert(!/loadProjectSessions\(props\.directory,\s*200\)/.test(setupSrc), 'loadProjectSessions limit 200 已升 500（防旧值回潮）')
+// 模板断言：按钮 / 面板 / 列表 / 文案 / 展开态隐藏
+assert(/showAllSessions\s*\?\s*'收起全部'\s*:\s*'查看全部'/.test(templateSrc), '「查看全部」按钮文案随展开态切换（展开后变「收起全部」）')
+assert(/@click="showAllSessions = !showAllSessions"/.test(templateSrc), '「查看全部」按钮点击切换 showAllSessions')
+assert(templateSrc.includes('全部会话任务'), '面板头标题「全部会话任务」')
+assert(templateSrc.includes('按最近活动倒序'), '面板头含「按最近活动倒序」文案')
+assert(/v-for="s in allSessionsByActivity\(allSessions\)"/.test(templateSrc), '全量列表遍历 allSessionsByActivity(allSessions)（按最近活动倒序）')
+assert(/class="session-card all-session-item"/.test(templateSrc), '列表项复用 session-card 视觉并挂 all-session-item 类')
+assert(/@click\.stop="openSession\(s\)"/.test(templateSrc), '列表项点击 openSession(s) 打开会话抽屉')
+assert(/formatTime\(activityTsOf\(s\)\)/.test(templateSrc), '列表项展示最近活动 formatTime(activityTsOf(s))')
+assert(/personaNameOf\(s\.agent\)\s*\|\|\s*s\.agent\s*\|\|\s*'未指派'/.test(templateSrc), '列表项员工展示 personaNameOf 优先、id 次之、未指派兜底')
+assert(templateSrc.includes('暂无会话'), '全量列表空态文案「暂无会话」')
+assert(/v-if="!showAllSessions"/.test(templateSrc), '卡片态容器 v-if="!showAllSessions"（展开态隐藏卡片网格）')
+assert(/<el-radio-group v-if="!showAllSessions"/.test(templateSrc), '时间范围 el-radio-group 展开态隐藏（v-if="!showAllSessions"）')
+{
+  // 展开态面板由 v-else 渲染：v-if（卡片态）在前、<template v-else> 与 .all-sessions-panel 成对
+  const cardIfIdx = templateSrc.indexOf('v-if="!showAllSessions"')
+  const panelIdx = templateSrc.indexOf('class="all-sessions-panel"')
+  const elseBeforePanel = templateSrc.lastIndexOf('<template v-else>', panelIdx)
+  assert(cardIfIdx !== -1 && panelIdx !== -1, '模板含卡片态开关与 .all-sessions-panel 面板')
+  assert(elseBeforePanel !== -1 && elseBeforePanel > cardIfIdx,
+    '展开态 .all-sessions-panel 由 v-else 渲染（与卡片态 v-if 成对，展开/收起互斥）')
+}
+// 样式断言：面板 / 列表内部滚动 / 列表项 / 深色模式配色
+assert(/\.all-sessions-panel\s*\{/.test(styleSrc), '面板样式 .all-sessions-panel 存在')
+assert(/\.all-sessions-list\s*\{[^}]*max-height:\s*60vh/.test(styleSrc) && /\.all-sessions-list\s*\{[^}]*overflow-y:\s*auto/.test(styleSrc),
+  '全量列表 .all-sessions-list max-height 约 60vh 且 overflow-y:auto 内部滚动')
+assert(/\.all-session-item\s*\{/.test(styleSrc), '列表项样式 .all-session-item 存在')
+assert(/\.all-sessions-panel\s*\{/.test(darkBlock), '深色模式补齐 .all-sessions-panel 配色')
+assert(/\.all-sessions-title\s*\{/.test(darkBlock), '深色模式补齐 .all-sessions-title 配色')
 
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）

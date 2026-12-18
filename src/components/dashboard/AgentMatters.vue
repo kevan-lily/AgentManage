@@ -4,6 +4,10 @@
   - 态势行：任务总数 / 运行中 / 完成 / 失败（失败 > 0 显示红色）；失败数量隔壁为「当前任务项目」列表（2026-12-17）：
     项目名取当前时间范围内会话的 projectNameOf（去重排序），点击项目筛选所有员工卡上的任务（重算卡内任务数/失败数，无匹配任务的卡隐藏），再点取消回「全部」
   - 时间范围切换：今日 / 近 7 天（el-radio-group，默认今日）+ 手动刷新 + 「＋ 新建任务卡」跨页入口（跳工作台自动开新建抽屉）
+  - 「查看全部」（2026-12-18 Task 2）：头部按钮切换 showAllSessions 展开态，卡内展开 .all-sessions-panel 全量会话任务列表
+    （跨全部员工、全部时间，allSessionsByActivity 按最近活动倒序：updated 优先、回退 created、无效记 0、相同按 String(id) 升序），
+    列表项点击 openSession 打开会话抽屉；展开态隐藏态势行/项目筛选/卡片网格与时间范围切换，列表区限高 60vh 内部滚动；
+    loadData 拉取上限 200 → 500（实测服务端接受 limit 500，当前会话总数 298 条）
   - 卡片横排 .matter-grid（flex 不换行，一行等分宽度，容器 overflow-x:auto 兜底）：每员工一张 .matter-card-wrap（flex:1 1 0，min-width 约 220px）
     （2026-12-17 用户要求：点击放大时改为横向扩展，其余卡片换到下面一排——放大态 .matter-grid 加 has-expanded 开启换行，放大卡 order:-1 + flex:1 0 100% 占满整行，其余卡在下一排等分）
     → .matter-card 卡片：头部 AvatarIcon(32, working) + 中文名（title 悬浮英文 id）+ 队长徽章（TOP_ADMIN）+ 岗位 tag
@@ -19,7 +23,9 @@
     「已完成」= outcome 有值（succeeded / failed / interrupted）
   - 卡片头部展示最近活动时间：aggregateByAgent 每组输出 lastActiveTs（组内会话 time.updated ?? time.created 的最大值），
     纯函数 formatRelativeTime(ts, now) 按 tickNow（10 秒心跳推进）格式化为「刚刚 / N 分钟前 / N 小时前 / N 天前 / M-D HH:mm」
-  - 排序规则（aggregateByAgent 纯函数，可注入 now）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底
+  - 排序规则（aggregateByAgent 纯函数，可注入 now）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底；
+    纳入口径（2026-12-18 修正）：created 在区间内，或 updated 在区间内，或 runningMap（session.active 运行中映射）命中运行中；
+    缺 time.created 的会话直接过滤（保持原规则）；旧创建旧更新且未运行的会话不纳入
   - 待拍板链路（permission 请求 + 表单，仅首席技术官 TOP_ADMIN）：随 10 秒心跳拉取 client.permission.request.list() 与 client.form.list()（兼容 r?.data ?? r），
     用 allSessions 建 sessionID→agent 映射筛出属于 TOP_ADMIN 会话的待拍板项（ctoPendingList / ctoFormsList，计数 ctoPendingCount = 两者之和）；
     CTO 卡片在 N>0 时显示橙色「待拍板 N」徽章 + warning 边框高亮（.needs-confirm），徽章点击 stopPropagation 直接放大该卡；
@@ -58,17 +64,27 @@ function startOfLocalDay(ts) {
  * @param {Array} sessions session.list 返回的会话数组
  * @param {number} rangeDays 时间范围：1=仅本机时区当日；其余=近 N 天（含今日）
  * @param {number} now 当前毫秒时间戳（默认 Date.now()，可注入便于校验排序与当日边界）
+ * @param {Object} [runningMap={}] 运行中会话映射（session.active 返回值，形状 { [sessionID]: { type: 'running' } }）；
+ *   缺省为空对象，旧调用保持兼容（2026-12-18 口径修正新增）
  * @returns {Array<{agent, count, failed, latestTitle, latestTs, lastActiveTs, sessions}>}
  *   排序（2026-12-17 改版）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底；
- *   组内 sessions 按创建时间倒序；缺 time.created 的会话直接过滤。
+ *   组内 sessions 按创建时间倒序；
+ *   纳入条件（2026-12-18 口径修正）：created 在区间内，或 updated 在区间内，或 runningMap 命中运行中；
+ *   缺 time.created 的会话直接过滤（保持原规则）。
  */
-export function aggregateByAgent(sessions, rangeDays, now = Date.now()) {
+export function aggregateByAgent(sessions, rangeDays, now = Date.now(), runningMap = {}) {
   const days = Number(rangeDays) > 0 ? Math.floor(Number(rangeDays)) : 1
   const start = startOfLocalDay(now) - (days - 1) * 24 * 3600 * 1000
   const groups = new Map()
   for (const s of sessions || []) {
     const created = s?.time?.created
-    if (typeof created !== 'number' || !Number.isFinite(created) || created < start) continue
+    // created 缺失/非有限数值：保持原规则直接过滤（即使 updated 在区间内或运行中也不纳入）
+    if (typeof created !== 'number' || !Number.isFinite(created)) continue
+    const updated = s?.time?.updated
+    const updatedInRange = typeof updated === 'number' && Number.isFinite(updated) && updated >= start
+    const isRunning = runningMap?.[s?.id]?.type === 'running'
+    // 纳入条件（2026-12-18 口径修正）：created 在区间内，或 updated 在区间内，或 runningMap 命中运行中；否则过滤
+    if (created < start && !updatedInRange && !isRunning) continue
     const name = typeof s.agent === 'string' && s.agent.trim() !== '' ? s.agent : UNASSIGNED
     let g = groups.get(name)
     if (!g) {
@@ -196,6 +212,41 @@ export function contextTokensOf(sessions, isRunning) {
   if (!t || typeof t !== 'object') return 0
   return (t.input || 0) + (t.output || 0) + (t.reasoning || 0)
 }
+
+/**
+ * 会话最近活动时间戳：「查看全部」列表排序依据（2026-12-18 Task 2）。
+ * time.updated 为有限数值则取之；否则回退有效的 time.created；都无效返回 0（排序时自然排最后）。
+ * @param {Object} s 会话对象
+ * @returns {number} 活动时间毫秒值（无效为 0）
+ */
+export function activityTsOf(s) {
+  const u = s?.time?.updated
+  if (typeof u === 'number' && Number.isFinite(u)) return u
+  const c = s?.time?.created
+  if (typeof c === 'number' && Number.isFinite(c)) return c
+  return 0
+}
+
+/**
+ * 全量会话按最近活动倒序：「查看全部」列表数据源（2026-12-18 Task 2）。
+ * 浅拷贝入参后排序（不修改原数组）；活动时间（activityTsOf 口径：updated 优先、回退 created、无效记 0）
+ * 倒序，相同按 String(id) 升序稳定兜底，活动时间都无效的会话自然排最后。
+ * 零依赖纯函数：空数组/undefined/null 一律返回 [] 不抛错。
+ * @param {Array} sessions 会话数组（allSessions）
+ * @returns {Array} 排序后的新数组
+ */
+export function allSessionsByActivity(sessions) {
+  const list = Array.isArray(sessions) ? [...sessions] : []
+  list.sort((a, b) => {
+    const ta = activityTsOf(a)
+    const tb = activityTsOf(b)
+    if (ta !== tb) return tb - ta
+    const ia = String(a?.id ?? '')
+    const ib = String(b?.id ?? '')
+    return ia < ib ? -1 : ia > ib ? 1 : 0
+  })
+  return list
+}
 </script>
 
 <script setup>
@@ -243,9 +294,11 @@ const busyFormKeys = ref({}) // 每个表单独立 busy（防重复提交/取消
 const expandedFormKeys = ref({}) // 展开状态：sessionID+formID 映射
 const formAnswers = ref({}) // 表单填写值：sessionID+formID → { 字段key: 值 }
 const expandedKey = ref(null) // 当前放大的员工卡键（agent id；null = 全部收起，同一时刻只放大一张）
+const showAllSessions = ref(false) // 「查看全部」展开态开关（2026-12-18 Task 2）：true 时卡内展开全量会话列表、隐藏卡片网格与时间范围切换
 
-// 聚合（未按项目筛选，供项目列表与态势统计口径）：aggregateByAgent 来自普通 <script> 块（双块合并同一模块作用域，setup 直接可用）
-const rangeGrouped = computed(() => aggregateByAgent(allSessions.value, rangeDays.value))
+// 聚合（未按项目筛选，供项目列表与态势统计口径）：aggregateByAgent 来自普通 <script> 块（双块合并同一模块作用域，setup 直接可用）；
+// 第 4 参传 usageStore.activeSessionMap：旧创建但区间内有更新或仍在运行的会话纳入当前范围（2026-12-18 口径修正），activeSessionMap 成为响应式依赖
+const rangeGrouped = computed(() => aggregateByAgent(allSessions.value, rangeDays.value, Date.now(), usageStore.activeSessionMap))
 
 // 项目筛选（2026-12-17）：当前时间范围内任务涉及的项目列表（去重排序），点击项目筛选所有员工卡上的任务
 const selectedProject = ref('') // '' = 全部项目
@@ -554,10 +607,11 @@ async function loadPendingForms() {
   }
 }
 
-// 拉数共用体：全量库通常远小于 200（实测 105），limit 200 一次拿够近 7 天数据。
+// 拉数共用体：实测服务端接受 limit 500（当前会话总数 298 条），2026-12-18 由 200 升 500——
+// 「查看全部」展示跨全部员工、全部时间的全量会话任务列表，500 一次尽量拿够（超出部分分页留作后续事项）。
 // refresh（有声）与 refreshSilent（静默心跳）都走它，失败语义由调用方各自决定
 async function loadData() {
-  allSessions.value = await store.loadProjectSessions(props.directory, 200)
+  allSessions.value = await store.loadProjectSessions(props.directory, 500)
   // 岗位描述（matchRole 的输入）：未加载过才拉，避免重复请求
   if (!store.agentsLoaded) await store.loadBuiltinAgents()
   // 运行中计数：内部有防重入与异常吞并，不阻塞主列表
@@ -710,19 +764,23 @@ function outcomeTag(s) {
 
 <template>
   <div class="matter-card-root" v-loading="loading && allSessions.length === 0">
-    <!-- 卡头：标题 + 时间范围切换 + 手动刷新 -->
+    <!-- 卡头：标题 + 时间范围切换（展开态隐藏，避免与全量列表的「跨全部时间」口径混淆）+ 手动刷新 -->
     <div class="briefing-header">
       <div class="header-left">
         <span class="briefing-title">📋 员工事项</span>
-        <el-radio-group v-model="rangeDays" size="small">
+        <el-radio-group v-if="!showAllSessions" v-model="rangeDays" size="small">
           <el-radio-button :value="1">今日</el-radio-button>
           <el-radio-button :value="7">近 7 天</el-radio-button>
         </el-radio-group>
       </div>
-      <!-- 主页新建任务卡入口：跨页跳工作台并自动开新建抽屉（与工作台卡内放置位入口互不替代） -->
+      <!-- 主页新建任务卡入口：跨页跳工作台并自动开新建抽屉（与工作台卡内放置位入口互不替代）；
+           「查看全部」切换卡内全量会话列表展开态（2026-12-18 Task 2），展开后文案变「收起全部」 -->
       <div class="header-actions">
         <el-button type="primary" plain size="small" @click="goNewTaskCard">
           ＋ 新建任务卡
+        </el-button>
+        <el-button size="small" text @click="showAllSessions = !showAllSessions">
+          {{ showAllSessions ? '收起全部' : '查看全部' }}
         </el-button>
         <el-button size="small" text @click="refresh" :loading="loading">
           刷新
@@ -741,6 +799,8 @@ function outcomeTag(s) {
     />
 
     <template v-else>
+      <!-- 卡片态（2026-12-18 Task 2）：showAllSessions 为 true 时整个切换为 .all-sessions-panel 全量列表 -->
+      <template v-if="!showAllSessions">
       <!-- 态势行：失败数 > 0 时红色告警 -->
       <div class="stats-row">
         <div class="stat">
@@ -982,6 +1042,46 @@ function outcomeTag(s) {
           </div>
         </div>
       </div>
+      </template>
+
+      <!-- 展开态（2026-12-18 Task 2）：全量会话任务列表，跨全部员工、全部时间，按最近活动倒序；
+           列表项复用 session-card 视觉，点击打开会话抽屉；列表区内部滚动限高 60vh -->
+      <template v-else>
+        <div class="all-sessions-panel">
+          <div class="all-sessions-head">
+            <span class="all-sessions-title">全部会话任务</span>
+            <span class="all-sessions-meta">{{ allSessions.length }} 条 · 按最近活动倒序</span>
+          </div>
+          <el-empty v-if="allSessions.length === 0" description="暂无会话" :image-size="60" />
+          <div v-else class="all-sessions-list">
+            <div
+              v-for="s in allSessionsByActivity(allSessions)"
+              :key="s.id"
+              class="session-card all-session-item"
+              title="点击查看对话上下文"
+              @click.stop="openSession(s)"
+            >
+              <div class="session-header">
+                <span class="session-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
+                <!-- 项目标识：location.directory 末段 basename，空不渲染（全局会话/旧数据无目录） -->
+                <el-tag v-if="projectNameOf(s)" size="small" effect="plain" class="task-project-tag" :title="projectNameOf(s)">{{ projectNameOf(s) }}</el-tag>
+                <div class="session-time">
+                  <el-icon><Clock /></el-icon>
+                  最近活动 {{ formatTime(activityTsOf(s)) }}
+                </div>
+              </div>
+              <div class="all-session-item-footer">
+                <!-- 员工：人格中文名优先，映射未命中回退 agent id，再兜底「未指派」 -->
+                <span class="all-session-agent" :title="s.agent || '未指派'">{{ personaNameOf(s.agent) || s.agent || '未指派' }}</span>
+                <el-tag v-if="taskTag(s)" size="small" :type="taskTag(s).type" :class="{ running: taskTag(s).running }">
+                  <span v-if="taskTag(s).running" class="task-dot" />
+                  {{ taskTag(s).text }}
+                </el-tag>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
     </template>
 
     <!-- 会话详情抽屉（工作台已验证组件：markdown+mermaid 渲染、10 秒自动刷新、续聊输入、可点选项）。
@@ -1476,6 +1576,56 @@ function outcomeTag(s) {
   padding-top: 4px;
 }
 
+/* ===== 「查看全部」展开态全量会话面板（2026-12-18 Task 2）===== */
+.all-sessions-panel {
+  padding: 12px 20px 16px;
+}
+.all-sessions-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.all-sessions-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.all-sessions-meta {
+  font-size: 12px;
+  color: #9ca3af;
+}
+/* 列表区内部滚动：max-height 约 60vh，避免全量长列表把页面撑得过长 */
+.all-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.all-session-item {
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.all-session-item:hover {
+  transform: translateX(2px);
+}
+.all-session-item-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+}
+.all-session-agent {
+  font-size: 12px;
+  color: #6b7280;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 深色模式（与 SessionTimeline 同思路） */
 @media (prefers-color-scheme: dark) {
   .matter-card-root {
@@ -1545,6 +1695,22 @@ function outcomeTag(s) {
   }
   .form-field-label {
     color: #e5e7eb;
+  }
+  /* 「查看全部」面板配色（2026-12-18 Task 2，与 .matter-card 同色系） */
+  .all-sessions-panel {
+    background: #1f2937;
+  }
+  .all-sessions-title {
+    color: #e5e7eb;
+  }
+  .all-session-agent {
+    color: #9ca3af;
+  }
+  .all-session-item:hover {
+    background: #1f2937;
+  }
+  .all-sessions-list {
+    scrollbar-color: #4b5563 transparent;
   }
 }
 </style>
