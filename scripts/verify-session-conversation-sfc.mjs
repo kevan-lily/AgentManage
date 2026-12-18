@@ -7,12 +7,15 @@
 //       （agents: [{ name }] 附件）、刷新按钮 :loading 与发送中 :disabled、import extractMessages 复用
 //       + review 修复断言：props 含 sessionTime、模板头部消费 sessionTime、loadMessages 含
 //       time.created 升序兜底排序
+//       + 2026-12-18 统一渲染架构：共享组件 SessionMessageFlow / SessionDocsBar / openuiRender.js
+//       存在且编译零错误、props 与事件契约、选项单选/多选/只读守卫、隐藏开关与文档栏、
+//       抽屉与对话框改接共享组件（旧模板断言迁移为等价共享组件断言，保留原行为覆盖）
 import { readFileSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { extractMessages } from '../src/utils/sessionmessage.js'
-import { buildMessageContent, parseTrailingChoices, splitMermaidBlocks, stripChoiceFence } from '../src/utils/sessionMarkdown.js'
+import { buildMessageContent, buildMessageFlow, parseTrailingChoices, splitMermaidBlocks, stripChoiceFence } from '../src/utils/sessionMarkdown.js'
 
 let passCount = 0
 let failCount = 0
@@ -156,6 +159,106 @@ if (drawerDescriptor.template) {
   for (const err of t.errors || []) drawerErrors.push(err)
 }
 assert(drawerErrors.length === 0, '会话抽屉 parse + compileScript + compileTemplate 零错误')
+
+// ===== 2026-12-18 共享渲染组件与工具加载校验 =====
+const flowPath = join(here, '../src/components/session/SessionMessageFlow.vue')
+let flowSrc = ''
+try {
+  flowSrc = readFileSync(flowPath, 'utf-8')
+} catch {
+  assert(false, '共享组件 SessionMessageFlow.vue 文件不存在')
+}
+const docsBarPath = join(here, '../src/components/session/SessionDocsBar.vue')
+let docsBarSrc = ''
+try {
+  docsBarSrc = readFileSync(docsBarPath, 'utf-8')
+} catch {
+  assert(false, '共享组件 SessionDocsBar.vue 文件不存在')
+}
+const openuiRenderPath = join(here, '../src/utils/openuiRender.js')
+let openuiRenderSrc = ''
+try {
+  openuiRenderSrc = readFileSync(openuiRenderPath, 'utf-8')
+} catch {
+  assert(false, 'openuiRender.js 文件不存在')
+}
+const drawerTpl = drawerDescriptor.template?.content ?? ''
+
+function compileVueSource(src, filename) {
+  const descriptor = parse(src, { filename }).descriptor
+  const errors = []
+  try {
+    compileScript(descriptor, { id: filename })
+  } catch (e) {
+    errors.push(e)
+  }
+  if (descriptor.template) {
+    const t = compileTemplate({ id: filename, filename, source: descriptor.template.content })
+    for (const err of t.errors || []) errors.push(err)
+  }
+  return { descriptor, errors }
+}
+
+let flowDescriptor = null
+let flowTpl = ''
+if (flowSrc) {
+  const r = compileVueSource(flowSrc, 'SessionMessageFlow.vue')
+  flowDescriptor = r.descriptor
+  flowTpl = flowDescriptor.template?.content ?? ''
+  assert(r.errors.length === 0, 'SessionMessageFlow parse + compileScript + compileTemplate 零错误')
+}
+let docsBarDescriptor = null
+let docsBarTpl = ''
+if (docsBarSrc) {
+  const r = compileVueSource(docsBarSrc, 'SessionDocsBar.vue')
+  docsBarDescriptor = r.descriptor
+  docsBarTpl = docsBarDescriptor.template?.content ?? ''
+  assert(r.errors.length === 0, 'SessionDocsBar parse + compileScript + compileTemplate 零错误')
+}
+assert(
+  openuiRenderSrc.includes('export const OuNode') && openuiRenderSrc.includes('export function ouRenderNode')
+    && openuiRenderSrc.includes('isOpenuiNode') && /renderMarkdown\(body\)/.test(openuiRenderSrc),
+  'openuiRender.js 导出 OuNode 并复用 isOpenuiNode / renderMarkdown'
+)
+assert(
+  !/function ouRenderNode|const OuNode =/.test(drawerSrc) && /from '\.\.\/\.\.\/utils\/openuiRender\.js'/.test(flowSrc),
+  '抽屉移除内联 openui 渲染，共享组件改用 openuiRender.js 的 OuNode'
+)
+assert(
+  /message:\s*\{\s*type:\s*Object,\s*required:\s*true\s*\}/.test(flowSrc)
+    && /hideNoise:\s*\{\s*type:\s*Boolean,\s*default:\s*true\s*\}/.test(flowSrc)
+    && /readonly:\s*\{\s*type:\s*Boolean,\s*default:\s*false\s*\}/.test(flowSrc)
+    && /canPick:\s*\{\s*type:\s*Boolean,\s*default:\s*false\s*\}/.test(flowSrc)
+    && /sending:\s*\{\s*type:\s*Boolean,\s*default:\s*false\s*\}/.test(flowSrc),
+  'SessionMessageFlow props 契约：message 必填，hideNoise/readonly/canPick/sending 默认值正确'
+)
+assert(
+  /defineEmits\(\['pick-choice'\]\)/.test(flowSrc),
+  'SessionMessageFlow defineEmits 声明 pick-choice'
+)
+assert(
+  /props\.hideNoise \? flow\.filter\(\(step\) => step\.kind === 'text'\) : flow/.test(flowSrc),
+  'SessionMessageFlow 开启隐藏时跳过 reasoning / tool 只保留 text 步骤'
+)
+assert(
+  /docs:\s*\{\s*type:\s*Array,\s*default:\s*\(\) => \[\]\s*\}/.test(docsBarSrc)
+    && /directory:\s*\{\s*type:\s*String,\s*default:\s*''\s*\}/.test(docsBarSrc),
+  'SessionDocsBar props 契约：docs 默认空数组、directory 默认空串'
+)
+assert(
+  /client\.file\.read\(\{\s*path:\s*doc\.absPath\s*\}\)/.test(docsBarSrc)
+    && /new TextDecoder\(\)\.decode/.test(docsBarSrc) && /renderMarkdown\(/.test(docsBarSrc),
+  'SessionDocsBar 调 client.file.read 读取 absPath 并解码 UTF-8 后用 renderMarkdown 展示'
+)
+assert(
+  /读取失败：/.test(docsBarSrc) && /previewError/.test(docsBarSrc) && /v-loading="previewLoading"/.test(docsBarTpl),
+  'SessionDocsBar 读取失败在弹窗显示原因，加载中展示 loading'
+)
+assert(
+  /v-if="docs\.length > 0"/.test(docsBarTpl) && /会话文档（\{\{ docs\.length \}\}）/.test(docsBarTpl)
+    && /:title="doc\.absPath \|\| doc\.path"/.test(docsBarTpl),
+  'SessionDocsBar 空清单不渲染，标题显示「会话文档（N）」，按钮 title 显示完整路径'
+)
 
 // 契约 1：内部自拉消息——client.message.list 调用且 limit 传字符串 '200'（现役接口形状）
 assert(
@@ -347,8 +450,8 @@ assert(
 
 // 契约 19（2026-12-17 推翻 12-16 屏蔽要求）：工具调用逐行展示名称与执行状态，不再只留一行统计
 assert(
-  !/次工具调用/.test(drawerSrc) && /class="seg-tool"/.test(drawerSrc),
-  '工具调用逐行渲染 .seg-tool，删除「共 N 次工具调用」灰字统计'
+  !/次工具调用/.test(drawerSrc) && /class="seg-tool"/.test(flowSrc),
+  '共享组件逐行渲染 .seg-tool，抽屉删除「共 N 次工具调用」灰字统计'
 )
 
 // 契约 20（2026-12-16 用户要求）：抽屉面积加大且可全屏。
@@ -362,16 +465,30 @@ assert(
 // 断言：引用 buildMessageContent 解析选项、模板渲染 choice-btn 按钮、点击走 onPickOption，
 // 且历史选项按「最后一条用户消息下标」置灰（canPick）
 assert(
-  /import\s*\{[^}]*buildMessageContent[^}]*\}\s*from\s*['"][^'"]*sessionMarkdown\.js['"]/.test(drawerSrc),
-  '抽屉 import buildMessageContent（markdown / 流程图 / 选项解析复用）'
+  /import\s*\{[^}]*buildMessageFlow[^}]*\}\s*from\s*['"][^'"]*sessionMarkdown\.js['"]/.test(drawerSrc)
+    && /import SessionMessageFlow from '\.\.\/session\/SessionMessageFlow\.vue'/.test(drawerSrc),
+  '抽屉 import buildMessageFlow 与共享渲染组件 SessionMessageFlow（渲染与解析复用）'
 )
 assert(
-  /class="choice-btn"/.test(drawerSrc) && /function onPickOption\(option\)/.test(drawerSrc) && /canPick\(mi\)/.test(drawerSrc),
-  '助手选项渲染成可点按钮，点击走 onPickOption，历史选项置灰'
+  /class="choice-btn"/.test(flowSrc) && /@click="onPickSingle\(item\)"/.test(flowTpl)
+    && /emit\('pick-choice', text\)/.test(flowSrc) && /function onPickChoice\(/.test(drawerSrc)
+    && /canPick\(messages\.indexOf\(m\)\)/.test(drawerTpl),
+  '助手选项由共享组件渲染成可点按钮，点击 emit pick-choice 走抽屉发送；过期按完整 messages 下标判定'
 )
 assert(
   /function canPick\(index\)[\s\S]{0,200}index > lastUserIndex\.value/.test(drawerSrc),
   'canPick 只放行最后一条用户消息之后的选项'
+)
+assert(
+  /buildChoiceReply\(props\.message\?\.choices, selectedOptions\.value\)/.test(flowSrc)
+    && /发送已选（\{\{ selectedCount \}\}）/.test(flowTpl)
+    && /watch\(canSubmit,[\s\S]{0,80}selectedIndexes\.value = \[\]/.test(flowSrc),
+  '多选勾选后点击「发送已选（n）」经 buildChoiceReply 拼接；可发送状态变不可发送时清空选中'
+)
+assert(
+  /:disabled="locked"/.test(flowTpl)
+    && /props\.readonly \|\| !props\.canPick \|\| props\.sending/.test(flowSrc),
+  '只读 / 过期 / 发送中禁用选项按钮'
 )
 
 // 契约 22（2026-12-16 用户要求）：会话窗口支持上传附件。
@@ -394,16 +511,17 @@ assert(
 // 断言：mermaid 懒加载动态 import、正文按段渲染（mermaid 段单独画，其余走 v-html）、
 // 渲染失败降级成原始代码块（不吞内容）
 assert(
-  /import\('mermaid'\)/.test(drawerSrc) && /mermaid\.initialize\(\{ startOnLoad: false/.test(drawerSrc),
-  '流程图库 mermaid 懒加载（动态 import + startOnLoad false）'
+  /import\('mermaid'\)/.test(flowSrc) && /mermaid\.initialize\(\{ startOnLoad: false/.test(flowSrc)
+    && /securityLevel: 'strict'/.test(flowSrc),
+  '共享组件懒加载 mermaid（动态 import + startOnLoad false + securityLevel strict）'
 )
 assert(
-  /seg\.type === 'mermaid'/.test(drawerSrc) && /v-html="seg\.html"/.test(drawerSrc),
-  '正文按段渲染：mermaid 段单独画、其余段走 v-html'
+  /seg\.type === 'mermaid'/.test(flowTpl) && /v-html="seg\.html"/.test(flowTpl) && /:data-code="seg\.code"/.test(flowTpl),
+  '共享组件正文按段渲染：mermaid 段单独画、其余段走 v-html'
 )
 assert(
-  /class="mermaid-fallback"/.test(drawerSrc),
-  '流程图渲染失败降级成原始代码块'
+  /class="mermaid-fallback"/.test(flowSrc) && /\.dataset\.rendered/.test(flowSrc),
+  '流程图渲染失败降级成原始代码块，按节点 data-rendered 避免重复绘制'
 )
 
 // ===== 会话渲染工具纯函数断言（sessionMarkdown.js）=====
@@ -485,68 +603,102 @@ assert(
   '模板 #footer 输入区 v-if="canSend"（只读会话不渲染输入区）'
 )
 assert(
-  /v-if="canSend && m\.choices && m\.choices\.options\.length > 0"[\s\S]{0,60}class="msg-choices"/.test(drawerSrc),
-  '模板 .msg-choices 选项区 v-if="canSend"（只读会话隐藏可点选项）'
+  /:show-choices="canSend"/.test(drawerTpl)
+    && /v-if="showChoices && validOptions\.length > 0"[\s\S]{0,40}class="msg-choices"/.test(flowTpl),
+  '抽屉只读会话传 :show-choices="canSend" 隐藏选项区，共享组件按 showChoices 渲染 .msg-choices'
 )
 assert(
   /<el-tag v-if="!canSend"[^>]*>只读<\/el-tag>/.test(drawerSrc),
   '头部只读时显示「只读」el-tag 标记'
 )
 const onSendGuard = (drawerSrc.match(/async function onSend\(\) \{\s*\n([^\n]*)/) || ['', ''])[1]
-const onPickGuard = (drawerSrc.match(/function onPickOption\([^)]*\) \{\s*\n([^\n]*)/) || ['', ''])[1]
+const onPickGuard = (drawerSrc.match(/function onPickChoice\([^)]*\) \{\s*\n([^\n]*)/) || ['', ''])[1]
 assert(
   /if \(!canSend\.value\) return/.test(onSendGuard),
   'onSend 首行 canSend 守卫（防御性双保险）'
 )
 assert(
-  /if \(!canSend\.value\) return/.test(onPickGuard),
-  'onPickOption 首行 canSend 守卫（只读会话点选项也不发送）'
+  /if \(!canSend\.value \|\| sending\.value\) return/.test(onPickGuard),
+  'onPickChoice 首行 canSend / sending 守卫（只读或发送中不重复发送）'
+)
+
+// 抽屉接入共享组件与隐藏开关 / 文档栏断言（2026-12-18）
+assert(
+  /const hideNoise = ref\(true\)/.test(drawerSrc) && /<el-switch v-model="hideNoise"/.test(drawerTpl)
+    && /隐藏思考与工具/.test(drawerTpl),
+  '抽屉头部提供「隐藏思考与工具」开关，hideNoise 默认 true'
+)
+assert(
+  /const sessionDocs = ref\(\[\]\)/.test(drawerSrc)
+    && /<SessionDocsBar\s+:docs="sessionDocs"/.test(drawerTpl)
+    && drawerTpl.indexOf('<SessionDocsBar') !== -1 && drawerTpl.indexOf('<SessionDocsBar') < drawerTpl.indexOf('ref="msgsBox"'),
+  '抽屉渲染 SessionDocsBar 且位于消息流上方'
+)
+assert(
+  /const visibleMessages = computed\(\(\) => messages\.value\.filter\(\(m\) => isMessageVisible\(m, hideNoise\.value\)\)\)/.test(drawerSrc),
+  '抽屉 visibleMessages 按 isMessageVisible 过滤'
+)
+assert(
+  /visibleMessages\.length \}\} 条对话/.test(drawerTpl) && /hiddenCount/.test(drawerTpl)
+    && /已隐藏/.test(drawerTpl) && /已全部隐藏/.test(drawerTpl),
+  '抽屉标题区显示可见条数与已隐藏条数，全部隐藏时展示引导关闭开关的空态'
 )
 
 // segments 有序渲染：reasoning 思考块默认展开 + tool 行（未执行红字）+ text 走既有分段渲染
-const drawerTpl = drawerDescriptor.template?.content ?? ''
 assert(
-  /v-for="\(step, fi\) in m\.flow"/.test(drawerTpl) && /step\.kind === 'reasoning'/.test(drawerTpl)
-    && /step\.kind === 'tool'/.test(drawerTpl),
-  '模板按 m.flow（segments 有序流）渲染 reasoning / tool / text 三类步骤'
+  /v-for="\(step, fi\) in visibleSteps"/.test(flowTpl) && /step\.kind === 'reasoning'/.test(flowTpl)
+    && /step\.kind === 'tool'/.test(flowTpl),
+  '共享组件按 visibleSteps（flow 有序流）渲染 reasoning / tool / text 三类步骤'
 )
 assert(
-  /<details[^>]*class="seg-reasoning"[^>]*\bopen\b/.test(drawerTpl) && /💭 思考过程/.test(drawerTpl),
+  /<details[^>]*class="seg-reasoning"[^>]*\bopen\b/.test(flowTpl) && /💭 思考过程/.test(flowTpl),
   '思考过程渲染为 .seg-reasoning details 默认展开（💭 思考过程）'
 )
 assert(
-  /class="seg-tool"/.test(drawerTpl) && /🔧 /.test(drawerTpl) && /未执行/.test(drawerTpl),
+  /class="seg-tool"/.test(flowTpl) && /🔧 /.test(flowTpl) && /未执行/.test(flowTpl),
   '工具调用渲染为 .seg-tool 行（🔧 名称 + 未执行红字）'
 )
 const rebuildBody = (drawerSrc.match(/function rebuildMessages\(\) \{[\s\S]*?\n\}/) || [''])[0]
 assert(
-  rebuildBody.includes('m.segments') && /kind:\s*'reasoning'/.test(rebuildBody) && /kind:\s*'tool'/.test(rebuildBody)
-    && /buildMessageContent\(seg\.text\)/.test(rebuildBody),
-  'rebuildMessages 遍历 m.segments 生成 flow（reasoning/tool/text 分段渲染）'
+  rebuildBody.includes('extractMessages(rows)') && rebuildBody.includes('m.segments.length > 0')
+    && rebuildBody.includes('buildMessageFlow(m)') && rebuildBody.includes('collectSessionDocs(list, props.directory)'),
+  'rebuildMessages 走 extractMessages → 过滤空气泡 → buildMessageFlow → collectSessionDocs'
 )
+const rebuiltChoice = buildMessageFlow(extractMessages([
+  {
+    id: 'choices-check',
+    time: { created: 1 },
+    type: 'assistant',
+    content: [{ type: 'text', text: '选一个\n\n```options\nA\nB\n```' }]
+  }
+])[0])
 assert(
-  /buildMessageContent\(m\.texts\.join\('\\n\\n'\)\)/.test(rebuildBody),
-  'choices 仍按整条 text 段 join 的 buildMessageContent 解析（口径不变）'
+  rebuiltChoice.choices && rebuiltChoice.choices.options.length === 2 && rebuiltChoice.flow[0].kind === 'text',
+  'buildMessageFlow 仍按整条 text 段 join 解析 choices 并生成 text flow（口径不变）'
 )
-const segStyle = (drawerSrc.match(/\.seg-reasoning \{[\s\S]*?\n\}/) || [''])[0]
+const segStyle = (flowSrc.match(/\.seg-reasoning \{[\s\S]*?\n\}/) || [''])[0]
 assert(
   /background:\s*#f8fafc/.test(segStyle) && /border-left:\s*2px solid #cbd5e1/.test(segStyle),
-  '.seg-reasoning 样式：浅灰底 #f8fafc + 左 2px 竖线 #cbd5e1'
+  '.seg-reasoning 样式迁入共享组件：浅灰底 #f8fafc + 左 2px 竖线 #cbd5e1'
 )
 assert(
-  /\.seg-reasoning-body \{[\s\S]*?white-space:\s*pre-wrap/.test(drawerSrc),
+  /\.seg-reasoning-body \{[\s\S]*?white-space:\s*pre-wrap/.test(flowSrc),
   '.seg-reasoning-body white-space: pre-wrap 保留换行'
 )
 assert(
-  /\.seg-tool \{[\s\S]*?font-family:[^;]*monospace/.test(drawerSrc) && /\.seg-tool-une \{[\s\S]*?color:\s*#dc2626/.test(drawerSrc),
+  /\.seg-tool \{[\s\S]*?font-family:[^;]*monospace/.test(flowSrc) && /\.seg-tool-une \{[\s\S]*?color:\s*#dc2626/.test(flowSrc),
   '.seg-tool 等宽字体 + .seg-tool-une 未执行红字 #dc2626'
 )
 assert(
-  /@media \(prefers-color-scheme: dark\)/.test(drawerSrc),
-  'seg 新增样式补齐 prefers-color-scheme: dark 深色段'
+  /@media \(prefers-color-scheme: dark\)/.test(flowSrc),
+  '共享组件 seg 样式补齐 prefers-color-scheme: dark 深色段'
+)
+assert(
+  /\.session-msg-flow \.md-openui/.test(flowSrc) && !/\.conv-drawer \.md-openui/.test(drawerSrc),
+  'openui 样式随组件迁移到 .session-msg-flow 根类下（抽屉不再保留旧 openui 样式）'
 )
 
-// ===== 2026-12-17 SessionMessagesDialog 同步 segments 渲染（Task B4）=====
+// ===== 2026-12-18 SessionMessagesDialog 改用共享渲染组件 + 同名隐藏开关 =====
 const dialogPath = join(here, '../src/components/project/SessionMessagesDialog.vue')
 let dialogSrc = ''
 try {
@@ -555,51 +707,39 @@ try {
   assert(false, 'SessionMessagesDialog.vue 文件不存在')
 }
 if (dialogSrc) {
-  const dialogDescriptor = parse(dialogSrc, { filename: 'SessionMessagesDialog.vue' }).descriptor
-  const dialogErrors = []
-  try {
-    compileScript(dialogDescriptor, { id: 'SessionMessagesDialog.vue' })
-  } catch (e) {
-    dialogErrors.push(e)
-  }
-  if (dialogDescriptor.template) {
-    const dt = compileTemplate({ id: 'SessionMessagesDialog.vue', filename: 'SessionMessagesDialog.vue', source: dialogDescriptor.template.content })
-    for (const err of dt.errors || []) dialogErrors.push(err)
-  }
-  assert(dialogErrors.length === 0, '对话框 parse + compileScript + compileTemplate 零错误')
-
+  const dialogResult = compileVueSource(dialogSrc, 'SessionMessagesDialog.vue')
+  const dialogDescriptor = dialogResult.descriptor
   const dialogTpl = dialogDescriptor.template?.content ?? ''
+  assert(dialogResult.errors.length === 0, '对话框 parse + compileScript + compileTemplate 零错误')
+
   assert(
-    /v-for="\(seg, si\) in m\.segments"/.test(dialogTpl)
-      && /seg\.type === 'reasoning'/.test(dialogTpl) && /seg\.type === 'tool'/.test(dialogTpl),
-    '对话框模板按 m.segments 原顺序渲染 reasoning / tool / text'
+    /<SessionMessageFlow/.test(dialogTpl) && /\breadonly\b/.test(dialogTpl)
+      && /:hide-noise="hideNoise"/.test(dialogTpl),
+    '对话框改用共享 SessionMessageFlow 只读渲染并传 hideNoise'
   )
   assert(
-    /<details[^>]*class="seg-reasoning"[^>]*\bopen\b/.test(dialogTpl) && /💭 思考过程/.test(dialogTpl),
-    '对话框思考过程渲染为 .seg-reasoning details 默认展开'
+    /<el-switch v-model="hideNoise"/.test(dialogTpl) && /隐藏思考与工具/.test(dialogTpl)
+      && /const hideNoise = ref\(true\)/.test(dialogSrc),
+    '对话框顶部提供「隐藏思考与工具」开关，hideNoise 默认 true'
   )
   assert(
-    /class="seg-tool"/.test(dialogTpl) && /🔧 /.test(dialogTpl) && /未执行/.test(dialogTpl),
-    '对话框工具调用渲染为 .seg-tool 行（🔧 名称 + 未执行）'
+    /extractMessages\(messages\.value\)/.test(dialogSrc) && /buildMessageFlow\(m\)/.test(dialogSrc)
+      && /isMessageVisible\(m, hideNoise\.value\)/.test(dialogSrc),
+    '对话框走共享 extractMessages / buildMessageFlow / isMessageVisible'
   )
   assert(
-    /<div v-else class="msg-text">\{\{ seg\.text \}\}<\/div>/.test(dialogTpl),
-    '对话框 text 段走 .msg-text 纯文本插值渲染'
+    /\.sort\(\(a, b\) => \(a\.time\?\.created \|\| 0\) - \(b\.time\?\.created \|\| 0\)\)/.test(dialogSrc)
+      && /limit: '200'/.test(dialogSrc) && /仅显示 200 条/.test(dialogSrc),
+    '对话框保留按 time.created 升序排序与 200 条提示逻辑'
   )
   assert(
-    !/toolsOpen|tools-toggle|tools-list/.test(dialogSrc) && !/v-html/.test(dialogSrc),
-    '对话框删除 toolsOpen 折叠逻辑与旧样式，且无 v-html'
+    /思考过程与工具调用已全部隐藏/.test(dialogTpl) && /该会话没有消息记录/.test(dialogTpl),
+    '对话框空态区分全部被隐藏与确实无消息'
   )
   assert(
-    /\.seg-reasoning \{[\s\S]*?background:\s*#f8fafc/.test(dialogSrc)
-      && /\.seg-reasoning \{[\s\S]*?border-left:\s*2px solid #cbd5e1/.test(dialogSrc)
-      && /\.seg-tool \{[\s\S]*?font-family:[^;]*monospace/.test(dialogSrc)
-      && /\.seg-tool-une \{[\s\S]*?color:\s*#dc2626/.test(dialogSrc),
-    '对话框补齐 .seg-reasoning / .seg-tool / .seg-tool-une 样式'
-  )
-  assert(
-    /@media \(prefers-color-scheme: dark\)/.test(dialogSrc),
-    '对话框 seg 样式补齐 prefers-color-scheme: dark 深色段'
+    !/toolsOpen|tools-toggle|tools-list/.test(dialogSrc) && !/v-html/.test(dialogSrc)
+      && !/@pick-choice/.test(dialogTpl),
+    '对话框删除旧折叠逻辑与旧样式，且无 v-html、不绑定 pick-choice（选项只读展示不发送）'
   )
   assert(
     /modelValue:\s*\{\s*type:\s*Boolean,\s*default:\s*false\s*\}/.test(dialogSrc)
@@ -610,4 +750,4 @@ if (dialogSrc) {
 }
 
 console.log(`\nFAIL 条数: ${failCount}，PASS 条数: ${passCount}`)
-console.log(process.exitCode ? '存在失败断言' : 'extractMessages 与会话抽屉全部断言通过')
+console.log(process.exitCode ? '存在失败断言' : 'extractMessages、会话抽屉、共享渲染组件与对话框全部断言通过')

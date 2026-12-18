@@ -10,7 +10,7 @@
 /**
  * 把 message.list 的原始消息数组映射为渲染友好的结构
  * 入参为消息数组（调用方保证为数组，如 client.message.list 返回的 data）
- * 返回：[{ id, role, created, texts: string[], tools: object[], segments: object[] }]
+ * 返回：[{ id, role, created, texts: string[], tools: object[], segments: object[], snapshot: object|null }]
  */
 export function extractMessages(list) {
   return list.map((m) => {
@@ -28,6 +28,7 @@ export function extractMessages(list) {
         segments.push(seg) // 原 tool 段对象自带 type:'tool'，原样保留 id/name/executed
       }
     }
-    return { id: m.id, role: m.type, created: m.time?.created, texts, tools, segments }
+    // snapshot：OpenCode 返回的本次消息修改文件清单等元数据（缺失为 null，供会话文档清单使用）
+    return { id: m.id, role: m.type, created: m.time?.created, texts, tools, segments, snapshot: m.snapshot || null }
   })
 }

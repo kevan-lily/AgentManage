@@ -5,19 +5,17 @@
   - 数据：抽屉打开（或切换会话）时经 client.message.list({ sessionID, limit: '200', order: 'desc' })
     自拉最新 200 条（倒序取最新一页，再按 time.created 升序排回来——长会话也不会只看到最早那 200 条）；
     打开期间每 10 秒自动增量拉最新 30 条并按 id 归并；快速切换会话时旧响应按请求序号丢弃
-  - 渲染：正文走 marked（gfm + breaks）渲染 markdown；```mermaid 代码块交给 mermaid 懒加载画图
-    （库加载失败降级成原始代码块）；```openui-lang 围栏解析成组件树渲染成只读 UI 预览
-    （Stack/Row/Card/Badge/Callout/KeyValue/Table/Steps/Progress/Stat/Details 等有映射，
-    Button/未知组件显示灰色只读摘要标签；解析失败或含未知语法回落可折叠原文，内容不丢）；
-    消息按 segments 原顺序渲染「思考过程 → 工具调用 → 正文」：reasoning 渲染成默认展开的浅灰
-    思考块（💭 思考过程），tool 逐行显示 🔧 名称与未执行红字，text 走既有 markdown/mermaid/openui 分段；
-    过滤条件按 m.segments.length > 0（只有 reasoning 或只有 tool 的消息也显示）
+  - 渲染（2026-12-18 统一渲染）：消息流改用共享组件 SessionMessageFlow（Markdown / Mermaid /
+    openui-lang / 选项单选与多选），消息流构建走共享纯函数 extractMessages → buildMessageFlow；
+    默认隐藏思考过程与工具调用行（头部「隐藏思考与工具」开关可恢复），标题区显示可见条数与已隐藏条数；
+    顶部 SessionDocsBar 展示本次会话生成或改造的 Markdown 文档，点击弹窗格式化预览
   - 只读门禁（2026-12-17 用户拍板）：会话指令统一由首席技术官（CTO_AGENT_ID='lizhengkai_skill'）发起。
     打开抽屉时 session.get 读回实际执行者：为空则 switchAgent 到首席技术官可续聊；是首席技术官可续聊；
-    其它 agent 只读（隐藏输入区与可点选项、头部显示「只读」标记），onSend / onPickOption 首行 double guard
-  - 可点选项：助手消息里的 ```options 围栏（JSON 或「标签|说明」行）渲染成按钮；
-    没有围栏时兜底解析消息结尾的短列表（2~6 项、每项 ≤ 60 字）。点按钮即把该选项文案发送出去，
-    之后更早的选项按钮置灰（只认最后一条用户消息之后的那批，避免误点历史问题）
+    其它 agent 只读（隐藏输入区与可点选项、头部显示「只读」标记），onSend / onPickChoice 首行 double guard
+  - 可点选项：助手消息里的 ```options 围栏（JSON 或「标签|说明」行）渲染成按钮，
+    围栏语言名后带 multiple/multi 或 JSON multiple:true 时为多选（勾选后点「发送已选」）；
+    没有围栏时兜底解析消息结尾的短列表（2~6 项、每项 ≤ 60 字，固定单选）。
+    点选即把选项文案写进 draft 走 onSend 发送；之后更早的选项按钮置灰（只认最后一条用户消息之后的那批，避免误点历史问题）
   - 附件：选文件 / 拖入 / 粘贴图片，前端读成 data URL 后随 session.prompt 的 files 一起发送
     （服务端支持 data: URI，单文件上限 20MB，前端拦 10MB 留出 base64 膨胀余量）
   - 续聊：client.session.prompt({ sessionID, text, files? })，不带 agents
@@ -45,73 +43,46 @@
         </div>
         <div class="drawer-head-tools">
           <el-tag v-if="!canSend" size="small" type="info" class="readonly-tag" title="该会话执行者非首席技术官，仅展示操作轨迹与思考过程">只读</el-tag>
+          <label class="hide-noise-toggle" title="默认隐藏思考过程与工具调用行，关闭开关可查看完整内容">
+            <el-switch v-model="hideNoise" size="small" />
+            <span>隐藏思考与工具</span>
+          </label>
           <span class="auto-chip" :title="autoRefreshTitle">
             <i class="auto-dot" />{{ sending ? '发送中暂停刷新' : '10 秒自动刷新' }}
           </span>
-          <span class="msg-count">{{ messages.length }} 条对话</span>
+          <span class="msg-count">
+            {{ visibleMessages.length }} 条对话<template v-if="hiddenCount > 0">（已隐藏 {{ hiddenCount }} 条）</template>
+          </span>
           <el-button size="small" :loading="loading" :disabled="sending" @click="loadMessages">刷新</el-button>
           <el-button size="small" @click="toggleFullscreen">{{ fullscreen ? '还原' : '全屏' }}</el-button>
         </div>
       </div>
     </template>
 
+    <!-- 会话文档清单：本次会话生成或改造的 Markdown 文档，点击格式化预览（空清单不渲染） -->
+    <SessionDocsBar :docs="sessionDocs" :directory="props.directory" />
+
     <!-- 消息流：flex 自撑剩余高度内部滚动；滚动位置由用户掌控（不在底部时不强行拉回） -->
     <div ref="msgsBox" v-loading="loading" class="drawer-msgs" @scroll="onScroll">
-      <template v-if="messages.length > 0">
-        <div v-for="(m, mi) in messages" :key="m.id" class="msg-item" :class="m.role">
-          <div class="msg-head">
-            <span class="msg-role">{{ m.role === 'user' ? '用户' : '助手' }}</span>
-            <span class="msg-clock">{{ formatClock(m.created) }}</span>
-          </div>
-          <!-- 消息按 segments 原顺序渲染有序流（思考过程 → 工具调用 → 正文）：
-               reasoning 默认展开浅灰思考块；tool 逐行名称+未执行红字；text 走既有分段渲染
-               （mermaid 单独画 / openui 只读预览 / 其余 md html；失败回落折叠原文，内容不丢） -->
-          <template v-for="(step, fi) in m.flow" :key="m.id + '-step-' + fi">
-            <details v-if="step.kind === 'reasoning'" class="seg-reasoning" open>
-              <summary class="seg-reasoning-summary">💭 思考过程</summary>
-              <div class="seg-reasoning-body">{{ step.text }}</div>
-            </details>
-            <div v-else-if="step.kind === 'tool'" class="seg-tool">
-              🔧 {{ step.name }}<span v-if="!step.executed" class="seg-tool-une">（未执行）</span>
-            </div>
-            <template v-else>
-              <template v-for="(seg, si) in step.parts" :key="m.id + '-seg-' + fi + '-' + si">
-                <div v-if="seg.type === 'mermaid'" class="md-mermaid" :data-code="seg.code" />
-                <div v-else-if="seg.type === 'openui'" class="md-openui">
-                  <template v-if="seg.tree">
-                    <div class="openui-head">UI 预览（openui-lang）</div>
-                    <div class="openui-body"><OuNode :node="seg.tree" /></div>
-                  </template>
-                  <details v-else class="openui-raw">
-                    <summary class="openui-raw-summary">openui-lang 程序（含未识别语法，点开展开原文）</summary>
-                    <pre class="openui-raw-code">{{ seg.code }}</pre>
-                  </details>
-                </div>
-                <div v-else class="md-body msg-markdown" v-html="seg.html" />
-              </template>
-            </template>
-          </template>
-          <!-- 可点选项：仅首席技术官会话可发送；点击即发送该选项文案；历史选项（之后已有用户发言）置灰 -->
-          <div v-if="canSend && m.choices && m.choices.options.length > 0" class="msg-choices">
-            <div v-if="m.choices.question" class="choices-question">{{ m.choices.question }}</div>
-            <button
-              v-for="(opt, oi) in m.choices.options"
-              :key="m.id + '-opt-' + oi"
-              type="button"
-              class="choice-btn"
-              :class="{ 'is-reco': opt.recommended }"
-              :disabled="!canPick(mi)"
-              :title="canPick(mi) ? '点击直接发送该选项' : '该选项已过期（后面已有新对话）'"
-              @click="onPickOption(opt)"
-            >
-              <span class="choice-label">{{ opt.label }}</span>
-              <span v-if="opt.description" class="choice-desc">{{ opt.description }}</span>
-            </button>
-            <div class="choices-hint">点击即发送该选项，也可以在下方输入框补充条件</div>
-          </div>
-        </div>
+      <template v-if="visibleMessages.length > 0">
+        <SessionMessageFlow
+          v-for="m in visibleMessages"
+          :key="m.id"
+          :message="m"
+          :hide-noise="hideNoise"
+          :can-pick="canSend && canPick(messages.indexOf(m))"
+          :sending="sending"
+          :show-choices="canSend"
+          @pick-choice="onPickChoice"
+        />
       </template>
-      <el-empty v-else-if="!loading" description="暂无消息" :image-size="70" />
+      <el-empty
+        v-else-if="!loading"
+        :description="messages.length > 0 ? '思考过程与工具调用已全部隐藏，关闭上方「隐藏思考与工具」开关可查看' : '暂无消息'"
+        :image-size="70"
+      >
+        <el-button v-if="messages.length > 0" size="small" @click="hideNoise = false">显示全部消息</el-button>
+      </el-empty>
     </div>
 
     <!-- 输入区置底（仅首席技术官会话渲染）：附件 chips + 文件选择 + textarea（Ctrl+Enter 发送） + 发送按钮 -->
@@ -148,24 +119,14 @@
 </template>
 
 <script setup>
-import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  ElAlert,
-  ElCollapse,
-  ElCollapseItem,
-  ElDescriptions,
-  ElDescriptionsItem,
-  ElProgress,
-  ElStep,
-  ElSteps,
-  ElTable,
-  ElTableColumn,
-  ElTag
-} from 'element-plus'
 import { getOpencodeClient } from '../../api/client.js'
 import { extractMessages } from '../../utils/sessionmessage.js'
-import { buildMessageContent, isOpenuiNode, renderMarkdown } from '../../utils/sessionMarkdown.js'
+import { buildMessageFlow, isMessageVisible } from '../../utils/sessionMarkdown.js'
+import { collectSessionDocs } from '../../utils/sessionDocs.js'
+import SessionMessageFlow from '../session/SessionMessageFlow.vue'
+import SessionDocsBar from '../session/SessionDocsBar.vue'
 
 const props = defineProps({
   // v-model 开关：抽屉显示隐藏
@@ -203,7 +164,11 @@ const CTO_AGENT_ID = 'lizhengkai_skill'
 const loading = ref(false)
 const sending = ref(false)
 const fullscreen = ref(false)
-const messages = ref([]) // 渲染用消息：[{ id, role, created, texts, tools, segments, flow, choices }]
+const messages = ref([]) // 渲染用消息：[{ id, role, created, texts, tools, segments, snapshot, flow, choices }]
+// 默认隐藏思考过程与工具调用行（用户 2026-12-18 确认），开关可随时恢复完整内容
+const hideNoise = ref(true)
+// 本次会话生成或改造的 Markdown 文档清单（collectSessionDocs 产出，抽屉顶部展示与预览）
+const sessionDocs = ref([])
 // 会话实际执行者：加载前为空串（保守只读）；仅等于 CTO_AGENT_ID 时可发送
 const sessionAgent = ref('')
 const canSend = computed(() => sessionAgent.value === CTO_AGENT_ID)
@@ -230,6 +195,11 @@ const drawerSize = computed(() => (fullscreen.value ? '100%' : '76%'))
 const autoRefreshTitle = computed(() =>
   lastRefreshAt.value ? '最近刷新：' + formatClock(lastRefreshAt.value) : '打开抽屉后每 10 秒自动拉取新消息'
 )
+
+// 可见消息：按隐藏开关过滤（开启隐藏时剔除纯思考 / 纯工具消息）
+const visibleMessages = computed(() => messages.value.filter((m) => isMessageVisible(m, hideNoise.value)))
+// 被隐藏的消息条数（标题区提示「已隐藏 N 条」）
+const hiddenCount = computed(() => messages.value.length - visibleMessages.value.length)
 
 // 最后一条用户消息下标：只有它之后的助手选项可点（历史选项置灰，防误点旧问题）
 const lastUserIndex = computed(() => {
@@ -262,29 +232,16 @@ function mergeRows(rows) {
   rawRows = [...map.values()]
 }
 
-// 重建渲染层：排序 → extractMessages → 过滤空气泡 → 按 segments 原顺序构造有序流 flow + choices。
-// 过滤空气泡：m.segments.length > 0（只有 reasoning 或只有 tool 的消息也显示，不再被过滤成空气泡）。
-// flow 步骤：reasoning → 思考块；tool → 工具行（名称 + executed 状态）；text → 该段走既有
-// buildMessageContent 展开成 markdown/mermaid/openui 分段（选项解析仍按整条消息 text 段 join）
+// 重建渲染层：排序 → extractMessages → 过滤空气泡 → buildMessageFlow（共享 flow/choices 构造）
+// → collectSessionDocs（会话文档清单）。flow 与选项解析统一由 sessionMarkdown.js 纯函数负责，
+// 隐藏思考与工具由 visibleMessages + SessionMessageFlow 共同处理。
 function rebuildMessages() {
   const rows = sortRows([...rawRows])
-  messages.value = extractMessages(rows)
+  const list = extractMessages(rows)
     .filter((m) => m.segments.length > 0)
-    .map((m) => {
-      const flow = []
-      for (const seg of m.segments) {
-        if (seg.type === 'reasoning') {
-          if (seg.text) flow.push({ kind: 'reasoning', text: seg.text })
-        } else if (seg.type === 'tool') {
-          flow.push({ kind: 'tool', name: seg.name || '工具', executed: seg.executed !== false })
-        } else if (seg.type === 'text') {
-          const { segments: parts } = buildMessageContent(seg.text)
-          flow.push({ kind: 'text', parts })
-        }
-      }
-      const { choices } = buildMessageContent(m.texts.join('\n\n'))
-      return { ...m, flow, choices: m.role === 'assistant' ? choices : null }
-    })
+    .map((m) => buildMessageFlow(m))
+  messages.value = list
+  sessionDocs.value = collectSessionDocs(list, props.directory)
 }
 
 // 滚到底（keepIfNearBottom：用户没停在底部时不动，避免抢滚动位置）
@@ -320,7 +277,6 @@ async function loadMessages() {
     mergeRows(rows)
     rebuildMessages()
     await nextTick()
-    renderMermaidBlocks()
     scrollToBottom(true)
     lastRefreshAt.value = Date.now()
     return true
@@ -346,7 +302,6 @@ async function refreshLatest() {
     mergeRows(rows)
     rebuildMessages()
     await nextTick()
-    renderMermaidBlocks()
     scrollToBottom()
     lastRefreshAt.value = Date.now()
   } catch (e) {
@@ -422,311 +377,12 @@ watch(
 // 关闭抽屉时停掉定时器，避免后台持续请求
 onBeforeUnmount(stopAutoRefresh)
 
-// ===== 流程图渲染（mermaid 懒加载：独立分块，不进首屏） =====
-let mermaidPromise = null
-
-function loadMermaid() {
-  if (!mermaidPromise) {
-    mermaidPromise = import('mermaid')
-      .then((mod) => {
-        const mermaid = mod.default
-        // startOnLoad false：由我们按节点手动 render；securityLevel strict 防脚本注入
-        mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' })
-        return mermaid
-      })
-      .catch((e) => {
-        console.warn('[SessionConversationDrawer] 流程图库加载失败:', e?.message || e)
-        return null
-      })
-  }
-  return mermaidPromise
-}
-
-function escapeHtml(text) {
-  return String(text).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
-}
-
-// 把还没画过的 .md-mermaid 节点逐个渲染成 svg；失败降级成原始代码块（不吞内容）
-async function renderMermaidBlocks() {
-  const box = msgsBox.value
-  if (!box) return
-  const nodes = [...box.querySelectorAll('.md-mermaid')].filter(
-    (node) => node.dataset.rendered !== '1' && node.dataset.rendering !== '1'
-  )
-  if (nodes.length === 0) return
-  const mermaid = await loadMermaid()
-  let index = 0
-  for (const node of nodes) {
-    const code = node.dataset.code || ''
-    node.dataset.rendering = '1'
-    if (!mermaid) {
-      node.innerHTML = '<pre class="mermaid-fallback">' + escapeHtml(code) + '</pre>'
-    } else {
-      try {
-        // id 只需唯一：mermaid.render 会按 id 生成临时节点
-        const { svg } = await mermaid.render('mermaid-' + Date.now() + '-' + index, code)
-        node.innerHTML = svg
-      } catch (e) {
-        node.innerHTML = '<pre class="mermaid-fallback">' + escapeHtml(code) + '</pre>'
-        console.warn('[SessionConversationDrawer] 流程图渲染失败:', e?.message || e)
-      }
-    }
-    index += 1
-    node.dataset.rendered = '1'
-    delete node.dataset.rendering
-  }
-}
-
-// ===== openui-lang UI 预览 =====
-// 把 parseOpenuiProgram 解析出的组件树渲染成只读 VNode 树。原则：
-//   - 只读预览：Button / Choice / Input 一律不可交互，只显示组件名与参数摘要；
-//   - 内容安全：除 Text 正文走与消息正文同一套 marked 渲染（信任级别与既有 v-html 段一致）外，
-//     其余用户字符串全部走文本插值（Vue 自动转义），绝不当 HTML 插入；
-//   - 内容不丢：未知组件、缺参数、结构怪一律回落灰色只读小标签（ouUnknown），不报错不吞内容。
-// ouRenderNode 递归产出 VNode；OuNode 只是模板入口的函数式组件（props: ['node']）。
-const OU_TAG_TYPES = { success: 'success', warning: 'warning', error: 'danger', danger: 'danger', info: 'info', primary: 'primary' } // el-tag 的 type（error 在 el-tag 里叫 danger）
-const OU_ALERT_TYPES = { success: 'success', warning: 'warning', error: 'error', danger: 'error', info: 'info', primary: 'info' } // el-alert 的 type（原生认 error）
-const OU_STEP_STATUS = new Set(['wait', 'process', 'finish', 'error', 'success']) // el-step 合法 status，非法省略交给默认
-
-// 参数值摘要（灰标签与悬浮提示用）：浅层字符串化，节点显示为 Component(参数…)，嵌套超一层折叠
-function ouBrief(value, depth = 0) {
-  if (value === null || value === undefined) return ''
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (isOpenuiNode(value)) return ouSummarize(value)
-  if (Array.isArray(value)) return depth > 0 ? '[…]' : '[' + value.map((v) => ouBrief(v, depth + 1)).join(', ') + ']'
-  if (typeof value === 'object') return depth > 0 ? '{…}' : '{' + Object.entries(value).map(([k, v]) => k + ': ' + ouBrief(v, depth + 1)).join(', ') + '}'
-  return String(value)
-}
-
-// 节点 → `组件名(参数摘要)`；limit 截断展示长度（title 用大一点的额度看全文）
-function ouSummarize(node, limit = 90) {
-  const inner = (node.args || []).map((a) => ouBrief(a)).join(', ')
-  const text = node.component + '(' + inner + ')'
-  return text.length > limit ? text.slice(0, limit - 1) + '…' : text
-}
-
-// 取 args 里第一个字符串（Text/Card 标题、Badge 文案等）；skipSet 里的词（如 tone）跳过
-function ouFirstString(args, skipSet) {
-  for (const a of args) {
-    if (typeof a === 'string' && (!skipSet || !skipSet.has(a.trim().toLowerCase()))) return a
-  }
-  return ''
-}
-
-// 拆出 tone 字符串（命中 toneMap 的第一个）与其余参数：Badge/Callout 两种参数写法都兼容
-// （tone 在前在后都行：Badge("文本","success") 与 Badge("success","文本")）
-function ouSplitTone(args, toneMap) {
-  let tone = ''
-  const rest = []
-  for (const a of args) {
-    const key = typeof a === 'string' ? a.trim().toLowerCase() : ''
-    if (!tone && key && Object.prototype.hasOwnProperty.call(toneMap, key)) {
-      tone = toneMap[key]
-      continue
-    }
-    rest.push(a)
-  }
-  return { tone, rest }
-}
-
-function ouFirstArray(args) {
-  for (const a of args) if (Array.isArray(a)) return a
-  return null
-}
-
-// 第一个「用户写的普通对象参数」（排除组件节点本身）
-function ouFirstObject(args) {
-  for (const a of args) {
-    if (a !== null && typeof a === 'object' && !Array.isArray(a) && !isOpenuiNode(a)) return a
-  }
-  return null
-}
-
-function ouFirstNumber(args) {
-  for (const a of args) if (typeof a === 'number' && Number.isFinite(a)) return a
-  return null
-}
-
-// KeyValue 数据源：对象参数的键值对，或数组参数里的对象 / [标签, 值] 二元项；最多收 30 对
-function ouKeyValuePairs(args) {
-  const pairs = []
-  const push = (label, value) => {
-    const l = String(label ?? '').trim()
-    if (!l) return
-    pairs.push({ label: l, value: typeof value === 'string' ? value : JSON.stringify(value) ?? '' })
-  }
-  for (const a of args) {
-    if (a !== null && typeof a === 'object' && !Array.isArray(a) && !isOpenuiNode(a)) {
-      for (const [k, v] of Object.entries(a)) push(k, v)
-    } else if (Array.isArray(a)) {
-      for (const item of a) {
-        if (Array.isArray(item) && item.length >= 2) push(item[0], item[1])
-        else if (item !== null && typeof item === 'object' && !isOpenuiNode(item)) {
-          for (const [k, v] of Object.entries(item)) push(k, v)
-        }
-      }
-    }
-  }
-  return pairs.slice(0, 30)
-}
-
-// Table 数据源：columns 取第一个字符串数组（或对象 columns/headers 字段），rows 取
-// 「数组的数组」（或对象 rows 字段）；行与列数对齐（缺补空串），列≤12、行≤50 防撑爆
-function ouTableData(args) {
-  let columns = null
-  let rows = null
-  for (const a of args) {
-    if (Array.isArray(a)) {
-      if (!columns && a.length > 0 && a.every((x) => typeof x === 'string')) columns = a
-      else if (!rows && a.length > 0 && a.every((x) => Array.isArray(x))) rows = a
-    } else if (a !== null && typeof a === 'object' && !isOpenuiNode(a)) {
-      if (!columns && Array.isArray(a.columns)) columns = a.columns.filter((x) => typeof x === 'string')
-      if (!columns && Array.isArray(a.headers)) columns = a.headers.filter((x) => typeof x === 'string')
-      if (!rows && Array.isArray(a.rows)) rows = a.rows
-    }
-  }
-  if (!rows) return null
-  if (!columns || columns.length === 0) {
-    const width = rows.reduce((w, r) => Math.max(w, Array.isArray(r) ? r.length : 1), 0)
-    columns = Array.from({ length: width || 1 }, (_v, i) => '列' + (i + 1))
-  }
-  const data = rows.map((r) => {
-    const cells = Array.isArray(r) ? r : [r]
-    const row = {}
-    columns.forEach((_c, i) => {
-      row['ouc' + i] = cells[i] === undefined || cells[i] === null ? '' : String(cells[i])
-    })
-    return row
-  })
-  return { columns: columns.slice(0, 12), rows: data.slice(0, 50) }
-}
-
-// Button / 未知组件：灰色只读小标签（组件名 + 参数摘要），title 给更长额度看全文
-function ouUnknown(node) {
-  const text = ouSummarize(node, 90)
-  return h('span', { class: 'ou-unknown', title: ouSummarize(node, 400) }, text)
-}
-
-// 递归渲染：openui 节点 → VNode（children 由解析器展平过，这里只按 component 分发）
-function ouRenderNode(node) {
-  if (!isOpenuiNode(node)) {
-    return h('span', { class: 'ou-unknown' }, String(node ?? '')) // 防御：children 理论上只有节点
-  }
-  const children = node.children || []
-  switch (node.component) {
-    case 'Stack': // 纵向 flex
-      return h('div', { class: 'ou-stack' }, children.map(ouRenderNode))
-    case 'Row': // 横向 flex，可换行
-      return h('div', { class: 'ou-row' }, children.map(ouRenderNode))
-    case 'Card': { // 第一个字符串参数为标题
-      const title = ouFirstString(node.args)
-      return h('div', { class: 'ou-card' }, [
-        title ? h('div', { class: 'ou-card-head' }, title) : null,
-        h('div', { class: 'ou-card-body' }, children.map(ouRenderNode))
-      ].filter(Boolean))
-    }
-    case 'Text': { // 正文按 markdown 渲染（breaks 保留换行）；无字符串参数回落灰标签
-      const body = ouFirstString(node.args)
-      if (!body) return ouUnknown(node)
-      return h('div', { class: 'ou-text', innerHTML: renderMarkdown(body) })
-    }
-    case 'Badge': { // tone 映射 el-tag type；缺省 tone 不传 type（默认样式）
-      const { tone, rest } = ouSplitTone(node.args, OU_TAG_TYPES)
-      const label = rest.find((a) => typeof a === 'string' || typeof a === 'number')
-      const type = tone || undefined
-      return h(ElTag, { type, size: 'small' }, () => (label === undefined ? node.component : String(label)))
-    }
-    case 'Callout': { // el-alert；children 优先当正文，没有就用第二个字符串参数
-      const { tone, rest } = ouSplitTone(node.args, OU_ALERT_TYPES)
-      const strings = rest.filter((a) => typeof a === 'string')
-      const slot = children.length > 0 ? () => children.map(ouRenderNode) : undefined
-      return h(
-        ElAlert,
-        {
-          type: tone || 'info',
-          title: strings[0] || node.component,
-          description: slot ? undefined : strings[1] || undefined,
-          closable: false,
-          showIcon: true
-        },
-        slot
-      )
-    }
-    case 'KeyValue': { // el-descriptions（单列带边框）
-      const pairs = ouKeyValuePairs(node.args)
-      if (pairs.length === 0) return ouUnknown(node)
-      return h(ElDescriptions, { column: 1, border: true, size: 'small' }, () =>
-        pairs.map((p, i) => h(ElDescriptionsItem, { key: i, label: p.label }, () => p.value))
-      )
-    }
-    case 'Table': { // el-table（列名 + 行数据）
-      const table = ouTableData(node.args)
-      if (!table) return ouUnknown(node)
-      return h(ElTable, { data: table.rows, size: 'small', class: 'ou-table' }, () =>
-        table.columns.map((label, i) => h(ElTableColumn, { key: i, prop: 'ouc' + i, label }))
-      )
-    }
-    case 'Steps': { // el-steps（气泡偏窄用纵向）；items 的 title/description/status，
-      // status 只认合法值，非法省略；markdown 字段按派单约定当 description 展示
-      const items = ouFirstArray(node.args) || ouFirstObject(node.args)?.items
-      if (!Array.isArray(items) || items.length === 0) return ouUnknown(node)
-      const steps = items.map((it) => {
-        const o = it !== null && typeof it === 'object' && !Array.isArray(it) ? it : { title: String(it ?? '') }
-        const step = { title: String(o.title ?? o.label ?? '').trim() }
-        const desc = String(o.description ?? o.markdown ?? o.text ?? '').trim()
-        if (desc) step.description = desc
-        const st = String(o.status ?? '').trim().toLowerCase()
-        if (OU_STEP_STATUS.has(st)) step.status = st
-        return step
-      })
-      return h(ElSteps, { direction: 'vertical', class: 'ou-steps' }, () =>
-        steps.map((s, i) => h(ElStep, { key: i, ...s }))
-      )
-    }
-    case 'Progress': { // el-progress：数字参数（或对象 value/percentage），clamp 到 0~100
-      const obj = ouFirstObject(node.args)
-      let pct = ouFirstNumber(node.args)
-      if (pct === null && obj) {
-        pct = typeof obj.value === 'number' ? obj.value : typeof obj.percentage === 'number' ? obj.percentage : null
-      }
-      if (pct === null) return ouUnknown(node)
-      return h(ElProgress, { percentage: Math.min(100, Math.max(0, pct)) })
-    }
-    case 'Stat': { // 数字卡：第一个字符串是标签，第一个数字（或对象 value）是数值
-      const obj = ouFirstObject(node.args)
-      let label = ouFirstString(node.args)
-      let value = ouFirstNumber(node.args)
-      if (obj) {
-        label = label || String(obj.label ?? obj.title ?? obj.name ?? '')
-        if (value === null && obj.value !== undefined) value = obj.value
-      }
-      if (!label && (value === null || value === undefined)) return ouUnknown(node)
-      return h('div', { class: 'ou-stat' }, [
-        h('div', { class: 'ou-stat-label' }, label),
-        h('div', { class: 'ou-stat-value' }, value === null || value === undefined ? '—' : String(value))
-      ])
-    }
-    case 'Details': { // el-collapse 单项：第一个字符串参数是标题，children 是内容
-      const title = ouFirstString(node.args) || '详情'
-      if (children.length === 0) return ouUnknown(node)
-      return h(ElCollapse, { class: 'ou-details' }, () => h(ElCollapseItem, { title }, () => children.map(ouRenderNode)))
-    }
-    default: // Button / Choice / Input / DateInput / Slider / Series / 未知组件：只读灰标签
-      return ouUnknown(node)
-  }
-}
-
-// 模板入口（函数式组件）：整个 openui 段渲染成一颗 VNode 树
-const OuNode = (props) => ouRenderNode(props.node)
-OuNode.props = ['node']
-
-// ===== 可点选项 =====
-// 点选项 = 把该选项文案发出去：写进 draft 后直接走 onSend（发送/清空/重拉/回传全流程复用一条路径）
-function onPickOption(option) {
-  if (!canSend.value) return
-  if (sending.value) return
-  const label = String(option?.value || option?.label || '').trim()
+// ===== 可点选项（共享组件 SessionMessageFlow 触发） =====
+// 选中（单选点击 / 多选发送已选）后把回传文本写进 draft 并走既有 onSend 发送路径；
+// 首行门禁防止只读会话或发送中重复触发。
+function onPickChoice(text) {
+  if (!canSend.value || sending.value) return
+  const label = String(text || '').trim()
   if (!label) return
   draft.value = label
   onSend()
@@ -917,6 +573,16 @@ function directoryName(directory) {
   color: var(--el-text-color-placeholder);
   white-space: nowrap;
 }
+.hide-noise-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
 
 /* el-drawer body 改 flex column：消息流以 flex 自撑剩余高度，替代 100vh 减魔法数的硬编码
    （标题换行或小屏下不再遮挡、不出现双滚动条）；头部/输入区在 el-drawer header/footer 插槽，
@@ -932,241 +598,6 @@ function directoryName(directory) {
   min-height: 0;
   overflow-y: auto;
   padding: 4px 2px;
-}
-
-/* 气泡：assistant 左侧灰白、user 右侧蓝底（照 SessionMessagesDialog 配色口径） */
-.msg-item {
-  padding: 10px 12px;
-  border-radius: 10px;
-  margin-bottom: 10px;
-  border: 1px solid #e5e7eb;
-  background: #f9fafb;
-}
-.msg-item.user {
-  background: #eff6ff;
-  border-color: #bfdbfe;
-  margin-left: 48px;
-}
-.msg-item.assistant {
-  margin-right: 24px;
-}
-.msg-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-.msg-role {
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
-}
-.msg-item.user .msg-role {
-  color: #2563eb;
-}
-.msg-clock {
-  font-size: 11px;
-  color: #94a3b8;
-}
-
-/* markdown 正文排版（v-html 内容需 :deep 才能命中） */
-.msg-markdown {
-  font-size: 13px;
-  line-height: 1.7;
-  color: #334155;
-  overflow-wrap: break-word;
-  word-break: break-word;
-}
-.msg-markdown :deep(p) {
-  margin: 0 0 6px;
-}
-.msg-markdown :deep(p:last-child) {
-  margin-bottom: 0;
-}
-.msg-markdown :deep(h1),
-.msg-markdown :deep(h2),
-.msg-markdown :deep(h3),
-.msg-markdown :deep(h4) {
-  margin: 10px 0 6px;
-  font-size: 14px;
-  font-weight: 600;
-  color: #1e293b;
-}
-.msg-markdown :deep(ul),
-.msg-markdown :deep(ol) {
-  margin: 0 0 6px;
-  padding-left: 20px;
-}
-.msg-markdown :deep(li) {
-  margin-bottom: 2px;
-}
-.msg-markdown :deep(code) {
-  background: #eef1f5;
-  border-radius: 4px;
-  padding: 1px 4px;
-  font-family: ui-monospace, Menlo, monospace;
-  font-size: 12px;
-}
-.msg-markdown :deep(pre) {
-  background: #1f2430;
-  color: #e6e6e6;
-  border-radius: 8px;
-  padding: 8px 10px;
-  overflow-x: auto;
-  margin: 0 0 6px;
-}
-.msg-markdown :deep(pre code) {
-  background: transparent;
-  padding: 0;
-  color: inherit;
-}
-.msg-markdown :deep(blockquote) {
-  margin: 0 0 6px;
-  padding: 4px 10px;
-  border-left: 3px solid #cbd5e1;
-  color: #64748b;
-  background: #fff;
-}
-.msg-markdown :deep(table) {
-  border-collapse: collapse;
-  width: 100%;
-  margin: 0 0 6px;
-  font-size: 12px;
-}
-.msg-markdown :deep(th),
-.msg-markdown :deep(td) {
-  border: 1px solid #e2e8f0;
-  padding: 3px 6px;
-  text-align: left;
-}
-.msg-markdown :deep(th) {
-  background: #f1f5f9;
-  font-weight: 600;
-}
-.msg-markdown :deep(a) {
-  color: #2563eb;
-}
-.msg-markdown :deep(img) {
-  max-width: 100%;
-  border-radius: 6px;
-}
-
-/* 流程图容器：浅底虚线框，加载中留最小高度避免塌陷 */
-.md-mermaid {
-  margin: 6px 0;
-  padding: 6px;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
-  background: #fff;
-  overflow-x: auto;
-  min-height: 40px;
-}
-.md-mermaid :deep(svg) {
-  max-width: 100%;
-  height: auto;
-}
-.mermaid-fallback {
-  margin: 0;
-  font-family: ui-monospace, Menlo, monospace;
-  font-size: 12px;
-  color: #475569;
-  white-space: pre-wrap;
-}
-
-/* 思考过程（reasoning）：默认展开浅灰块 + 左竖线，小字阅读 */
-.seg-reasoning {
-  margin: 6px 0;
-  padding: 6px 10px;
-  border-left: 2px solid #cbd5e1;
-  border-radius: 6px;
-  background: #f8fafc;
-  font-size: 12px;
-  color: #64748b;
-}
-.seg-reasoning-summary {
-  cursor: pointer;
-  user-select: none;
-  outline: none;
-}
-.seg-reasoning-body {
-  margin-top: 4px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-/* 工具调用轨迹：逐行等宽展示名称，未执行红字 */
-.seg-tool {
-  margin: 4px 0;
-  font-size: 12px;
-  color: #6b7280;
-  font-family: 'SF Mono', Monaco, ui-monospace, monospace;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.seg-tool-une {
-  color: #dc2626;
-}
-@media (prefers-color-scheme: dark) {
-  .seg-reasoning {
-    background: #111827;
-    border-left-color: #374151;
-    color: #94a3b8;
-  }
-  .seg-tool {
-    color: #9ca3af;
-  }
-}
-
-/* 可点选项：按钮式卡片，推荐项左侧蓝条 */
-.msg-choices {
-  margin-top: 8px;
-  border-top: 1px dashed #dbe3ec;
-  padding-top: 8px;
-}
-.choices-question {
-  font-size: 13px;
-  font-weight: 600;
-  color: #1d4ed8;
-  margin-bottom: 6px;
-}
-.choice-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  text-align: left;
-  margin-bottom: 6px;
-  padding: 7px 10px;
-  border: 1px solid #d8e6fb;
-  border-radius: 8px;
-  background: #fff;
-  color: var(--el-text-color-primary);
-  cursor: pointer;
-  transition: border-color 0.2s, box-shadow 0.2s;
-}
-.choice-btn:hover:not(:disabled) {
-  border-color: var(--el-color-primary);
-  box-shadow: var(--el-box-shadow-lighter);
-}
-.choice-btn.is-reco {
-  border-color: var(--el-color-primary);
-  box-shadow: inset 3px 0 0 var(--el-color-primary);
-}
-.choice-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-.choice-label {
-  font-size: 13px;
-  font-weight: 600;
-}
-.choice-desc {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.choices-hint {
-  font-size: 11px;
-  color: var(--el-text-color-placeholder);
 }
 
 /* 输入区：附件 chips + 📎 + textarea + 发送按钮 */
@@ -1244,141 +675,4 @@ function directoryName(directory) {
   overflow: hidden;
 }
 
-/* openui-lang UI 预览：容器根 .md-openui 在模板里，但其内部节点由渲染函数（h()）产出、
-   不带本组件 scope id，所以整组样式放非 scoped 块并用 .conv-drawer .md-openui 限定，
-   避免泄漏到其它页面 */
-.conv-drawer .md-openui {
-  margin: 6px 0;
-  padding: 8px 10px;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
-  background: #fff;
-  overflow-x: auto;
-}
-.conv-drawer .openui-head {
-  font-size: 11px;
-  color: #94a3b8;
-  letter-spacing: 0.5px;
-  margin-bottom: 6px;
-}
-.conv-drawer .openui-body {
-  font-size: 13px;
-  color: #334155;
-}
-.conv-drawer .md-openui .ou-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.conv-drawer .md-openui .ou-row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.conv-drawer .md-openui .ou-card {
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: #f8fafc;
-}
-.conv-drawer .md-openui .ou-card-head {
-  font-size: 13px;
-  font-weight: 600;
-  color: #1e293b;
-  margin-bottom: 6px;
-}
-.conv-drawer .md-openui .ou-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.conv-drawer .md-openui .ou-text {
-  line-height: 1.7;
-  overflow-wrap: break-word;
-  word-break: break-word;
-}
-.conv-drawer .md-openui .ou-text p {
-  margin: 0 0 4px;
-}
-.conv-drawer .md-openui .ou-text p:last-child {
-  margin-bottom: 0;
-}
-.conv-drawer .md-openui .ou-text ul,
-.conv-drawer .md-openui .ou-text ol {
-  margin: 0 0 4px;
-  padding-left: 20px;
-}
-.conv-drawer .md-openui .ou-text code {
-  background: #eef1f5;
-  border-radius: 4px;
-  padding: 1px 4px;
-  font-family: ui-monospace, Menlo, monospace;
-  font-size: 12px;
-}
-.conv-drawer .md-openui .ou-stat {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 2px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 6px 12px;
-  background: #f8fafc;
-  min-width: 110px;
-}
-.conv-drawer .md-openui .ou-stat-label {
-  font-size: 11px;
-  color: #94a3b8;
-}
-.conv-drawer .md-openui .ou-stat-value {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1e293b;
-  font-variant-numeric: tabular-nums;
-}
-.conv-drawer .md-openui .ou-unknown {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
-  font-size: 11px;
-  line-height: 1.6;
-  color: #64748b;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  padding: 1px 8px;
-  font-family: ui-monospace, Menlo, monospace;
-}
-/* el-table / el-steps 在预览里收紧尺寸（聊天气泡空间有限） */
-.conv-drawer .md-openui .ou-table.el-table {
-  font-size: 12px;
-}
-.conv-drawer .md-openui .ou-table .el-table__cell {
-  padding: 4px 0;
-}
-.conv-drawer .md-openui .ou-steps .el-step__main {
-  margin-bottom: 8px;
-}
-/* 解析失败的原文回落：可折叠 details（summary 可点，pre 原文转义展示） */
-.conv-drawer .openui-raw-summary {
-  font-size: 12px;
-  color: #64748b;
-  cursor: pointer;
-  user-select: none;
-}
-.conv-drawer .openui-raw-code {
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  background: #1f2430;
-  color: #e6e6e6;
-  border-radius: 8px;
-  font-family: ui-monospace, Menlo, monospace;
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
 </style>
