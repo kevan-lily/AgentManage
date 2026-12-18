@@ -7,10 +7,12 @@
 //   3. expose refresh（defineExpose）
 //   4. 模板含 el-radio-group / SessionConversationDrawer / AvatarIcon 及正确 import 路径
 //   5. props 无必填（每个 prop 都有 default）+ 模板绑定对照 + 负向自检
-//   6. 10 秒静默心跳（用户要求 10s 跟踪工作状态）：REFRESH_MS=10000、refreshSilent 不置 loading、
-//      onBeforeUnmount 清定时器、旧 SessionMessagesDialog 防回潮
-//   7. 工作状态标识（用户 2026-12-16 要求更醒目）：状态灯 12px、el-tag 文字徽章（工作中=success/空闲=info）、
-//      AvatarIcon 传 working
+//   6. 动态刷新心跳（2026-12-17 刷新分级）：refreshIntervalMs 有运行中会话 3s / 无 10s、唯一入口 restartRefreshTimer
+//      先清后启（禁叠加定时器）、refreshSilent 不置 loading、onBeforeUnmount 清定时器、旧 SessionMessagesDialog 防回潮
+//   7. 工作状态标识收敛（用户 2026-12-17 口径）：岗位 tag 承载全部状态色（空闲恒 info / working 下 contextLevel
+//      2/1/0 → danger/warning/success，橙红仅在执行任务时判断）、status-dot/status-tag 删除防回潮、AvatarIcon 传 working
+//   8. 任务列表项目标识（2026-12-17）：projectNameOf basename 语义 / contextTokensOf 运行中优先 /
+//      模板两处 v-if 绑定 / .task-project-tag 与 .matter-task-project 样式
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -325,24 +327,48 @@ assert(templateSrc.includes('matter-card'), '模板含卡片 .matter-card')
 assert(templateSrc.includes('matter-task-list'), '模板含卡内任务列表 .matter-task-list（2026-12-17 替代 hover 浮层）')
 assert(!templateSrc.includes('matter-dropdown'), 'hover 浮层 .matter-dropdown 已删除（2026-12-17 改版防回潮）')
 assert(/v-for="s in cardTaskList\(g\)"/.test(templateSrc), '卡内任务列表遍历 cardTaskList(g)（执行中全部 + 已完成最近 4 条，2026-12-17 第二轮）')
-assert(templateSrc.includes('el-dialog'), '模板含 el-dialog 详细任务弹窗（点击卡片打开）')
+assert(!templateSrc.includes('el-dialog'), 'el-dialog 详细弹窗已移除（2026-12-17 晚改版：点击卡片放大交互，防回潮）')
+assert(/@click="toggleExpand\(g\.agent\)"/.test(templateSrc) && /expanded:\s*expandedKey === g\.agent/.test(templateSrc), '点击卡片 toggleExpand 放大 + expanded class 数据驱动绑定')
+assert(templateSrc.includes('matter-expand-body'), '放大态全量任务详情区 .matter-expand-body（原弹窗内容搬入卡内）')
+assert(/v-for="s in fullTasksOf\(g\)"/.test(templateSrc), '放大态详情遍历 fullTasksOf(g)（待拍板优先 → 执行中 → 其余倒序）')
 assert(templateSrc.includes('待拍板') && templateSrc.includes('需拍板'), '模板含待拍板 / 需拍板文案')
 assert(templateSrc.includes('暂无任务'), '卡内任务列表空态文案「暂无任务」')
 assert(!templateSrc.includes('el-drawer'), '模板不含 el-drawer（首页无明细抽屉，2026-12-17）')
 assert(!templateSrc.includes('v-html') && !setupSrc.includes('v-html'), '不使用 v-html（接口数据只走 Vue 插值自动转义）')
 assert(!/drawerAgent|openDrawer|summaryOf/.test(setupSrc), '明细抽屉与一句话总结符号已删（drawerAgent/openDrawer/summaryOf 防回潮）')
-assert(templateSrc.includes('status-dot'), '模板含状态灯 class：status-dot')
-assert(/\bworking\b/.test(templateSrc), '模板含状态灯 class：working（工作中·绿）')
-assert(/\bidle\b/.test(templateSrc), '模板含状态灯 class：idle（空闲·灰）')
+assert(/\bworking\b/.test(templateSrc), '模板含 working 状态绑定（AvatarIcon :working 驱动头像动画，状态灯已收敛进岗位 tag）')
 
-// ---------- 6c. 10 秒静默心跳契约（用户要求 10s 跟踪工作状态，2026-12-16） ----------
-const refreshMsMatch = setupSrc.match(/const\s+REFRESH_MS\s*=\s*(\d+)/)
-assert(refreshMsMatch && refreshMsMatch[1] === '10000',
-  `REFRESH_MS 常量 = 10000（实际 ${refreshMsMatch ? refreshMsMatch[1] : '未找到'}）`)
-assert(/REFRESH_MS\s*=\s*10000[^\n]*用户要求 10s/.test(setupSrc),
-  'REFRESH_MS 行内注释含「用户要求 10s」')
-assert(/setInterval\s*\(\s*refreshSilent\s*,\s*REFRESH_MS\s*\)/.test(setupSrc),
-  '内建定时器 setInterval(refreshSilent, REFRESH_MS)（10 秒心跳跟踪工作状态）')
+// ---------- 6c. 动态刷新心跳契约（2026-12-17 刷新分级：有运行中会话 3s / 无 10s，随 activeSessionCount 切换） ----------
+assert(/const\s+refreshIntervalMs\s*=\s*computed/.test(setupSrc), 'refreshIntervalMs computed 存在（动态刷新周期，固定常量 REFRESH_MS 已删）')
+assert(/usageStore\.activeSessionCount\s*>\s*0\s*\?\s*3000\s*:\s*10000/.test(setupSrc),
+  'refreshIntervalMs 口径：activeSessionCount > 0 ? 3000 : 10000（有运行中 3 秒 / 无 10 秒）')
+assert(/watch\s*\(\s*refreshIntervalMs/.test(setupSrc), 'watch(refreshIntervalMs) 存在（运行中计数抖动时重设定时器）')
+// 唯一定时器入口：setInterval(refreshSilent 全 setup 恰好 1 处（watch 变化与 onMounted 启动走同一路径，禁止叠加定时器）
+const intervalCalls = (setupSrc.match(/setInterval\s*\(\s*refreshSilent/g) || []).length
+assert(intervalCalls === 1, `setInterval(refreshSilent 全 setup 恰好 1 处（唯一入口防叠加，实际 ${intervalCalls} 处）`)
+{
+  // 唯一入口函数体内先 clearInterval 再 setInterval（切档先清旧再启新，防叠加）
+  const fnStart = setupSrc.indexOf('function restartRefreshTimer')
+  if (fnStart === -1) {
+    fail('未找到 restartRefreshTimer 唯一定时器入口函数')
+  } else {
+    const body = setupSrc.slice(fnStart, setupSrc.indexOf('\n}', fnStart))
+    const clearIdx = body.indexOf('clearInterval')
+    const setIdx = body.indexOf('setInterval')
+    assert(clearIdx !== -1 && setIdx !== -1 && clearIdx < setIdx,
+      'restartRefreshTimer 先 clearInterval 再 setInterval(refreshSilent, 新值)')
+    const watchIdx = setupSrc.search(/watch\s*\(\s*refreshIntervalMs/)
+    if (watchIdx === -1) {
+      fail('未找到 watch(refreshIntervalMs)')
+    } else {
+      const watchLine = setupSrc.slice(watchIdx, setupSrc.indexOf('\n', watchIdx))
+      assert(/restartRefreshTimer/.test(watchLine), 'watch 回调走 restartRefreshTimer 重设定时器（同一路径禁叠加）')
+    }
+    const mountedStart = setupSrc.indexOf('onMounted(() => {')
+    const mountedBody = mountedStart === -1 ? '' : setupSrc.slice(mountedStart, setupSrc.indexOf('})', mountedStart))
+    assert(mountedBody.includes('restartRefreshTimer()'), 'onMounted 启动走 restartRefreshTimer 同一路径')
+  }
+}
 assert(/onBeforeUnmount/.test(setupSrc) && /clearInterval\s*\(\s*refreshTimer\s*\)/.test(setupSrc),
   'onBeforeUnmount 里 clearInterval(refreshTimer)（组件卸载清心跳，防后台空转）')
 {
@@ -358,24 +384,22 @@ assert(/onBeforeUnmount/.test(setupSrc) && /clearInterval\s*\(\s*refreshTimer\s*
   }
 }
 
-// ---------- 6d. 工作状态标识契约（用户 2026-12-16 要求更醒目） ----------
+// ---------- 6d. 岗位 tag 状态色契约（2026-12-17 收敛：岗位 tag 承载全部状态色，状态灯/文字徽章已删） ----------
 {
   const stylesSrc = (descriptor.styles ?? []).map((s) => s.content).join('\n')
-  const dotRule = stylesSrc.match(/\.status-dot\s*\{[^}]*\}/)
-  assert(dotRule && /width:\s*12px/.test(dotRule[0]) && /height:\s*12px/.test(dotRule[0]),
-    '状态灯 12px（.status-dot width/height，原 8px 加大）')
+  // 呼吸动画只服务执行中任务呼吸点 task-dot（状态灯删除后 dot-pulse 保留给任务呼吸点）
   assert(/@keyframes\s+dot-pulse/.test(stylesSrc) && /animation:\s*dot-pulse/.test(stylesSrc),
-    '状态灯保留 dot-pulse 呼吸动画')
+    '执行中任务呼吸点保留 dot-pulse 呼吸动画')
   const reducedIdx = stylesSrc.indexOf('@media (prefers-reduced-motion: reduce)')
   assert(reducedIdx !== -1 && /animation:\s*none/.test(stylesSrc.slice(reducedIdx)),
-    'prefers-reduced-motion 下状态灯呼吸动画关闭（无障碍）')
+    'prefers-reduced-motion 下呼吸动画关闭（无障碍）')
 }
 assert(templateSrc.includes('el-tag') && templateSrc.includes("'success'") && templateSrc.includes("'info'"),
-  '员工区块状态徽章 el-tag（工作中=success / 空闲=info）')
+  '员工岗位 el-tag 状态色（空闲=info / working 下含 success 档）')
 assert(templateSrc.includes('工作中') && templateSrc.includes('空闲'),
-  '员工区块状态徽章文案：工作中 / 空闲（谁在干活一眼可见）')
+  '岗位 tag title 状态文案：工作中 / 空闲（谁在干活一眼可见）')
 assert(/:working="g\.working"/.test(templateSrc),
-  'AvatarIcon 传 :working="g.working"（工作中的头像动起来）')
+  'AvatarIcon 传 :working="g.working"（工作中的头像动起来，唯一保留的工作状态视觉）')
 assert(/working:\s*isWorkingAgent\(g\.sessions\)/.test(setupSrc),
   'groupedWithStatus 预计算 working: isWorkingAgent(g.sessions)（模板单点消费，口径不漂移）')
 
@@ -400,6 +424,19 @@ assert(/\.matter-grid\s*\{[^}]*flex-wrap:\s*nowrap/.test(styleSrc), '卡片横�
 assert(/\.matter-grid\s*\{[^}]*overflow-x:\s*auto/.test(styleSrc), '卡片横排：.matter-grid overflow-x:auto（横向滚动兜底）')
 assert(/\.matter-card-wrap\s*\{[^}]*flex:\s*1 1 0/.test(styleSrc), '卡片等分宽度：.matter-card-wrap flex:1 1 0')
 assert(/\.matter-card-wrap\s*\{[^}]*min-width:\s*220px/.test(styleSrc), '卡片最小宽度：.matter-card-wrap min-width:220px')
+// 2026-12-17 用户要求：点击放大改为横向扩展，其余卡片移到下面一排（放大卡占满整行 + 网格开启换行）
+assert(/class="matter-grid"\s+:class="\{\s*'has-expanded':\s*!!expandedKey/.test(templateSrc), '模板 .matter-grid 绑定 has-expanded（有放大卡时开启换行）')
+assert(/\.matter-grid\.has-expanded\s*\{[^}]*flex-wrap:\s*wrap/.test(styleSrc), '放大态：.matter-grid.has-expanded 开启 flex-wrap: wrap（其余卡片换到下一排）')
+assert(/\.matter-card-wrap\.expanded\s*\{[^}]*order:\s*-1/.test(styleSrc) && /\.matter-card-wrap\.expanded\s*\{[^}]*flex:\s*1 0 100%/.test(styleSrc), '放大卡：order:-1 + flex:1 0 100% 横向占满整行并置顶')
+assert(!/\.matter-card-wrap\.expanded\s*\{[^}]*flex:\s*4/.test(styleSrc), '旧放大态 flex:4 已移除（防回潮：不再与其余卡片挤在一行）')
+// 2026-12-17：失败数量隔壁加「当前任务项目」列表，点击项目筛选所有员工卡上的任务
+assert(/class="project-filter"/.test(templateSrc) && templateSrc.indexOf('class="project-filter"') > templateSrc.indexOf('stat-label">失败<'), '项目筛选列表位于失败数量隔壁（stats-row 内）')
+assert(/v-for="p in projectOptions"/.test(templateSrc) && /class="project-chip"/.test(templateSrc), '项目列表渲染 projectOptions 项目按钮（project-chip）')
+assert(/@click="selectedProject = selectedProject === p \? '' : p"/.test(templateSrc), '点击项目切换 selectedProject 筛选（再点取消回全部）')
+assert(/const\s+selectedProject\s*=\s*ref\(''\)/.test(setupSrc), 'selectedProject 默认空串（全部项目）')
+assert(/const\s+projectOptions\s*=\s*computed/.test(setupSrc) && /projectNameOf\(s\)/.test(setupSrc), 'projectOptions 由当前时间范围会话的 projectNameOf 去重生成')
+assert(/const\s+grouped\s*=\s*computed/.test(setupSrc) && /projectNameOf\(s\) === selectedProject\.value/.test(setupSrc), 'grouped 按 selectedProject 过滤所有员工卡上的任务')
+assert(/\.project-chip\s*\{/.test(styleSrc) && /\.project-chip\.active\s*\{/.test(styleSrc), '项目筛选按钮样式（.project-chip / active 态）')
 assert(/\.matter-task-list\s*\{[^}]*height:\s*180px/.test(styleSrc), '卡内任务列表固定高度约 180px（最近任务 4 条，超出内部滚动）')
 assert(/\.matter-task-list\s*\{[^}]*overflow-y:\s*auto/.test(styleSrc), '卡内任务列表 overflow-y:auto 内部滚动')
 assert(/\.matter-card-wrap\.needs-confirm\s+\.matter-card/.test(styleSrc), 'CTO 待拍板卡片 warning 边框高亮 .matter-card-wrap.needs-confirm')
@@ -414,7 +451,7 @@ assert(/\.matter-card\s*\{/.test(darkBlock) && /\.matter-task-list\s*\{/.test(da
 // ---------- 6g. 任务列表 + 详细弹窗 + 待拍板链路契约（2026-12-17 改版） ----------
 assert(/function\s+isSessionRunning\(s/.test(setupSrc) && /activeSessionMap/.test(setupSrc), '执行中判定：activeSessionMap 命中 + 90 秒窗口并集（isSessionRunning）')
 assert(/function\s+cardTaskList\(g\)/.test(setupSrc) && /done\.slice\(0,\s*4\)/.test(setupSrc), '卡内任务列表：执行中全部 + 已完成最近 4 条（slice(0, 4)，2026-12-17 第二轮）')
-assert(/function\s+openDetail\(g\)/.test(setupSrc) && /detailVisible/.test(setupSrc), '点击卡片 openDetail 打开详细弹窗（detailVisible）')
+assert(/function\s+toggleExpand\(agent\)/.test(setupSrc) && /expandedKey/.test(setupSrc), '点击卡片 toggleExpand 切换放大（expandedKey 同键收起、异键展开，同一时刻只放大一张）')
 assert(/permission\.request\.list\(\)/.test(setupSrc), '待拍板链路调 client.permission.request.list()')
 assert(/Array\.isArray\(r\?\.data\)/.test(setupSrc), '待拍板接口兼容 SDK 形状不统一（r?.data ?? r）')
 assert(/const\s+pendingPermissions\s*=\s*ref\(\[\]\)/.test(setupSrc), 'pendingPermissions ref 存在')
@@ -423,17 +460,17 @@ assert(/ctoPendingList/.test(setupSrc) && /sessionAgentMap/.test(setupSrc), 'cto
 assert(/await\s+loadPendingPermissions\(\)/.test(setupSrc), 'loadData（10 秒心跳链路）内一并拉取待拍板请求')
 assert(/pendingRequestsOf\(s\.id\)/.test(templateSrc) && /function\s+pendingText\(p\)/.test(setupSrc), '弹窗内待拍板任务项按 sessionID 挂「需拍板」标识与 message/action 文案')
 assert(/function\s+pendingText\(p\)\s*\{[\s\S]*?p\?\.message\s*\|\|\s*p\?\.action/.test(setupSrc), '待拍板文案：有 message 显示 message，否则显示 action')
-// 详细弹窗排序（2026-12-17 验收修正）：待拍板优先 → 执行中 → 其余按 time.updated 倒序
-assert(/const\s+aPending\s*=\s*pendingRequestsOf\(a\.id\)\.length\s*>\s*0\s*\|\|\s*pendingFormsOf\(a\.id\)\.length\s*>\s*0/.test(setupSrc) && /const\s+bPending\s*=\s*pendingRequestsOf\(b\.id\)\.length\s*>\s*0\s*\|\|\s*pendingFormsOf\(b\.id\)\.length\s*>\s*0/.test(setupSrc), '弹窗排序：待拍板优先（permission 请求或表单 pendingRequestsOf(id)/pendingFormsOf(id) 非空置顶）')
+// 放大卡全量任务排序（2026-12-17 验收修正沿用，晚间改版搬入 fullTasksOf）：待拍板优先 → 执行中 → 其余按 time.updated 倒序
+assert(/const\s+aPending\s*=\s*pendingRequestsOf\(a\.id\)\.length\s*>\s*0\s*\|\|\s*pendingFormsOf\(a\.id\)\.length\s*>\s*0/.test(setupSrc) && /const\s+bPending\s*=\s*pendingRequestsOf\(b\.id\)\.length\s*>\s*0\s*\|\|\s*pendingFormsOf\(b\.id\)\.length\s*>\s*0/.test(setupSrc), '放大卡排序：待拍板优先（permission 请求或表单 pendingRequestsOf(id)/pendingFormsOf(id) 非空置顶）')
 {
-  const detailStart = setupSrc.indexOf('const detailTasks = computed')
-  const detailEnd = detailStart === -1 ? -1 : setupSrc.indexOf('\n})', detailStart)
-  const detailBody = detailStart === -1 ? '' : setupSrc.slice(detailStart, detailEnd + 3)
-  assert(/if\s*\(aPending !== bPending\)\s*return\s+bPending - aPending/.test(detailBody) && /if\s*\(aRun !== bRun\)\s*return\s+bRun - aRun/.test(detailBody) && /\(b\.time\?\.updated \?\? 0\) - \(a\.time\?\.updated \?\? 0\)/.test(detailBody), '弹窗排序层次：待拍板 → 执行中 → time.updated 倒序')
+  const detailStart = setupSrc.indexOf('function fullTasksOf(g)')
+  const detailEnd = detailStart === -1 ? -1 : setupSrc.indexOf('\n}', detailStart)
+  const detailBody = detailStart === -1 ? '' : setupSrc.slice(detailStart, detailEnd + 2)
+  assert(/if\s*\(aPending !== bPending\)\s*return\s+bPending - aPending/.test(detailBody) && /if\s*\(aRun !== bRun\)\s*return\s+bRun - aRun/.test(detailBody) && /\(b\.time\?\.updated \?\? 0\) - \(a\.time\?\.updated \?\? 0\)/.test(detailBody), '放大卡排序层次：待拍板 → 执行中 → time.updated 倒序')
 }
-assert(/@click\.stop="openSession\(s\)"/.test(templateSrc) && (templateSrc.match(/@click\.stop="openSession\(s\)"/g) || []).length >= 2, '卡内与弹窗任务项点击均为 stopPropagation 只开对话抽屉')
-assert(!/@click="openSession\(s\)"/.test(templateSrc), '弹窗内任务项不再有裸 @click（防冒泡回卡片）')
-assert(/@click\.stop="openDetail\(g\)"/.test(templateSrc), 'CTO 待拍板徽章点击 stopPropagation 直接开详细弹窗')
+assert(/@click\.stop="openSession\(s\)"/.test(templateSrc) && (templateSrc.match(/@click\.stop="openSession\(s\)"/g) || []).length >= 2, '卡内与放大卡任务项点击均为 stopPropagation 只开对话抽屉')
+assert(!/@click="openSession\(s\)"/.test(templateSrc), '放大卡内任务项不再有裸 @click（防冒泡回卡片）')
+assert(/@click\.stop="toggleExpand\(g\.agent\)"/.test(templateSrc), 'CTO 待拍板徽章点击 stopPropagation 直接放大该卡')
 
 // ---------- 6h. 第二轮优化契约（2026-12-17）：最近活动时间 / 批准拒绝 / 表单链路 ----------
 // 卡片头部最近活动时间
@@ -470,6 +507,122 @@ assert(/field\.type === 'multiselect'/.test(templateSrc) && /field\.type === 'ex
 assert(/hidden\s*!==\s*true/.test(setupSrc) && /FORM_FIELD_TYPES\s*=\s*\['string',\s*'number',\s*'integer',\s*'boolean',\s*'multiselect',\s*'external'\]/.test(setupSrc), 'hidden:true 与未知类型字段不渲染')
 assert(/function\s+submitForm[\s\S]*?field\.required[\s\S]*?ElMessage\.warning[\s\S]*?return/.test(setupSrc), 'submitForm 提交前校验 required（缺失 ElMessage.warning 不提交）')
 assert(/pendingFormsOf\(s\.id\)/.test(templateSrc) && /function\s+pendingFormsOf\(sessionId\)/.test(setupSrc), '弹窗按 pendingFormsOf(s.id) 展示该会话待填报表单')
+// ---------- 6i. 项目标识 + 上下文分档 + 防回潮契约（2026-12-17 Task 1） ----------
+// 阈值常量：源码字面量 + 动态导入值双断言
+assert(/export\s+const\s+CONTEXT_WARN_TOKENS\s*=\s*80_000/.test(plainScript),
+  'CONTEXT_WARN_TOKENS = 80_000 从普通 script 块导出（≥80K → 橙 warning）')
+assert(/export\s+const\s+CONTEXT_DANGER_TOKENS\s*=\s*140_000/.test(plainScript),
+  'CONTEXT_DANGER_TOKENS = 140_000 从普通 script 块导出（≥140K → 红 danger）')
+assert(mod != null && mod.CONTEXT_WARN_TOKENS === 80000 && mod.CONTEXT_DANGER_TOKENS === 140000,
+  `导入值核对：CONTEXT_WARN_TOKENS=80000 / CONTEXT_DANGER_TOKENS=140000（实际 ${mod ? `${mod.CONTEXT_WARN_TOKENS}/${mod.CONTEXT_DANGER_TOKENS}` : 'mod 导入失败'}）`)
+// projectNameOf：basename 语义（无/空目录返回空串，模板 v-if 不渲染）
+assert(/export\s+function\s+projectNameOf/.test(plainScript), 'projectNameOf 从普通 script 块导出')
+if (mod && typeof mod.projectNameOf === 'function') {
+  pass('projectNameOf 可从普通 <script> 块独立导入')
+  const { projectNameOf } = mod
+  assert(projectNameOf({ location: { directory: '/Users/lzk/WorkStation/AgentManangeUI' } }) === 'AgentManangeUI',
+    'projectNameOf：目录末段 basename（…/WorkStation/AgentManangeUI → AgentManangeUI）')
+  assert(projectNameOf({ location: { directory: '/Users/lzk/WorkStation/AgentManangeUI/' } }) === 'AgentManangeUI',
+    'projectNameOf：末尾斜杠跳过空段取非空末段（…/AgentManangeUI/ → AgentManangeUI）')
+  assert(projectNameOf({ location: { directory: 'AgentManangeUI' } }) === 'AgentManangeUI',
+    'projectNameOf：无斜杠纯目录名原样返回')
+  assert(projectNameOf({}) === '' && projectNameOf({ location: {} }) === '' &&
+      projectNameOf({ location: { directory: '' } }) === '' && projectNameOf(undefined) === '',
+    'projectNameOf：无 location/directory/空串/undefined → 空串（v-if 不渲染）')
+} else if (mod) {
+  fail(`projectNameOf 不是函数（实际 ${typeof mod.projectNameOf}）`)
+}
+// contextTokensOf：运行中会话优先（isRunning 谓词由 setup 注入 isSessionRunning，纯函数块零依赖）
+assert(/export\s+function\s+contextTokensOf/.test(plainScript), 'contextTokensOf 从普通 script 块导出')
+assert(/contextTokensOf\(g\.sessions/.test(setupSrc), 'setup 以 g.sessions 调 contextTokensOf（isRunning 注入 isSessionRunning 口径）')
+if (mod && typeof mod.contextTokensOf === 'function') {
+  pass('contextTokensOf 可从普通 <script> 块独立导入')
+  const { contextTokensOf } = mod
+  const K = 1000
+  const mkTok = (id, updated, tokens) => ({ id, time: { created: updated, updated }, tokens })
+  const tCtx = 1_700_000_000_000
+  const sRun = mkTok('run', tCtx - 600_000, { input: 30 * K, output: 10 * K, reasoning: 10 * K }) // 50K，updated 更旧
+  const sIdle = mkTok('idle', tCtx, { input: 100 * K, output: 20 * K, reasoning: 0 }) // 120K，updated 更新
+  assert(contextTokensOf([sRun, sIdle], (s) => s.id === 'run') === 50 * K,
+    'contextTokensOf：运行中会话优先（即使其 time.updated 更旧，取 50K 而非 120K）')
+  assert(contextTokensOf([sRun, sIdle], () => false) === 120 * K,
+    'contextTokensOf：无运行中时取 time.updated 最大会话（120K）')
+  assert(contextTokensOf([{ id: 'x', time: { created: tCtx, updated: tCtx } }], () => false) === 0,
+    'contextTokensOf：选中会话无 tokens → 0')
+  assert(contextTokensOf([mkTok('p', tCtx, { input: 80 * K })], () => false) === 80 * K,
+    'contextTokensOf：tokens 部分字段缺失按 0 累计（input+output+reasoning）')
+  assert(contextTokensOf([], () => false) === 0, 'contextTokensOf：空数组 → 0')
+} else if (mod) {
+  fail(`contextTokensOf 不是函数（实际 ${typeof mod.contextTokensOf}）`)
+}
+// groupedWithStatus 扩展：contextTokens + contextLevel 分档（≥140K→2 / ≥80K→1 / 否则 0，口径集中一处）
+assert(/const\s+contextTokens\s*=\s*contextTokensOf\(g\.sessions/.test(setupSrc),
+  'groupedWithStatus 预计算 contextTokens = contextTokensOf(g.sessions, …)')
+const lvlLine = (setupSrc.match(/const\s+contextLevel\s*=\s*([^\n]+)/) || [])[1] ?? ''
+assert(/>=\s*CONTEXT_DANGER_TOKENS\s*\?\s*2/.test(lvlLine) && />=\s*CONTEXT_WARN_TOKENS\s*\?\s*1/.test(lvlLine),
+  'contextLevel 分档：≥CONTEXT_DANGER_TOKENS→2 / ≥CONTEXT_WARN_TOKENS→1 / 否则 0')
+// 岗位 tag :type 映射：空闲（!g.working）恒 info 且先于 contextLevel 判断，working 下 2/1/0 → danger/warning/success
+{
+  const typeMatch = templateSrc.match(/:type="([^"]*contextLevel[^"]*)"/)
+  if (!typeMatch) {
+    fail('岗位 tag :type 未绑定 contextLevel 分档映射')
+  } else {
+    const expr = typeMatch[1]
+    const iIdle = expr.indexOf("!g.working ? 'info'")
+    const iDanger = expr.indexOf("contextLevel === 2 ? 'danger'")
+    const iWarn = expr.indexOf("contextLevel === 1 ? 'warning'")
+    const iSucc = expr.indexOf(": 'success'")
+    assert(iIdle === 0, '岗位 tag :type 空闲分支恒 info 且先于 contextLevel 判断（橙红仅在执行任务时判断，空闲一律灰）')
+    assert(iDanger !== -1 && iWarn !== -1 && iSucc !== -1 && iDanger < iWarn && iWarn < iSucc,
+      '岗位 tag :type working 分档顺序：contextLevel 2→danger / 1→warning / 0→success')
+  }
+}
+// 岗位 tag :title：状态原因（上下文用现有 formatTokenCount 缩写，如「上下文 92K tokens」）
+{
+  const titleMatch = templateSrc.match(/:title="([^"]*formatTokenCount\(g\.contextTokens\)[^"]*)"/)
+  if (!titleMatch) {
+    fail('岗位 tag :title 未含 formatTokenCount(g.contextTokens) 上下文提示')
+  } else {
+    const expr = titleMatch[1]
+    assert(expr.startsWith("!g.working ? '空闲'"), ':title 空闲显示「空闲」（不受上下文长度影响）')
+    assert(expr.includes('上下文') && expr.includes('tokens'), ':title 上下文文案「上下文 X tokens」')
+    assert(expr.includes("'工作中'"), ':title working 且未超阈值显示「工作中」')
+  }
+}
+// 模板两处项目标识绑定（放大态 el-tag + 收起态小字 span，均 v-if 有值才渲染）
+const projIfCount = (templateSrc.match(/v-if="projectNameOf\(s\)"/g) || []).length
+assert(projIfCount === 2, `模板恰两处 v-if="projectNameOf(s)"（放大态项目 tag + 收起态项目小字，实际 ${projIfCount} 处）`)
+assert(/<el-tag v-if="projectNameOf\(s\)" size="small" effect="plain" class="task-project-tag"/.test(templateSrc),
+  '放大态 session-header：时间前 el-tag.task-project-tag（size=small effect=plain）')
+{
+  const projTagIdx = templateSrc.indexOf('task-project-tag')
+  const timeIdx = templateSrc.indexOf('session-time')
+  assert(projTagIdx !== -1 && timeIdx !== -1 && projTagIdx < timeIdx,
+    '放大态项目 tag 位于 session-time 之前（时间 span 前）')
+  const taskTitleIdx = templateSrc.indexOf('matter-task-title')
+  const projSpanIdx = templateSrc.indexOf('matter-task-project')
+  assert(taskTitleIdx !== -1 && projSpanIdx !== -1 && projSpanIdx > taskTitleIdx,
+    '收起态项目小字位于标题 span 之后')
+}
+assert(/<span v-if="projectNameOf\(s\)" class="matter-task-project"/.test(templateSrc),
+  '收起态任务项标题后：span.matter-task-project')
+// 项目标识样式契约
+{
+  const stylesSrc = (descriptor.styles ?? []).map((s) => s.content).join('\n')
+  const tagRule = stylesSrc.match(/\.task-project-tag\s*\{[^}]*\}/)
+  assert(tagRule && /flex-shrink:\s*0/.test(tagRule[0]), '.task-project-tag 样式存在（flex-shrink:0 防压缩）')
+  const spanRule = stylesSrc.match(/\.matter-task-project\s*\{[^}]*\}/)
+  assert(spanRule && /font-size:\s*11px/.test(spanRule[0]) && /color:\s*#9ca3af/.test(spanRule[0]) &&
+      /flex-shrink:\s*0/.test(spanRule[0]) && /max-width/.test(spanRule[0]) && /text-overflow:\s*ellipsis/.test(spanRule[0]),
+    '.matter-task-project 样式：11px / #9ca3af / flex-shrink:0 / max-width + ellipsis')
+  assert(/\.detail-task \.session-header\s*\{[^}]*gap:\s*6px/.test(stylesSrc),
+    '.detail-task .session-header gap 6px（项目 tag 与时间间距 6px 内）')
+}
+// 防回潮：固定周期常量与旧状态标识不得回潮
+assert(!source.includes('REFRESH_MS'), '防回潮：源文件不再出现 REFRESH_MS（固定周期已改动态 refreshIntervalMs）')
+assert(!source.includes('status-dot'), '防回潮：源文件不再出现 status-dot（状态灯已删，岗位 tag 承载状态色）')
+assert(!source.includes('status-tag'), '防回潮：源文件不再出现 status-tag（文字状态徽章已删）')
+
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）
 // 照抄 scripts/verify-dashboard-sfc.mjs 的实现（属性访问 tail 剥离、对象键名剥离、箭头参数收集）

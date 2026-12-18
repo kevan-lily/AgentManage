@@ -173,7 +173,7 @@ export function buildProjectGroups(entries) {
 </script>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { getAmuiRpc } from '../../api/client.js'
 
@@ -212,7 +212,7 @@ const stats = computed(() => {
   return { records: entries.value.length, commits, pushed, conflicts }
 })
 
-// 刷新（防重入）：30 秒统一刷新与手动刷新并发时只跑一次；中途切换筛选会在本轮结束后补拉一次
+// 刷新（防重入）：20s 自治定时刷新与手动刷新并发时只跑一次；中途切换筛选会在本轮结束后补拉一次
 let refreshBusy = false
 let pendingRefresh = false
 async function refresh() {
@@ -252,8 +252,20 @@ async function refresh() {
   }
 }
 
-// 首拉：自带首拉，refresh 同时供 Dashboard 统一刷新回调调用
+// 首拉：自带首拉，refresh 同时供 20s 定时器与外部调用
 refresh()
+
+// 20s 自治定时刷新：REFRESH_MS 常量钉住周期；定时器与手动刷新并发由既有 refreshBusy 防重入兜底，无需新锁
+const REFRESH_MS = 20000
+let refreshTimer = null
+// 定时器生命周期：挂载启动、卸载清理，防止组件销毁后定时器泄漏
+onMounted(() => {
+  refreshTimer = setInterval(refresh, REFRESH_MS)
+})
+onUnmounted(() => {
+  if (refreshTimer) clearInterval(refreshTimer)
+  refreshTimer = null
+})
 
 defineExpose({ refresh })
 </script>

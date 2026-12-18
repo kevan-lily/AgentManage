@@ -22,7 +22,7 @@ export const useConnectionStore = defineStore('connection', () => {
   // 连接状态：disconnected 未连接 / connecting 连接中 / connected 已连接 / auth_error 凭据错误 / error 无法连接
   const status = ref('disconnected')
   // OpenCode 服务地址（OpenChamber 启动的本机服务，默认 127.0.0.1；端口随 OpenChamber 重启轮换，过期时以 ps aux | grep serve.mjs 实际监听为准）
-  const baseUrl = ref(saved.baseUrl || 'http://127.0.0.1:52898')
+  const baseUrl = ref(saved.baseUrl || 'http://127.0.0.1:52899')
   // Basic 鉴权用户名（OpenCode 服务端固定接受 opencode）
   const basicUser = ref(saved.basicUser || 'opencode')
   // Basic 鉴权密码（OpenChamber 注入的 OPENCODE_PASSWORD 环境变量）

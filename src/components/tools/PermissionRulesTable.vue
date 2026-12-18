@@ -3,11 +3,34 @@
     <el-table :data="localRules" size="small" style="width: 100%" empty-text="暂无规则">
       <el-table-column label="action" min-width="180">
         <template #default="{ row }">
-          <!-- actionOptions 提供时用下拉（policies 的 11 个枚举，固定枚举不放开自建），否则自由输入（permissions 的 action 任意字符串） -->
-          <el-select v-if="actionOptions.length > 0" v-model="row.action" size="small" filterable :disabled="readonly" style="width: 100%">
+          <!-- actionOptions 提供时用下拉（policies 的 11 个枚举，固定枚举不放开自建）；
+               permissions 场景（actionOptions 为空）用「合法动作清单 + 可自建」下拉：
+               实测 frontmatter permissions 含清单外 action 时 OpenCode 服务端会拒载该 agent
+               （如 skill_creator 的非法 action 值导致运行时视图缺失、卡片墙岗位丢失，2026-12-16），
+               故默认从合法清单选，allow-create 保留以兼容特殊值，选清单外值时警示 -->
+          <el-select
+            v-if="actionOptions.length > 0"
+            v-model="row.action"
+            size="small"
+            filterable
+            :disabled="readonly"
+            style="width: 100%"
+          >
             <el-option v-for="a in actionOptions" :key="a" :label="a" :value="a" />
           </el-select>
-          <el-input v-else v-model="row.action" size="small" :disabled="readonly" placeholder="如 read / bash / *" />
+          <el-select
+            v-else
+            v-model="row.action"
+            size="small"
+            filterable
+            allow-create
+            default-first-option
+            :disabled="readonly"
+            style="width: 100%"
+            placeholder="从合法动作清单选择，特殊值可直接输入"
+          >
+            <el-option v-for="a in agentPermissionActions" :key="a" :label="a" :value="a" />
+          </el-select>
         </template>
       </el-table-column>
       <el-table-column label="resource" min-width="180">
@@ -58,6 +81,11 @@ const props = defineProps({
 
 const emit = defineEmits(['confirm'])
 
+// permissions 场景（actionOptions 为空）的合法动作清单（OpenCode Permission.Action 枚举，* 通配全部）。
+// 拒载实测：frontmatter permissions 含清单外 action 时服务端不加载该 agent（运行时视图缺失），
+// 故 agent/顶层 permissions 的 action 默认从本清单选；allow-create 仍保留，特殊值可自建但会被警示。
+const agentPermissionActions = ['*', 'read', 'edit', 'bash', 'webfetch', 'doom_loop', 'question', 'plan_enter', 'plan_exit', 'external_directory', 'artifact_publish']
+
 // 本地编辑副本：外部 rules 变化（加载/保存后刷新）时重新拷贝
 const localRules = ref([])
 watch(
@@ -89,6 +117,24 @@ watch(localRules, (rules) => {
     ElMessage.warning(msg)
   } else if (!msg) {
     lastValidationMessage.value = ''
+  }
+}, { deep: true })
+
+// 非清单 action 值警示（仅 permissions 自由模式；policies 固定枚举不放开自建，无需提示）：
+// 选了合法清单外的值不阻断保存（allow-create 兼容特殊值），但提示 OpenCode 服务端可能拒载该 agent。
+// 同一条消息只弹一次；改成合法值后清空记录，再次出现清单外值时允许重新提示。
+const lastUnknownActionMessage = ref('')
+watch(localRules, (rules) => {
+  if (props.readonly || props.actionOptions.length > 0) return
+  const bad = rules.findIndex((r) => r.action && !agentPermissionActions.includes(r.action))
+  const msg = bad >= 0
+    ? `第 ${bad + 1} 条规则的 action「${rules[bad].action}」不在合法动作清单内，OpenCode 服务端可能拒载该 agent（合法值：${agentPermissionActions.join('、')}）`
+    : ''
+  if (msg && msg !== lastUnknownActionMessage.value) {
+    lastUnknownActionMessage.value = msg
+    ElMessage.warning(msg)
+  } else if (!msg) {
+    lastUnknownActionMessage.value = ''
   }
 }, { deep: true })
 

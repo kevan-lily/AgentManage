@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { getOpencodeClient, getAmuiRpc } from '@/api/client.js'
 import { useConnectionStore } from '@/stores/connection.js'
 import { parseJsonc } from '@/utils/jsonc.js'
+import { parseAgentFile, extractPersona } from '@/utils/agentfile.js'
 
 // OpenCode 配置数据链 store：读走内置 GET /api/config（合并生效结果）+ 插件 RPC 读原文；
 // 写走插件 RPC 直写用户级 ~/.config/opencode/opencode.json（不碰 OpenChamber 托管文件）
@@ -343,6 +344,49 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await rpc.agentsRemove(name)
     await loadAgentFiles()
   }
+
+  // 文件 agent 详情快照（Map<name, { description, mode, model, personaName, persona }>）：
+  // 文件原文 frontmatter 的解析结果 + 正文「## 人格特征」小节（extractPersona 解析出人格名与全文）。
+  // 用途：某文件 agent 被服务端拒载（如 frontmatter permissions 含非法 action）时，
+  // GET /api/agent 运行时视图缺该行、description 为空导致岗位识别失效、卡片被「未设岗折叠」隐藏；
+  // 卡片墙 mergeAgentView 用本快照兜底补 description/mode/model/persona*，保证岗位与人格可见（2026-12-16 修复）。
+  const agentFileDetails = ref(new Map())
+
+  // 批量读文件 agent 原文并解析出 description/mode/model + 正文人格小节（personaName/persona）组成快照。
+  // 跟随 agentFiles 加载后触发；单文件读取失败静默跳过（拒载场景本就可能读到坏文件），
+  // 整体不抛错、失败降级为空 Map，不阻塞页面加载。
+  async function loadAgentFileDetails() {
+    const details = new Map()
+    await Promise.allSettled(
+      agentFiles.value.map(async (f) => {
+        const res = await readAgentFile(f.name)
+        if (!res?.exists || typeof res.text !== 'string') return
+        const parsed = parseAgentFile(res.text)
+        // persona* 取自正文「## 人格特征」小节：快照缺字段时调用方按空串降级、不渲染人格展示
+        details.set(f.name, {
+          description: parsed.description || '',
+          mode: parsed.mode || '',
+          model: parsed.model || '',
+          ...extractPersona(parsed.body)
+        })
+      })
+    )
+    agentFileDetails.value = details
+    return details
+  }
+
+  // ===== agent id → 中文人格名映射（2026-12-16 全站中文名主显示）=====
+  // 键对齐口径：agentFileDetails 的键 = agents.list.files 的 name = 文件名去 .md 后缀 = 运行时 agent id
+  // （插件侧 agents.ts 实测 name = entry.name.slice(0, -".md".length)；mergeAgentView 的「文件 name === 运行时 id」同口径）。
+  // 值取快照 personaName（正文「## 人格特征」首句人名）。无文件人格的 agent（explore/general/lizhengkai_skill
+  // 等内置）不在表内，消费方按未命中回退显示 id。仅显示层用：拖拽/保存/会话入参仍传 id，不许传中文名
+  const agentPersonaNameMap = computed(() => {
+    const map = new Map()
+    for (const [id, d] of agentFileDetails.value) {
+      if (d?.personaName) map.set(id, d.personaName)
+    }
+    return map
+  })
 
   // 保存配置的单个权限类字段（permissions / policies）：读原文 → parseJsonc → 改字段 → 序列化 → config.write
   // 复用既有 configWrite 写路径（不新造写路径）；注释会在重写时丢失（JSON.stringify 不保留注释）
@@ -744,6 +788,23 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadTaskboard()
   }
 
+  // ===== 跨页新建任务卡请求通道：主页员工事项「＋ 新建任务卡」按钮置位后跳工作台，
+  // TaskBoard 挂载时消费置位标志自动开新建抽屉（路由无 keep-alive，挂载即到页时机；
+  // 读即清语义：消费或导航失败都不残留，避免下次进工作台误弹抽屉）=====
+  const pendingNewTaskCard = ref(false)
+
+  // 主页入口置位（AgentMatters 调用），随后由调用方 router.push('/workbench')
+  function requestNewTaskCard() {
+    pendingNewTaskCard.value = true
+  }
+
+  // 工作台 TaskBoard 挂载时消费：有置位返回 true 并清零，无则 false
+  function consumePendingNewTaskCard() {
+    if (!pendingNewTaskCard.value) return false
+    pendingNewTaskCard.value = false
+    return true
+  }
+
   // ===== 备份导入导出数据链：插件 backup.*（zip 打包白名单文件，凭据永远脱敏）=====
 
   // 备份操作进行中标记（导出/导入共用一把锁：zip 组装与解包都可能偏大，防连点重入）
@@ -838,6 +899,9 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     readAgentFile,
     saveAgentFile,
     removeAgentFile,
+    agentFileDetails,
+    loadAgentFileDetails,
+    agentPersonaNameMap,
     saveConfigField,
     providerList,
     providerListLoaded,
@@ -879,6 +943,8 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loadTaskboard,
     saveTaskboard,
     removeTaskboard,
+    requestNewTaskCard,
+    consumePendingNewTaskCard,
     backupBusyRef,
     exportBackup,
     importBackup

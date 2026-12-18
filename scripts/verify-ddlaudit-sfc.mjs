@@ -6,7 +6,7 @@
 //   3. defineExpose({ refresh })
 //   4. 模板含 el-drawer / el-empty / el-alert / v-loading（三分支 + 抽屉）
 //   5. props 全有 default
-//   6. Dashboard.vue 模板含 DdlAuditCard 挂载（TaskTimeline 之后）且 import 路径正确
+//   6. Dashboard.vue 模板含 DdlAuditCard 挂载（ProjectStats 之后，接替会话记录槽位）且 import 路径正确
 //   7. 负向自检：移除关键字后断言器判 FAIL——断言器有效，模板不含假关键字
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
@@ -203,7 +203,7 @@ if (!propsMatch) {
   )
 }
 
-// ---------- 7. Dashboard.vue 挂载：模板含 DdlAuditCard（位于 side-col 内、TaskTimeline 之后）且 import 路径正确 ----------
+// ---------- 7. Dashboard.vue 挂载：模板含 DdlAuditCard（位于 side-col 内、ProjectStats 之后，接替会话记录槽位）且 import 路径正确 ----------
 let dashboardSource = ''
 try {
   dashboardSource = readFileSync(dashboardPath, 'utf-8')
@@ -215,18 +215,18 @@ if (dashboardSource) {
   const dashScript = dashboardSource.slice(dashboardSource.indexOf('<script'))
   assert(dashTpl.includes('<DdlAuditCard'), 'Dashboard 模板含 <DdlAuditCard> 挂载')
   assert(dashTpl.includes('ref="ddlAuditRef"'), 'Dashboard 模板 DdlAuditCard 带 ref="ddlAuditRef"')
-  // 第三轮（2026-12-17 槽位互换）：DdlAuditCard 移回 side-col 内，位于 TaskTimeline 之后
+  // 2026-12-17：会话记录（会话列表）模块删除，DdlAuditCard 占用其原位置与原尺寸
   const sideColIdx = dashTpl.indexOf('class="side-col"')
   const sideColBlock = (() => {
     if (sideColIdx === -1) return ''
     const end = dashTpl.indexOf('</div>', sideColIdx)
     return end === -1 ? '' : dashTpl.slice(sideColIdx, end)
   })()
-  const timelineIdxInSide = sideColBlock.indexOf('<TaskTimeline')
+  const projectIdxInSide = sideColBlock.indexOf('<ProjectStats')
   const ddlIdxInSide = sideColBlock.indexOf('<DdlAuditCard')
   assert(
-    sideColIdx !== -1 && timelineIdxInSide !== -1 && ddlIdxInSide > timelineIdxInSide && sideColBlock.includes('ref="ddlAuditRef"'),
-    'DdlAuditCard 位于 side-col 内且位于 TaskTimeline 之后（右栏半边展示）'
+    sideColIdx !== -1 && projectIdxInSide !== -1 && ddlIdxInSide > projectIdxInSide && sideColBlock.includes('ref="ddlAuditRef"') && !sideColBlock.includes('<TaskTimeline'),
+    'DdlAuditCard 位于 side-col 内、ProjectStats 之后（接替已删除的会话记录槽位）'
   )
   assert(
     dashScript.includes("import DdlAuditCard from './DdlAuditCard.vue'"),

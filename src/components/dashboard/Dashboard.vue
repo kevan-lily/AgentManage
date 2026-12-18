@@ -18,13 +18,13 @@
       <GitAdminLog ref="gitLogRef" />
     </div>
 
-    <!-- 第三行：文档工作台——左工作文档全高主导，右栏堆叠其余模块（TokenStats 已从首页移除，右栏为 ProjectStats / TaskTimeline / DdlAuditCard） -->
+    <!-- 第三行：文档工作台——左工作文档全高主导，右栏堆叠其余模块（TokenStats 已从首页移除，右栏为 ProjectStats / DdlAuditCard；
+         2026-12-17 会话记录（会话列表）模块删除，db_admin DDL 审计卡占用其原位置与原尺寸） -->
     <div class="workbench-row">
       <DocumentTree class="doc-widget" ref="documentTreeRef" />
       <div class="side-col">
         <ProjectStats class="project-stats-widget" ref="projectStatsRef" />
-        <TaskTimeline class="timeline-widget" ref="taskTimelineRef" />
-        <DdlAuditCard ref="ddlAuditRef" />
+        <DdlAuditCard class="ddl-widget" ref="ddlAuditRef" />
       </div>
     </div>
 
@@ -46,7 +46,6 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { useUsageStore } from '../../stores/usage'
 import StatusBar from './StatusBar.vue'
-import TaskTimeline from './TaskTimeline.vue'
 import QuickActions from './QuickActions.vue'
 import InsightStream from './InsightStream.vue'
 import DocumentTree from './DocumentTree.vue'
@@ -60,25 +59,24 @@ const usageStore = useUsageStore()
 const dashboardRef = ref(null)
 const insightStreamRef = ref(null)
 const documentTreeRef = ref(null)
-const taskTimelineRef = ref(null)
 const quickActionsRef = ref(null)
 const projectStatsRef = ref(null)
 const briefingCardRef = ref(null) // 员工事项卡（自带首拉，refresh 供统一刷新回调调用）
 const ddlAuditRef = ref(null) // DDL 审计卡（自带首拉，refresh 供统一刷新回调调用）
 const gitLogRef = ref(null) // Git 提交日志卡（自带首拉，refresh 供统一刷新回调调用）
-const countdown = ref(30)
+const countdown = ref(45)
 let refreshTimer = null
 
-// 自动刷新（每30秒刷新所有组件数据）
+// 自动刷新（每45秒刷新所有组件数据）
 function startAutoRefresh() {
-  countdown.value = 30
+  countdown.value = 45
 
   refreshTimer = setInterval(() => {
     countdown.value--
 
     if (countdown.value <= 0) {
       refreshAllComponents()
-      countdown.value = 30
+      countdown.value = 45
     }
   }, 1000)
 }
@@ -105,18 +103,11 @@ async function refreshAllComponents() {
   if (quickActionsRef.value?.loadRecentItems) {
     quickActionsRef.value.loadRecentItems()
   }
-  // 6. 刷新员工事项卡（并入既有 30 秒定时器，未新建定时器）
-  if (briefingCardRef.value?.refresh) {
-    briefingCardRef.value.refresh()
-  }
-  // 7. 刷新 DDL 审计卡（与简报卡同模式：ref.refresh() 由卡片内部拉数，内部有防重入锁）
+  // 6. 刷新 DDL 审计卡（与简报卡同模式：ref.refresh() 由卡片内部拉数，内部有防重入锁）
   if (ddlAuditRef.value?.refresh) {
     ddlAuditRef.value.refresh()
   }
-  // 8. 刷新 Git 提交日志卡（同模式：ref.refresh() 内部拉数，内部有防重入锁）
-  if (gitLogRef.value?.refresh) {
-    gitLogRef.value.refresh()
-  }
+  // 员工事项卡与 Git 提交日志卡不再由全局定时器刷新：员工事项 3s/10s、Git 日志 20s 均已自治刷新（去向：Task 1 AgentMatters.vue / Task 3 GitAdminLog.vue），避免重复拉数
 }
 
 // 停止自动刷新
@@ -209,7 +200,8 @@ onUnmounted(() => {
   min-height: 300px;
 }
 
-.timeline-widget {
+/* DDL 审计卡槽位：接替原会话记录槽位，尺寸沿用原 .timeline-widget 的最小高度 */
+.ddl-widget {
   min-height: 320px;
 }
 

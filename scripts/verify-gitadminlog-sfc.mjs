@@ -269,7 +269,23 @@ if (descriptor.template) {
   assert(missing.length === 0, `模板绑定对照：引用标识符均有定义（缺: ${missing.join(', ') || '无'}）`)
 }
 
-// ---------- 8. 负向自检：移除关键字后断言器判 FAIL（防断言恒真成摆设） ----------
+// ---------- 8. 20s 自治定时器：REFRESH_MS + onMounted/onUnmounted 成对清理 ----------
+// 契约：组件挂载后每 20 秒自治刷新；卸载时清理定时器防泄漏；全文件只允许这一处 setInterval（防回潮）
+assert(/const\s+REFRESH_MS\s*=\s*20000/.test(setupContent), '定义 REFRESH_MS = 20000（20s 自治刷新周期）')
+assert(
+  /onMounted\(\s*\(\)\s*=>\s*\{[^{}]*refreshTimer\s*=\s*setInterval\(refresh,\s*REFRESH_MS\)[^{}]*\}\s*\)/.test(setupContent),
+  'onMounted 里启动定时器 setInterval(refresh, REFRESH_MS)'
+)
+assert(
+  /onUnmounted\(\s*\(\)\s*=>\s*\{[^{}]*clearInterval\(refreshTimer\)[^{}]*\}\s*\)/.test(setupContent),
+  'onUnmounted 里 clearInterval(refreshTimer) 与启动成对清理'
+)
+assert(
+  (source.match(/setInterval\s*\(/g) ?? []).length === 1,
+  `全文件仅一处 setInterval（防回潮）：实际 ${(source.match(/setInterval\s*\(/g) ?? []).length} 处`
+)
+
+// ---------- 9. 负向自检：移除关键字后断言器判 FAIL（防断言恒真成摆设） ----------
 const checkTimelineIn = (text) => text.includes('tl-axis')
 const tampered = source.replace(/tl-axis/g, 'tl-fake-axis')
 assert(

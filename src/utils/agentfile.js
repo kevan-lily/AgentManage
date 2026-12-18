@@ -283,3 +283,84 @@ export function newAgentTemplate(name, description) {
     body: `<!-- ${name} 的系统提示（正文即 agent 的 system prompt） -->\n`
   })
 }
+
+// ===== 人格特征解析（Agent 配置页卡片/抽屉展示链路用，2026-12-16）=====
+
+// 已知岗位词列表：剥 personaName 前缀用，必须按长度降序匹配——
+// 保证「前端工程师」不被更短的「前端开发」抢先剥错前缀
+const PERSONA_ROLE_WORDS = [
+  '首席技术官',
+  '前端工程师',
+  '后端工程师',
+  '测试工程师',
+  '文档工程师',
+  '运维工程师',
+  '仓库管理员',
+  '前端开发',
+  '后端开发',
+  '安全审计',
+  '项目经理',
+  '架构师',
+  'DBA',
+  '测试'
+]
+
+// 写死人格名兜底表（2026-12-17）：id → 中文名，值来自现网 agent 文件实测——
+// 动态解析（extractPersona / 工位卡快照预拉）因 RPC 异常、文件拒载拿不到结果时，
+// 卡片仍能显示中文名；动态解析结果优先，此表只兜空值，不覆盖解析成功的人名。
+// lizhengkai_skill 正文无人格特征段，中文名「小k」由用户 2026-12-17 指定写死
+export const FALLBACK_PERSONA_NAMES = {
+  backend_dev: '吴八哥',
+  db_admin: '嘉索颖',
+  frontend_dev: '李小跳',
+  git_admin: '葛提交',
+  lizhengkai_skill: '小k',
+  penetration_test: '谢永利',
+  skill_creator: '李大壮'
+}
+
+/**
+ * 从 agent 定义文件正文（无 frontmatter 的原始文本）解析「## 人格特征」小节。
+ * 返回 { personaName, persona }：
+ * - persona：标题行之后到下一个行首「## 」标题（或文末）之间的文本，trim 首尾空行、内部换行保留；
+ * - personaName：persona 首句「你是「小K研发团队」的<岗位><人名>。」中剥掉开头岗位词后的剩余部分。
+ * 未命中标题、正文非字符串或空串 → { personaName: '', persona: '' }（调用方按空值降级不渲染）。
+ */
+export function extractPersona(body) {
+  if (typeof body !== 'string' || body === '') return { personaName: '', persona: '' }
+  // /\r?\n/ 拆行顺带把 CRLF 归一为 LF：persona 内部换行统一，展示端 pre-line 渲染不受换行风格影响
+  const lines = body.split(/\r?\n/)
+  // 定位标题行：行首「## 人格特征」（允许 ## 后空格数与行尾空白变化，前导空格的嵌套标题不算）
+  let start = -1
+  for (let i = 0; i < lines.length; i++) {
+    if (/^##\s*人格特征\s*$/.test(lines[i])) {
+      start = i
+      break
+    }
+  }
+  if (start === -1) return { personaName: '', persona: '' }
+  // 小节终止：下一个行首 ## 标题或文末；### 深层子标题不算终止（保留在小节内）
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##(\s|$)/.test(lines[i])) {
+      end = i
+      break
+    }
+  }
+  const persona = lines.slice(start + 1, end).join('\n').trim()
+  // 人名：首句固定句式「你是「小K研发团队」的<岗位><人名>。」，按最长优先剥掉开头岗位词；
+  // 捕获组可能有排版空格（如「的 DBA 嘉索颖」捕获 " DBA 嘉索颖"），剥词前后都 trim 才能命中词表
+  let personaName = ''
+  const nameMatch = persona.match(/你是「小K研发团队」的(.+?)。/)
+  if (nameMatch) {
+    let rest = nameMatch[1].trim()
+    for (const word of PERSONA_ROLE_WORDS) {
+      if (rest.startsWith(word)) {
+        rest = rest.slice(word.length).trim()
+        break
+      }
+    }
+    personaName = rest.trim()
+  }
+  return { personaName, persona }
+}

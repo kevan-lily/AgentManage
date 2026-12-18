@@ -1,5 +1,5 @@
 <!--
-  DdlAuditCard：db_admin DDL 审计卡（设计文档 Task 4，挂 Dashboard side-col 的 TaskTimeline 之后）
+  DdlAuditCard：db_admin DDL 审计卡（挂 Dashboard side-col 的 ProjectStats 之后，接替原会话记录槽位与尺寸）
   - 数据链：getAmuiRpc().ddlList（ddl.list RPC，createdAt 倒序，command 已在服务层做密码遮蔽，前端直接展示）
     + taskboardList().cards + opencode store 的 loadProjectSessions('', 200)（与 BriefingCard 同源，含 parentID）
   - 卡头：🗄️ db_admin DDL 审计 + 今日 N 徽章（tone=success）+ 全部 N + 刷新按钮
@@ -267,6 +267,8 @@ defineExpose({ refresh })
 <style scoped>
 .ddl-audit-card {
   width: 100%;
+  height: 100%;
+  min-height: 400px;
 }
 .card-header {
   display: flex;
@@ -300,6 +302,8 @@ defineExpose({ refresh })
 .ddl-list {
   display: flex;
   flex-direction: column;
+  max-height: 500px;
+  overflow-y: auto;
 }
 .ddl-row {
   display: flex;

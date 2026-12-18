@@ -121,6 +121,91 @@ describe("listAgentFiles：agent|agents 两目录合并列出", () => {
     expect(list[0].name).toBe("dup")
     expect(list[0].path).toBe(nodePath.join(home, "agents", "dup.md"))
   })
+
+  it("条目解析 frontmatter 三标量：双引号解包与转义还原、空值归一化 undefined、非目标字段不干扰", async () => {
+    const home = makeTempConfigHome()
+    // 多行 description 走 YAML 双引号标量转义（\n 物理单行），parseFrontmatter 解包还原
+    writeAgentFixture(
+      home,
+      "agents",
+      "skill_creator",
+      [
+        "---",
+        'description: "架构师：负责评估项目当前架构，输出设计文档\\n第二行描述"',
+        "mode: primary",
+        'model: "auto"',
+        "tools: [read, write]",
+        "---",
+        "",
+        "正文",
+      ].join("\n"),
+    )
+    // mode 值为空（YAML 空值）应归一化为 undefined
+    writeAgentFixture(home, "agents", "no-mode", "---\ndescription: 测试员：负责验证把关\nmode:\n---\n正文")
+    const list = await listAgentFiles(home)
+    expect(list).toHaveLength(2)
+    const creator = list.find((e) => e.name === "skill_creator")
+    expect(creator).toBeDefined()
+    expect(creator!.description).toBe("架构师：负责评估项目当前架构，输出设计文档\n第二行描述")
+    expect(creator!.mode).toBe("primary")
+    expect(creator!.model).toBe("auto")
+    // tools 是非目标字段，不进条目
+    expect("tools" in creator!).toBe(false)
+    const noMode = list.find((e) => e.name === "no-mode")
+    expect(noMode!.description).toBe("测试员：负责验证把关")
+    expect(noMode!.mode).toBeUndefined()
+  })
+
+  it("frontmatter 缺 mode/model 字段时条目上不产生对应键（opencode RPC 编码器拒绝 undefined 值，显式赋 undefined 会导致 agents.list.files 500）", async () => {
+    const home = makeTempConfigHome()
+    // 缺 model：真机 penetration_test.md 就是这个形态（description + mode，无 model）
+    writeAgentFixture(home, "agents", "pen-like", "---\ndescription: 测试工程师：负责验证把关\nmode: all\n---\n正文")
+    // 缺 mode：只有 description + model
+    writeAgentFixture(home, "agents", "no-mode-field", "---\ndescription: 岗位：只有 model\nmodel: auto\n---\n正文")
+    // mode 值为空串（YAML 空值）→ 不加键
+    writeAgentFixture(home, "agents", "empty-mode", '---\ndescription: 岗位：空 mode\nmode: ""\n---\n正文')
+    // model 值为空串（YAML 空值）→ 不加键
+    writeAgentFixture(home, "agents", "empty-model", '---\ndescription: 岗位：空 model\nmodel: ""\n---\n正文')
+    const list = await listAgentFiles(home)
+    expect(list).toHaveLength(4)
+    const byName = new Map(list.map((e) => [e.name, e]))
+    // 缺 model：无 model 键，mode 正常
+    const penLike = byName.get("pen-like")!
+    expect("model" in penLike).toBe(false)
+    expect(penLike.mode).toBe("all")
+    // 缺 mode：无 mode 键，model 正常
+    const noModeField = byName.get("no-mode-field")!
+    expect("mode" in noModeField).toBe(false)
+    expect(noModeField.model).toBe("auto")
+    // 空串同样不加键
+    expect("mode" in byName.get("empty-mode")!).toBe(false)
+    expect("model" in byName.get("empty-model")!).toBe(false)
+    // 决定性断言：JSON 往返后键集合不变——RPC 序列化等价于 JSON.stringify，
+    // 若条目含 undefined 值的键，stringify 会静默丢键，键集合对比即暴露
+    for (const entry of list) {
+      const roundTrip = JSON.parse(JSON.stringify(entry)) as Record<string, unknown>
+      expect(Object.keys(roundTrip).sort()).toEqual(Object.keys(entry).sort())
+    }
+  })
+
+  it("坏 frontmatter 文件也返回条目：description 空串、无 mode/model 键，不抛错（列表接口对坏文件健壮）", async () => {
+    const home = makeTempConfigHome()
+    // 场景：frontmatter 块未闭合（服务端拒载的坏文件之一），列表必须照常返回该条目
+    writeAgentFixture(home, "agents", "broken-agent", "---\ndescription: 岗位名：缺少闭合线\nmode: all\n正文但没有结束的 ---")
+    // 场景：有 frontmatter 块但缺 description/model 字段（mode 正常）
+    writeAgentFixture(home, "agents", "no-fields", "---\nmode: all\n---\n正文")
+    const list = await listAgentFiles(home)
+    expect(list.map((e) => e.name)).toEqual(["broken-agent", "no-fields"])
+    const broken = list[0]
+    expect(broken.description).toBe("")
+    // 解析失败走回落分支：无 mode/model 键（该文件原文含 mode: all，但坏文件不透传任何字段）
+    expect("mode" in broken).toBe(false)
+    expect("model" in broken).toBe(false)
+    const noFields = list[1]
+    expect(noFields.description).toBe("")
+    expect(noFields.mode).toBe("all")
+    expect("model" in noFields).toBe(false)
+  })
 })
 
 describe("readAgentFile：读 agent 文件（两目录兼容）", () => {
@@ -258,9 +343,9 @@ describe("handlers 接线：agents.*", () => {
     expect((await readIn.validate({})).issues).toBeDefined()
 
     const listSchema = Amui.methods["agents.list.files"].output["~standard"]
-    const good = await listSchema.validate([{ name: "alpha", path: "/tmp/agents/alpha.md" }])
+    const good = await listSchema.validate([{ name: "alpha", path: "/tmp/agents/alpha.md", description: "" }])
     expect(good.issues).toBeUndefined()
-    const bad = await listSchema.validate([{ name: "alpha" }])
+    const bad = await listSchema.validate([{ name: "alpha", description: "" }])
     expect(bad.issues).toBeDefined()
   })
 })

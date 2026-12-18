@@ -1,15 +1,20 @@
 <!--
-  AgentMatters：首页「员工事项」横排卡片 + 卡内任务列表 + 点击详细弹窗（2026-12-17 从 BriefingCard 拆出；同日改版：卡片横排 + 内嵌任务列表替代 hover 浮层，工作台页仍用旧版 BriefingCard）
-  - 态势行：任务总数 / 运行中 / 完成 / 失败（失败 > 0 显示红色）
-  - 时间范围切换：今日 / 近 7 天（el-radio-group，默认今日）+ 手动刷新
+  AgentMatters：首页「员工事项」横排卡片 + 卡内任务列表 + 点击卡片放大查看全量任务（2026-12-17 从 BriefingCard 拆出；同日改版：卡片横排 + 内嵌任务列表替代 hover 浮层，工作台页仍用旧版 BriefingCard；
+  同日晚间再改版：参考 GitAdminLog 点击放大交互，点击卡片放大（expanded flex 放大）、其余卡按比例收缩，原 el-dialog 详细任务弹窗移除、内容搬进放大卡内）
+  - 态势行：任务总数 / 运行中 / 完成 / 失败（失败 > 0 显示红色）；失败数量隔壁为「当前任务项目」列表（2026-12-17）：
+    项目名取当前时间范围内会话的 projectNameOf（去重排序），点击项目筛选所有员工卡上的任务（重算卡内任务数/失败数，无匹配任务的卡隐藏），再点取消回「全部」
+  - 时间范围切换：今日 / 近 7 天（el-radio-group，默认今日）+ 手动刷新 + 「＋ 新建任务卡」跨页入口（跳工作台自动开新建抽屉）
   - 卡片横排 .matter-grid（flex 不换行，一行等分宽度，容器 overflow-x:auto 兜底）：每员工一张 .matter-card-wrap（flex:1 1 0，min-width 约 220px）
+    （2026-12-17 用户要求：点击放大时改为横向扩展，其余卡片换到下面一排——放大态 .matter-grid 加 has-expanded 开启换行，放大卡 order:-1 + flex:1 0 100% 占满整行，其余卡在下一排等分）
     → .matter-card 卡片：头部 AvatarIcon(32, working) + 中文名（title 悬浮英文 id）+ 队长徽章（TOP_ADMIN）+ 岗位 tag
-      + 状态灯 12px + 状态徽章（工作中=success / 空闲=info）+ 任务数 + 失败红徽章
+      （2026-12-17 状态收敛：岗位 tag 承载全部工作状态色——空闲恒 info 灰；working 下上下文 ≥140K 红 danger / ≥80K 橙 warning /
+      否则绿 success；橙红仅在执行任务时判断、空闲一律灰（用户口径），title 悬浮状态原因）+ 任务数 + 失败红徽章
       → 卡内任务列表 .matter-task-list（固定高度约 180px 内部滚动）：
         执行中任务全部（蓝色「执行中」tag + 呼吸点）+ 已完成任务按 time.updated 倒序最近 4 条（沿用 outcomeTag 完成/失败/中断配色）；
-        两类合计为 0 时显示「暂无任务」小字；列表项点击 stopPropagation 只开 SessionConversationDrawer（不触发卡片弹窗）
-    → 点击卡片本体 openDetail 打开 el-dialog 详细任务弹窗（宽 640px）：标题 = 员工中文名 + 岗位 tag + 工作状态；
-      内容 = 该员工 rangeDays 内全部任务（待拍板优先 → 执行中 → 其余按 time.updated 倒序），任务项复用 session-card 结构与 openSession 行为（点击 stopPropagation）
+        两类合计为 0 时显示「暂无任务」小字；列表项点击 stopPropagation 只开 SessionConversationDrawer（不触发卡片放大）
+    → 点击卡片 toggleExpand 放大（同一时刻只放大一张，同键再点收起、异键切换）：
+      放大卡 .expanded 横向占满整行（flex:1 0 100% + order:-1），.matter-grid.has-expanded 开启换行，其余卡片移到下面一排，卡内收起态任务列表替换为全量任务详情
+      （待拍板优先 → 执行中 → 其余按 time.updated 倒序），任务项复用 session-card 结构与 openSession 行为（点击 stopPropagation）
   - 任务口径：「执行中」= usageStore.activeSessionMap 命中 running，或 无 outcome 且 time.updated 距今 < 90 秒（与 isWorkingAgent 同阈值，取并集）；
     「已完成」= outcome 有值（succeeded / failed / interrupted）
   - 卡片头部展示最近活动时间：aggregateByAgent 每组输出 lastActiveTs（组内会话 time.updated ?? time.created 的最大值），
@@ -17,8 +22,8 @@
   - 排序规则（aggregateByAgent 纯函数，可注入 now）：TOP_ADMIN 置顶 → 工作中优先（isWorkingAgent）→ 任务数降序 → 最近活跃降序 → 名字升序兜底
   - 待拍板链路（permission 请求 + 表单，仅首席技术官 TOP_ADMIN）：随 10 秒心跳拉取 client.permission.request.list() 与 client.form.list()（兼容 r?.data ?? r），
     用 allSessions 建 sessionID→agent 映射筛出属于 TOP_ADMIN 会话的待拍板项（ctoPendingList / ctoFormsList，计数 ctoPendingCount = 两者之和）；
-    CTO 卡片在 N>0 时显示橙色「待拍板 N」徽章 + warning 边框高亮（.needs-confirm），徽章点击 stopPropagation 直接开详细弹窗；
-    弹窗内待拍板任务项附橙色标识与文案：permission 项提供「批准」（decision='once'）/「拒绝」（decision='reject'）按钮调用 client.permission.reply；
+    CTO 卡片在 N>0 时显示橙色「待拍板 N」徽章 + warning 边框高亮（.needs-confirm），徽章点击 stopPropagation 直接放大该卡；
+    放大卡内待拍板任务项附橙色标识与文案：permission 项提供「批准」（decision='once'）/「拒绝」（decision='reject'）按钮调用 client.permission.reply；
     表单项显示标题与字段数，可展开填写（string 支持 options 用 el-select / number/integer 用 el-input-number / boolean 用 el-switch /
     multiselect 用 el-select multiple / external 只读；hidden 与未知类型不渲染），提交调 client.session.form.reply、取消调 client.session.form.cancel；
     每请求/表单独立 busy 防重入，成功后重新拉取待拍板列表并 ElMessage 提示；接口失败 console.warn 静默降级保留旧值不影响主列表
@@ -27,7 +32,8 @@
       运行中   ← usage store 的 activeSessionMap（session.active 现成链路）
       岗位描述 ← opencode store 的 loadBuiltinAgents（GET /api/agent 的 description）
   - 聚合纯函数 aggregateByAgent / isWorkingAgent / TOP_ADMIN 从普通 <script> 块独立导出（校验脚本可直接 import）
-  - 10 秒静默心跳 REFRESH_MS=10000（同时拉待拍板请求）+ defineExpose({ refresh }) 供 Dashboard 30 秒刷新定时器调用
+  - 动态静默心跳 refreshIntervalMs（2026-12-17 刷新分级：有运行中会话 3s / 无 10s，随 usageStore.activeSessionCount 切换，
+    同时拉待拍板请求）+ defineExpose({ refresh }) 供 Dashboard 全局刷新定时器调用
   - 接口数据只经 Vue 插值 {{ }} 渲染，禁用 v-html；深色模式 / prefers-reduced-motion 保留
 -->
 <script>
@@ -137,12 +143,66 @@ export function formatRelativeTime(ts, now = Date.now()) {
   const p = (x) => String(x).padStart(2, '0')
   return `${date.getMonth() + 1}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`
 }
+
+// ===== 上下文分档阈值（2026-12-17 岗位 tag 状态色，用户拍板绝对阈值）=====
+// 参照主流 200K 窗口的 70%/40%：≥140K 红（danger）/ ≥80K 橙（warning）/ 否则按工作中/空闲着色；
+// 小窗口模型报警偏晚、大窗口偏早，内网管理台可接受（用户已知并选择）
+export const CONTEXT_WARN_TOKENS = 80_000
+export const CONTEXT_DANGER_TOKENS = 140_000
+
+/**
+ * 会话所属项目名：location.directory 取末段非空 basename（如 …/WorkStation/AgentManangeUI → AgentManangeUI）。
+ * 无 location/directory、空串、undefined 返回 ''（模板 v-if 不渲染，兼容全局会话/旧数据）。
+ * @param {Object} s 会话对象
+ * @returns {string}
+ */
+export function projectNameOf(s) {
+  const dir = s?.location?.directory
+  if (typeof dir !== 'string' || dir.trim() === '') return ''
+  const segs = dir.split('/').filter((p) => p !== '')
+  return segs.length > 0 ? segs[segs.length - 1] : ''
+}
+
+/**
+ * 员工上下文占用（tokens）：运行中会话（isRunning 谓词，setup 注入 isSessionRunning 包装）优先，
+ * 否则取 time.updated 最大的会话；累计选中会话 tokens.input + output + reasoning；无 tokens 返回 0。
+ * 多个运行中会话时取其中 time.updated 最大者（与「最近活跃」口径一致）。
+ * 纯函数零依赖：isRunning 由调用方注入（普通 script 块禁止 import，无法直接引用 setup 内 store 判定）。
+ * @param {Array} sessions 会话数组
+ * @param {Function} isRunning (s) => boolean 运行中判定谓词
+ * @returns {number}
+ */
+export function contextTokensOf(sessions, isRunning) {
+  let runningPick = null // 运行中会话里 time.updated 最大者
+  let runningLatest = -Infinity
+  let idlePick = null // 非运行中会话里 time.updated 最大者
+  let idleLatest = -Infinity
+  for (const s of sessions || []) {
+    const u = s?.time?.updated
+    const uValid = typeof u === 'number' && Number.isFinite(u)
+    const isRun = typeof isRunning === 'function' && isRunning(s)
+    if (isRun && (!runningPick || (uValid && u > runningLatest))) {
+      runningPick = s
+      if (uValid) runningLatest = u
+    }
+    if (!isRun && uValid && u > idleLatest) {
+      idlePick = s
+      idleLatest = u
+    }
+  }
+  const pick = runningPick ?? idlePick
+  if (!pick) return 0
+  const t = pick.tokens
+  if (!t || typeof t !== 'object') return 0
+  return (t.input || 0) + (t.output || 0) + (t.reasoning || 0)
+}
 </script>
 
 <script setup>
-// 界面与数据链：rangeDays 切换重新聚合（computed），refresh() 供 Dashboard 定时器与工作台页调用；
-// 组件内另有 REFRESH_MS 10 秒静默心跳跟踪工作状态 + 待拍板请求（用户要求，与 Dashboard 30 秒全家桶刷新并存）
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+// 界面与数据链：rangeDays 切换重新聚合（computed），refresh() 供 Dashboard 全局定时器与工作台页调用；
+// 组件内另有动态静默心跳（2026-12-17 刷新分级：有运行中会话 3s / 无 10s，随 activeSessionCount 切换）跟踪工作状态 + 待拍板请求
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
@@ -160,6 +220,14 @@ const props = defineProps({
 
 const store = useOpenCodeStore()
 const usageStore = useUsageStore()
+const router = useRouter()
+
+// 跳工作台新建任务卡：置位跨页请求标志后导航，工作台 TaskBoard 挂载时消费标志自动开新建抽屉
+function goNewTaskCard() {
+  store.requestNewTaskCard()
+  router.push('/workbench')
+}
+
 
 const loading = ref(false)
 const allSessions = ref([]) // 最近会话原始列表（refresh 时拉取）
@@ -174,16 +242,46 @@ const busyPermissionIds = ref({}) // 每个权限请求独立 busy（防重复�
 const busyFormKeys = ref({}) // 每个表单独立 busy（防重复提交/取消）
 const expandedFormKeys = ref({}) // 展开状态：sessionID+formID 映射
 const formAnswers = ref({}) // 表单填写值：sessionID+formID → { 字段key: 值 }
-const detailVisible = ref(false) // 员工详细任务弹窗显隐
-const detailAgent = ref('') // 详细任务弹窗对应的员工 id
+const expandedKey = ref(null) // 当前放大的员工卡键（agent id；null = 全部收起，同一时刻只放大一张）
 
-// 聚合：aggregateByAgent 来自普通 <script> 块（双块合并同一模块作用域，setup 直接可用）
-const grouped = computed(() => aggregateByAgent(allSessions.value, rangeDays.value))
+// 聚合（未按项目筛选，供项目列表与态势统计口径）：aggregateByAgent 来自普通 <script> 块（双块合并同一模块作用域，setup 直接可用）
+const rangeGrouped = computed(() => aggregateByAgent(allSessions.value, rangeDays.value))
+
+// 项目筛选（2026-12-17）：当前时间范围内任务涉及的项目列表（去重排序），点击项目筛选所有员工卡上的任务
+const selectedProject = ref('') // '' = 全部项目
+const projectOptions = computed(() => {
+  const set = new Set()
+  for (const g of rangeGrouped.value) for (const s of g.sessions) { const p = projectNameOf(s); if (p) set.add(p) }
+  return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+
+// 按选中项目过滤所有员工卡上的任务（重算每卡任务数与失败数，无匹配任务的卡片隐藏）
+const grouped = computed(() => {
+  if (!selectedProject.value) return rangeGrouped.value
+  const out = []
+  for (const g of rangeGrouped.value) {
+    const sessions = g.sessions.filter((s) => projectNameOf(s) === selectedProject.value)
+    if (sessions.length === 0) continue
+    out.push({ ...g, sessions, count: sessions.length, failed: sessions.filter((s) => s.outcome === 'failed').length })
+  }
+  return out
+})
+
+// 项目选项随刷新变化时，选中项若已消失则回到「全部」
+watch(projectOptions, (list) => {
+  if (selectedProject.value && !list.includes(selectedProject.value)) selectedProject.value = ''
+})
 
 // 工作状态预计算：每个员工区块只判一次 isWorkingAgent，模板直接读 g.working
-// （状态灯 class / 文字徽章 type 与文案 / AvatarIcon 的 working prop 共用同一份结果，口径不漂移）
+// （岗位 tag 状态色 / AvatarIcon 的 working prop 共用同一份结果，口径不漂移）；
+// 上下文占用预计算：contextTokensOf 运行中会话优先（isRunning 注入 isSessionRunning 包装，随 tickNow/运行中计数重算），
+// 分档阈值见普通 script 块导出常量（≥140K→2 红 / ≥80K→1 橙 / 否则 0）
 const groupedWithStatus = computed(() =>
-  grouped.value.map((g) => ({ ...g, working: isWorkingAgent(g.sessions) }))
+  grouped.value.map((g) => {
+    const contextTokens = contextTokensOf(g.sessions, (s) => isSessionRunning(s))
+    const contextLevel = contextTokens >= CONTEXT_DANGER_TOKENS ? 2 : contextTokens >= CONTEXT_WARN_TOKENS ? 1 : 0
+    return { ...g, working: isWorkingAgent(g.sessions), contextTokens, contextLevel }
+  })
 )
 
 // 态势行：总数 / 运行中（全局实时数，session.active 口径）/ 完成 / 失败
@@ -228,14 +326,11 @@ function cardTaskList(g) {
   return [...running, ...done.slice(0, 4)]
 }
 
-// 详细弹窗当前员工分组（随 allSessions / rangeDays 实时刷新）
-const detailGroup = computed(() => groupedWithStatus.value.find((g) => g.agent === detailAgent.value) || null)
-
-// 详细弹窗任务列表：该员工 rangeDays 内全部会话，
-// 排序：待拍板优先（该会话有待审批请求或待填写表单）→ 执行中 → 其余按 time.updated 倒序（同层并列按 time.updated 倒序）
-const detailTasks = computed(() => {
+// 放大卡全量任务列表（原详细弹窗 detailTasks 逻辑参数化，随 allSessions / rangeDays 实时刷新）：
+// 该员工 rangeDays 内全部会话，排序：待拍板优先（该会话有待审批请求或待填写表单）→ 执行中 → 其余按 time.updated 倒序
+function fullTasksOf(g) {
   const now = tickNow.value
-  const list = [...(detailGroup.value?.sessions ?? [])]
+  const list = [...(g?.sessions ?? [])]
   list.sort((a, b) => {
     const aPending = pendingRequestsOf(a.id).length > 0 || pendingFormsOf(a.id).length > 0 ? 1 : 0
     const bPending = pendingRequestsOf(b.id).length > 0 || pendingFormsOf(b.id).length > 0 ? 1 : 0
@@ -246,7 +341,7 @@ const detailTasks = computed(() => {
     return (b.time?.updated ?? 0) - (a.time?.updated ?? 0)
   })
   return list
-})
+}
 
 // sessionID → agent 映射（空值归入「未指派」组，与 aggregateByAgent 口径一致）：用于判定待审批请求归属
 const sessionAgentMap = computed(() => {
@@ -422,8 +517,8 @@ async function cancelForm(sessionID, form) {
   }
 }
 
-// 拉取待审批权限请求（10 秒心跳一并触发）：兼容 SDK 端点形状不统一（r?.data ?? r），
-// 失败仅 console.warn 并保留旧值，静默降级不影响员工事项主列表；内部防重入避免 10 秒重入叠加
+// 拉取待审批权限请求（定时心跳一并触发）：兼容 SDK 端点形状不统一（r?.data ?? r），
+// 失败仅 console.warn 并保留旧值，静默降级不影响员工事项主列表；内部防重入避免心跳周期重入叠加
 let pendingLoading = false
 async function loadPendingPermissions() {
   if (pendingLoading) return
@@ -440,7 +535,7 @@ async function loadPendingPermissions() {
   }
 }
 
-// 拉取待填写表单（与权限请求同节奏：10 秒心跳一并触发）：
+// 拉取待填写表单（与权限请求同节奏：定时心跳一并触发）：
 // 兼容 r?.data 与裸数组；失败仅 console.warn 并保留旧值，静默降级不影响员工事项主列表；内部防重入
 let pendingFormsLoading = false
 async function loadPendingForms() {
@@ -487,8 +582,7 @@ async function refresh() {
   }
 }
 
-// ===== 内建 10 秒心跳（用户要求 10s 跟踪工作状态）=====
-const REFRESH_MS = 10000 // 用户要求 10s 跟踪工作状态
+// ===== 动态静默心跳（2026-12-17 刷新分级：有运行中会话 3s 快速跟踪 / 无 10s 常态轮询）=====
 let refreshTimer = null
 // 静默刷新：不碰 loading（不闪刷新按钮转圈）、失败只留控制台痕迹（不打扰，保留旧数据下一轮再试）；
 // 手动刷新进行中则跳过本轮，防止并发交错
@@ -497,12 +591,21 @@ async function refreshSilent() {
   try {
     await loadData()
   } catch (e) {
-    console.warn('[AgentMatters] 10 秒静默刷新失败:', e?.message ?? e)
+    console.warn('[AgentMatters] 静默刷新失败:', e?.message ?? e)
   }
 }
+// 刷新周期：activeSessionCount 与态势行「运行中」同口径（session.active 现成链路）
+const refreshIntervalMs = computed(() => (usageStore.activeSessionCount > 0 ? 3000 : 10000))
+// 唯一定时器入口：先 clearInterval 旧定时器再按新周期启动（watch 档位切换与 onMounted 启动都走这里，禁止叠加定时器）
+function restartRefreshTimer(ms = refreshIntervalMs.value) {
+  if (refreshTimer) clearInterval(refreshTimer)
+  refreshTimer = setInterval(refreshSilent, ms)
+}
+// 运行中计数抖动（0→1 / 1→0）：档位切换重设定时器，同一路径先清后启
+watch(refreshIntervalMs, (v) => restartRefreshTimer(v))
 onMounted(() => {
   refresh()
-  refreshTimer = setInterval(refreshSilent, REFRESH_MS)
+  restartRefreshTimer()
   loadPersonaNames()
 })
 onBeforeUnmount(() => {
@@ -521,10 +624,9 @@ function openSession(s) {
   msgDialog.value = true
 }
 
-// 点击卡片/待拍板徽章打开员工详细任务弹窗
-function openDetail(g) {
-  detailAgent.value = g.agent
-  detailVisible.value = true
+// 点击卡片/待拍板徽章切换放大：同键收起、异键切换（同一时刻只放大一张，对齐 GitAdminLog 交互）
+function toggleExpand(agent) {
+  expandedKey.value = expandedKey.value === agent ? null : agent
 }
 
 // 岗位匹配：session.agent 存的是 agent id，到 GET /api/agent 列表找 description 再过 matchRole
@@ -548,7 +650,7 @@ function personaNameOf(id) {
 }
 
 // 文件 agent 人格名快照预拉（员工区块中文名显示的数据源）：进卡后静默拉一次，失败不打扰
-// （服务端 agents.list.files 500 期间员工区块回退显示 id；不进 10 秒心跳循环，避免高频重试）
+// （服务端 agents.list.files 500 期间员工区块回退显示 id；不进定时心跳循环，避免高频重试）
 async function loadPersonaNames() {
   try {
     if (!store.agentFilesLoaded) await store.loadAgentFiles()
@@ -617,9 +719,15 @@ function outcomeTag(s) {
           <el-radio-button :value="7">近 7 天</el-radio-button>
         </el-radio-group>
       </div>
-      <el-button size="small" text @click="refresh" :loading="loading">
-        刷新
-      </el-button>
+      <!-- 主页新建任务卡入口：跨页跳工作台并自动开新建抽屉（与工作台卡内放置位入口互不替代） -->
+      <div class="header-actions">
+        <el-button type="primary" plain size="small" @click="goNewTaskCard">
+          ＋ 新建任务卡
+        </el-button>
+        <el-button size="small" text @click="refresh" :loading="loading">
+          刷新
+        </el-button>
+      </div>
     </div>
 
     <!-- 加载失败提示（列表清空走空态，不崩溃） -->
@@ -651,16 +759,38 @@ function outcomeTag(s) {
           <span class="stat-num" :class="{ danger: stats.failed > 0 }">{{ stats.failed }}</span>
           <span class="stat-label">失败</span>
         </div>
+        <!-- 当前任务项目列表（2026-12-17）：位于失败数量隔壁，点击项目筛选所有员工卡上的任务 -->
+        <div class="project-filter">
+          <span class="project-filter-label">当前任务项目</span>
+          <div class="project-chips">
+            <button
+              type="button"
+              class="project-chip"
+              :class="{ active: selectedProject === '' }"
+              @click="selectedProject = ''"
+            >全部</button>
+            <button
+              v-for="p in projectOptions"
+              :key="p"
+              type="button"
+              class="project-chip"
+              :class="{ active: selectedProject === p }"
+              :title="p"
+              @click="selectedProject = selectedProject === p ? '' : p"
+            >{{ p }}</button>
+          </div>
+        </div>
       </div>
 
-      <!-- 员工事项横排卡片：flex 不换行一行等分（容器横向滚动兜底），点击卡片本体打开详细任务弹窗 -->
-      <div class="matter-grid">
+      <!-- 员工事项卡片：默认一行横排等分（容器横向滚动兜底），点击卡片本体 toggleExpand 放大；
+           放大态（.has-expanded）开启换行：放大卡横向占满整行，其余卡片移到下面一排等分 -->
+      <div class="matter-grid" :class="{ 'has-expanded': !!expandedKey && groupedWithStatus.some((g) => g.agent === expandedKey) }">
         <div
           v-for="g in groupedWithStatus"
           :key="g.agent"
           class="matter-card-wrap"
-          :class="{ 'needs-confirm': g.agent === TOP_ADMIN && ctoPendingCount > 0 }"
-          @click="openDetail(g)"
+          :class="{ 'needs-confirm': g.agent === TOP_ADMIN && ctoPendingCount > 0, expanded: expandedKey === g.agent }"
+          @click="toggleExpand(g.agent)"
         >
           <div class="matter-card">
             <div class="matter-card-head">
@@ -673,11 +803,14 @@ function outcomeTag(s) {
                   <el-tag v-if="g.agent === TOP_ADMIN" size="small" type="warning">队长</el-tag>
                 </div>
                 <div class="matter-meta">
-                  <el-tag size="small" type="info">{{ roleNameOf(g.agent) }}</el-tag>
-                  <span class="status-dot" :class="g.working ? 'working' : 'idle'" :title="g.working ? '工作中' : '空闲'" />
-                  <el-tag size="small" :type="g.working ? 'success' : 'info'" class="status-tag">
-                    {{ g.working ? '工作中' : '空闲' }}
-                  </el-tag>
+                  <!-- 岗位 tag 承载全部工作状态色（2026-12-17 状态收敛）：空闲（!g.working）恒灰 info；
+                       working 下上下文 ≥140K 红 danger / ≥80K 橙 warning / 否则绿 success（橙红仅在执行任务时判断）；
+                       title 悬浮状态原因（上下文用量用 formatTokenCount 缩写，如「上下文 92K tokens」） -->
+                  <el-tag
+                    size="small"
+                    :type="!g.working ? 'info' : g.contextLevel === 2 ? 'danger' : g.contextLevel === 1 ? 'warning' : 'success'"
+                    :title="!g.working ? '空闲' : g.contextLevel > 0 ? `上下文 ${formatTokenCount(g.contextTokens)} tokens` : '工作中'"
+                  >{{ roleNameOf(g.agent) }}</el-tag>
                 </div>
                 <div class="matter-last-active">最近活动 {{ formatRelativeTime(g.lastActiveTs, tickNow) }}</div>
               </div>
@@ -686,18 +819,18 @@ function outcomeTag(s) {
                 <el-tag v-if="g.failed > 0" size="small" type="danger">失败 {{ g.failed }}</el-tag>
               </div>
             </div>
-            <!-- CTO 待拍板徽章：点击 stopPropagation 直接打开首席技术官详细任务弹窗 -->
+            <!-- CTO 待拍板徽章：点击 stopPropagation 直接放大该卡看拍板操作 -->
             <el-tag
               v-if="g.agent === TOP_ADMIN && ctoPendingCount > 0"
               size="small"
               type="warning"
               class="pending-badge"
-              @click.stop="openDetail(g)"
+              @click.stop="toggleExpand(g.agent)"
             >
               待拍板 {{ ctoPendingCount }}
             </el-tag>
-            <!-- 卡内任务列表：执行中全部 + 已完成最近 4 条（固定高度内部滚动）；点击任务项只开对话抽屉 -->
-            <div class="matter-task-list">
+            <!-- 收起态卡内任务列表：执行中全部 + 已完成最近 4 条（固定高度内部滚动）；点击任务项只开对话抽屉 -->
+            <div v-if="expandedKey !== g.agent" class="matter-task-list">
               <template v-if="cardTaskList(g).length > 0">
                 <div
                   v-for="s in cardTaskList(g)"
@@ -707,6 +840,8 @@ function outcomeTag(s) {
                   @click.stop="openSession(s)"
                 >
                   <span class="matter-task-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
+                  <!-- 项目标识：location.directory 末段 basename，空不渲染（全局会话/旧数据无目录） -->
+                  <span v-if="projectNameOf(s)" class="matter-task-project" :title="projectNameOf(s)">{{ projectNameOf(s) }}</span>
                   <el-tag
                     v-if="taskTag(s)"
                     size="small"
@@ -721,145 +856,133 @@ function outcomeTag(s) {
               </template>
               <div v-else class="matter-task-empty">暂无任务</div>
             </div>
+            <!-- 放大态全量任务详情（原详细弹窗内容搬入卡内）：全部任务按待拍板优先 → 执行中 → 其余倒序，
+                 待拍板任务带橙色标识与批准/拒绝、待填表可展开填写；点击任务项 stopPropagation 只开对话抽屉 -->
+            <div v-else class="matter-expand-body">
+              <el-empty v-if="fullTasksOf(g).length === 0" description="暂无任务" :image-size="60" />
+              <template v-else>
+                <div
+                  v-for="s in fullTasksOf(g)"
+                  :key="s.id"
+                  class="session-card detail-task"
+                  title="点击查看对话上下文"
+                  @click.stop="openSession(s)"
+                >
+                  <div class="session-header">
+                    <span class="session-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
+                    <!-- 项目标识：时间左侧 plain 小 tag，空不渲染（全局会话/旧数据无目录） -->
+                    <el-tag v-if="projectNameOf(s)" size="small" effect="plain" class="task-project-tag" :title="projectNameOf(s)">{{ projectNameOf(s) }}</el-tag>
+                    <div class="session-time">
+                      <el-icon><Clock /></el-icon>
+                      {{ formatTime(s.time?.created) }}
+                    </div>
+                  </div>
+                  <!-- 待拍板任务：permission 请求（需拍板标识 + 文案 + 批准/拒绝）+ 待填写表单（标题 + 字段数 + 展开填写/提交/取消） -->
+                  <div v-if="pendingRequestsOf(s.id).length > 0 || pendingFormsOf(s.id).length > 0" class="pending-info" @click.stop>
+                    <template v-if="pendingRequestsOf(s.id).length > 0">
+                      <el-tag size="small" type="warning">需拍板</el-tag>
+                      <div v-for="p in pendingRequestsOf(s.id)" :key="p.id || pendingText(p)" class="pending-permission">
+                        <span class="pending-text">{{ pendingText(p) }}</span>
+                        <el-button
+                          size="small"
+                          type="success"
+                          :loading="!!busyPermissionIds[p.id]"
+                          :disabled="!!busyPermissionIds[p.id]"
+                          @click.stop="replyPermission(p, 'once')"
+                        >批准</el-button>
+                        <el-button
+                          size="small"
+                          type="danger"
+                          :loading="!!busyPermissionIds[p.id]"
+                          :disabled="!!busyPermissionIds[p.id]"
+                          @click.stop="replyPermission(p, 'reject')"
+                        >拒绝</el-button>
+                      </div>
+                    </template>
+                    <template v-if="pendingFormsOf(s.id).length > 0">
+                      <div v-for="f in pendingFormsOf(s.id)" :key="f.id" class="pending-form">
+                        <div class="pending-form-head">
+                          <el-tag size="small" type="warning">待填表</el-tag>
+                          <span class="pending-text">{{ f.title || '未命名表单' }}</span>
+                          <span class="pending-form-count">{{ visibleFields(f).length }} 个字段</span>
+                          <el-button size="small" @click.stop="toggleFormExpand(f.sessionID, f)">
+                            {{ isFormExpanded(f.sessionID, f.id) ? '收起' : '填写' }}
+                          </el-button>
+                        </div>
+                        <div v-if="isFormExpanded(f.sessionID, f.id)" class="pending-form-body">
+                          <div v-for="field in visibleFields(f)" :key="field.key" class="form-field">
+                            <label class="form-field-label">
+                              {{ field.title || field.key }}<span v-if="field.required" class="form-required">*</span>
+                            </label>
+                            <el-input
+                              v-if="field.type === 'string' && !(field.options && field.options.length)"
+                              v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                              size="small"
+                            />
+                            <el-select
+                              v-else-if="field.type === 'string' && field.options && field.options.length"
+                              v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                              size="small"
+                            >
+                              <el-option v-for="opt in field.options" :key="opt.value" :label="opt.label || opt.value" :value="opt.value" />
+                            </el-select>
+                            <el-input-number
+                              v-else-if="field.type === 'number' || field.type === 'integer'"
+                              v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                            />
+                            <el-switch
+                              v-else-if="field.type === 'boolean'"
+                              v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                            />
+                            <el-select
+                              v-else-if="field.type === 'multiselect'"
+                              v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
+                              multiple
+                              size="small"
+                            >
+                              <el-option v-for="opt in field.options || []" :key="opt.value" :label="opt.label || opt.value" :value="opt.value" />
+                            </el-select>
+                            <span v-else-if="field.type === 'external'" class="form-field-external">
+                              {{ field.description || field.default || '' }}
+                            </span>
+                          </div>
+                          <div class="form-field-actions">
+                            <el-button
+                              size="small"
+                              type="primary"
+                              :loading="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                              :disabled="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                              @click.stop="submitForm(f.sessionID, f)"
+                            >提交</el-button>
+                            <el-button
+                              size="small"
+                              :loading="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                              :disabled="!!busyFormKeys[formKey(f.sessionID, f.id)]"
+                              @click.stop="cancelForm(f.sessionID, f)"
+                            >取消表单</el-button>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                  <div class="session-footer">
+                    <el-tag v-if="taskTag(s)" size="small" :type="taskTag(s).type" :class="{ running: taskTag(s).running }">
+                      <span v-if="taskTag(s).running" class="task-dot" />
+                      {{ taskTag(s).text }}
+                    </el-tag>
+                    <el-tag v-if="modelName(s.model)" size="small">{{ modelName(s.model) }}</el-tag>
+                    <span v-if="tokenSummary(s)" class="session-tokens">{{ tokenSummary(s) }}</span>
+                    <span v-if="typeof s.cost === 'number' && s.cost > 0" class="session-cost">
+                      ${{ s.cost.toFixed(4) }}
+                    </span>
+                  </div>
+                </div>
+              </template>
+            </div>
           </div>
         </div>
       </div>
     </template>
-
-    <!-- 员工详细任务弹窗（点击卡片打开）：标题 = 中文名 + 岗位 tag + 工作状态；
-         内容 = 该员工全部任务（待拍板优先 → 执行中 → 其余按 time.updated 倒序），待拍板任务带橙色「需拍板」标识 -->
-    <el-dialog v-model="detailVisible" width="640px" append-to-body>
-      <template #title>
-        <div class="detail-title">
-          <span class="detail-name" :title="detailAgent">{{ personaNameOf(detailAgent) || detailAgent }}</span>
-          <el-tag size="small" type="info">{{ roleNameOf(detailAgent) }}</el-tag>
-          <span class="status-dot" :class="detailGroup?.working ? 'working' : 'idle'" />
-          <el-tag size="small" :type="detailGroup?.working ? 'success' : 'info'">
-            {{ detailGroup?.working ? '工作中' : '空闲' }}
-          </el-tag>
-        </div>
-      </template>
-      <div class="detail-body">
-        <el-empty v-if="detailTasks.length === 0" description="暂无任务" :image-size="60" />
-        <template v-else>
-          <div
-            v-for="s in detailTasks"
-            :key="s.id"
-            class="session-card detail-task"
-            title="点击查看对话上下文"
-            @click.stop="openSession(s)"
-          >
-            <div class="session-header">
-              <span class="session-title" :title="s.title">{{ s.title || '（无标题会话）' }}</span>
-              <div class="session-time">
-                <el-icon><Clock /></el-icon>
-                {{ formatTime(s.time?.created) }}
-              </div>
-            </div>
-            <!-- 待拍板任务：permission 请求（需拍板标识 + 文案 + 批准/拒绝）+ 待填写表单（标题 + 字段数 + 展开填写/提交/取消） -->
-            <div v-if="pendingRequestsOf(s.id).length > 0 || pendingFormsOf(s.id).length > 0" class="pending-info" @click.stop>
-              <template v-if="pendingRequestsOf(s.id).length > 0">
-                <el-tag size="small" type="warning">需拍板</el-tag>
-                <div v-for="p in pendingRequestsOf(s.id)" :key="p.id || pendingText(p)" class="pending-permission">
-                  <span class="pending-text">{{ pendingText(p) }}</span>
-                  <el-button
-                    size="small"
-                    type="success"
-                    :loading="!!busyPermissionIds[p.id]"
-                    :disabled="!!busyPermissionIds[p.id]"
-                    @click.stop="replyPermission(p, 'once')"
-                  >批准</el-button>
-                  <el-button
-                    size="small"
-                    type="danger"
-                    :loading="!!busyPermissionIds[p.id]"
-                    :disabled="!!busyPermissionIds[p.id]"
-                    @click.stop="replyPermission(p, 'reject')"
-                  >拒绝</el-button>
-                </div>
-              </template>
-              <template v-if="pendingFormsOf(s.id).length > 0">
-                <div v-for="f in pendingFormsOf(s.id)" :key="f.id" class="pending-form">
-                  <div class="pending-form-head">
-                    <el-tag size="small" type="warning">待填表</el-tag>
-                    <span class="pending-text">{{ f.title || '未命名表单' }}</span>
-                    <span class="pending-form-count">{{ visibleFields(f).length }} 个字段</span>
-                    <el-button size="small" @click.stop="toggleFormExpand(f.sessionID, f)">
-                      {{ isFormExpanded(f.sessionID, f.id) ? '收起' : '填写' }}
-                    </el-button>
-                  </div>
-                  <div v-if="isFormExpanded(f.sessionID, f.id)" class="pending-form-body">
-                    <div v-for="field in visibleFields(f)" :key="field.key" class="form-field">
-                      <label class="form-field-label">
-                        {{ field.title || field.key }}<span v-if="field.required" class="form-required">*</span>
-                      </label>
-                      <el-input
-                        v-if="field.type === 'string' && !(field.options && field.options.length)"
-                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
-                        size="small"
-                      />
-                      <el-select
-                        v-else-if="field.type === 'string' && field.options && field.options.length"
-                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
-                        size="small"
-                      >
-                        <el-option v-for="opt in field.options" :key="opt.value" :label="opt.label || opt.value" :value="opt.value" />
-                      </el-select>
-                      <el-input-number
-                        v-else-if="field.type === 'number' || field.type === 'integer'"
-                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
-                        size="small"
-                      />
-                      <el-switch
-                        v-else-if="field.type === 'boolean'"
-                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
-                      />
-                      <el-select
-                        v-else-if="field.type === 'multiselect'"
-                        v-model="formAnswers[formKey(f.sessionID, f.id)][field.key]"
-                        multiple
-                        size="small"
-                      >
-                        <el-option v-for="opt in field.options || []" :key="opt.value" :label="opt.label || opt.value" :value="opt.value" />
-                      </el-select>
-                      <span v-else-if="field.type === 'external'" class="form-field-external">
-                        {{ field.description || field.default || '' }}
-                      </span>
-                    </div>
-                    <div class="form-field-actions">
-                      <el-button
-                        size="small"
-                        type="primary"
-                        :loading="!!busyFormKeys[formKey(f.sessionID, f.id)]"
-                        :disabled="!!busyFormKeys[formKey(f.sessionID, f.id)]"
-                        @click.stop="submitForm(f.sessionID, f)"
-                      >提交</el-button>
-                      <el-button
-                        size="small"
-                        :loading="!!busyFormKeys[formKey(f.sessionID, f.id)]"
-                        :disabled="!!busyFormKeys[formKey(f.sessionID, f.id)]"
-                        @click.stop="cancelForm(f.sessionID, f)"
-                      >取消表单</el-button>
-                    </div>
-                  </div>
-                </div>
-              </template>
-            </div>
-            <div class="session-footer">
-              <el-tag v-if="taskTag(s)" size="small" :type="taskTag(s).type" :class="{ running: taskTag(s).running }">
-                <span v-if="taskTag(s).running" class="task-dot" />
-                {{ taskTag(s).text }}
-              </el-tag>
-              <el-tag v-if="modelName(s.model)" size="small">{{ modelName(s.model) }}</el-tag>
-              <span v-if="tokenSummary(s)" class="session-tokens">{{ tokenSummary(s) }}</span>
-              <span v-if="typeof s.cost === 'number' && s.cost > 0" class="session-cost">
-                ${{ s.cost.toFixed(4) }}
-              </span>
-            </div>
-          </div>
-        </template>
-      </div>
-    </el-dialog>
 
     <!-- 会话详情抽屉（工作台已验证组件：markdown+mermaid 渲染、10 秒自动刷新、续聊输入、可点选项）。
          leaderName/leaderAgentId 不传：事项会话对象无队长映射，Drawer 内 alignSessionAgent 拿到空串直接跳过，
@@ -894,6 +1017,16 @@ function outcomeTag(s) {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+/* 头部右侧操作区：新建任务卡 + 刷新并排（新建为主操作，刷新保持次级 text 态） */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* element-plus 相邻按钮自带 margin-left，与 flex gap 叠加会变 24px，归零由 gap 统一控制 */
+.header-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .briefing-title {
   font-size: 15px;
@@ -942,6 +1075,53 @@ function outcomeTag(s) {
   margin-top: 2px;
 }
 
+/* 当前任务项目列表：态势行内、失败数量隔壁，自动靠右铺开 */
+.project-filter {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.project-filter-label {
+  font-size: 12px;
+  color: #9ca3af;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.project-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.project-chip {
+  height: 22px;
+  line-height: 20px;
+  padding: 0 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 11px;
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+.project-chip:hover {
+  border-color: #3b82f6;
+  color: #2563eb;
+}
+.project-chip.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
 /* 员工事项卡片：一行横排不换行，每卡 flex:1 1 0 等分 + min-width 兜底，容器横向滚动（2026-12-17 改版） */
 .matter-grid {
   display: flex;
@@ -952,7 +1132,7 @@ function outcomeTag(s) {
   scrollbar-width: thin;
   scrollbar-color: #c7cdd6 transparent;
 }
-/* 卡片包裹层：flex 等分宽度 + 最小宽度；点击卡片本体打开详细任务弹窗 */
+/* 卡片包裹层：flex 等分宽度 + 最小宽度；点击卡片本体 toggleExpand 放大（对齐 GitAdminLog 交互） */
 .matter-card-wrap {
   position: relative;
   flex: 1 1 0;
@@ -960,6 +1140,22 @@ function outcomeTag(s) {
   max-width: 100%;
   outline: none;
   cursor: pointer;
+}
+/* 放大态：开启换行，其余卡片移到放大卡下方一排等分（2026-12-17 用户要求横向扩展） */
+.matter-grid.has-expanded {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+/* 放大卡：占满整行（横向扩展）+ order:-1 置顶到第一排，蓝色高亮边框呼应 hover；
+   写在 hover 之后保证放大边框不被 hover 覆盖（与 needs-confirm 的覆盖顺序同理，needs-confirm 仍最高优先） */
+.matter-card-wrap.expanded {
+  order: -1;
+  flex: 1 0 100%;
+  max-width: 100%;
+}
+.matter-card-wrap.expanded .matter-card {
+  border-color: #3b82f6;
+  box-shadow: 0 4px 14px rgba(59, 130, 246, 0.2);
 }
 .matter-card {
   display: flex;
@@ -1027,9 +1223,6 @@ function outcomeTag(s) {
   color: #9ca3af;
   white-space: nowrap;
 }
-.status-tag {
-  flex-shrink: 0;
-}
 
 /* CTO 待拍板徽章（卡片内独立一行） */
 .pending-badge {
@@ -1068,6 +1261,16 @@ function outcomeTag(s) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 收起态任务项项目标识小字（标题行尾）：11px 灰、不压缩、超长省略号（2026-12-17 项目标识） */
+.matter-task-project {
+  flex-shrink: 0;
+  max-width: 88px;
+  font-size: 11px;
+  color: #9ca3af;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .matter-task-tag {
   flex-shrink: 0;
 }
@@ -1079,7 +1282,7 @@ function outcomeTag(s) {
   font-size: 12px;
   color: #9ca3af;
 }
-/* 执行中 tag 内的呼吸点（沿用 status-dot working 的 dot-pulse 呼吸动画思路） */
+/* 执行中 tag 内的呼吸点（dot-pulse 呼吸动画，状态灯删除后动画只服务任务呼吸点） */
 .task-dot {
   display: inline-block;
   width: 6px;
@@ -1089,21 +1292,6 @@ function outcomeTag(s) {
   background: #2563eb;
   vertical-align: middle;
   animation: dot-pulse 2s infinite;
-}
-
-/* 状态灯：working=绿点呼吸（工作中）/ idle=灰点（空闲），12px */
-.status-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.status-dot.working {
-  background: #16a34a;
-  animation: dot-pulse 2s infinite;
-}
-.status-dot.idle {
-  background: #9ca3af;
 }
 @keyframes dot-pulse {
   0%,
@@ -1118,30 +1306,18 @@ function outcomeTag(s) {
 }
 /* 系统开了「减少动态效果」时关掉呼吸动画（与 AvatarIcon 同一无障碍约束） */
 @media (prefers-reduced-motion: reduce) {
-  .status-dot.working {
-    animation: none;
-  }
   .task-dot {
     animation: none;
   }
 }
 
-/* 详细任务弹窗（点击卡片打开） */
-.detail-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.detail-name {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2937;
-}
-.detail-body {
+/* 放大态全量任务详情区（原详细弹窗内容搬入卡内）：列布局 + 卡内限高滚动（弹窗时代的 60vh 改为固定卡内高度，
+   避免放大卡把横排一行的其余卡撑得过高） */
+.matter-expand-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 60vh;
+  gap: 6px;
+  max-height: 420px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: #c7cdd6 transparent;
@@ -1257,6 +1433,11 @@ function outcomeTag(s) {
   color: #9ca3af;
   flex-shrink: 0;
 }
+/* 放大态任务项项目标识 tag（session-header 时间前）：plain 灰、不压缩（2026-12-17 项目标识） */
+.task-project-tag {
+  flex-shrink: 0;
+  max-width: 160px;
+}
 .session-footer {
   display: flex;
   align-items: center;
@@ -1269,6 +1450,30 @@ function outcomeTag(s) {
   font-size: 12px;
   color: #9ca3af;
   font-family: 'SF Mono', Monaco, monospace;
+}
+
+/* 2026-12-17 放大态任务列表按比例缩小（弹窗尺寸 → 卡内紧凑尺寸）：
+   覆盖通用 .session-card 的大尺寸，整体缩小约 30%，与收起态紧凑列表（字号 12px、圆角 6px）靠近 */
+.session-card.detail-task {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.session-card.detail-task:hover {
+  transform: translateX(2px);
+}
+.detail-task .session-header {
+  /* 间距 6px：项目标识 tag 与时间间距控制在 6px 内（2026-12-17 项目标识） */
+  gap: 6px;
+}
+.detail-task .session-title {
+  font-size: 12px;
+}
+.detail-task .session-time {
+  font-size: 11px;
+}
+.detail-task .session-footer {
+  gap: 6px;
+  padding-top: 4px;
 }
 
 /* 深色模式（与 SessionTimeline 同思路） */
@@ -1290,6 +1495,16 @@ function outcomeTag(s) {
   .stat-num {
     color: #e5e7eb;
   }
+  .project-chip {
+    background: #111827;
+    border-color: #374151;
+    color: #e5e7eb;
+  }
+  .project-chip.active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #fff;
+  }
   .matter-card {
     background: #111827;
     border-color: #374151;
@@ -1305,7 +1520,7 @@ function outcomeTag(s) {
   }
   .matter-grid,
   .matter-task-list,
-  .detail-body {
+  .matter-expand-body {
     scrollbar-color: #4b5563 transparent;
   }
   .agent-name {
@@ -1316,9 +1531,6 @@ function outcomeTag(s) {
     border-color: #374151;
   }
   .session-title {
-    color: #e5e7eb;
-  }
-  .detail-name {
     color: #e5e7eb;
   }
   .pending-text {

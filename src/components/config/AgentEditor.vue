@@ -17,27 +17,47 @@
       </el-empty>
 
       <div v-else class="board-wrap">
+        <!-- 文件清单加载失败告警（2026-12-16 双腿容错）：agents.list.files RPC 500 不再让整面卡片墙空白，
+             告警条给出重试入口；内置卡片不受影响照常渲染，修复后点重试恢复文件卡 -->
+        <el-alert v-if="filesLoadError" type="warning" :closable="false" class="files-error-alert">
+          <div class="files-error-line">
+            <span>文件 Agent 清单加载失败：服务端 RPC 异常（agents.list.files 500）。内置 Agent 不受影响；修复后点右侧重试</span>
+            <el-button size="small" text type="primary" @click="retryLoadFiles">重试</el-button>
+          </div>
+        </el-alert>
+
         <!-- 工位卡片墙（mergeAgentView 合并文件事实 agents.list.files 与运行时视图 GET /api/agent）；
-             未设岗 agent 默认隐藏（底部按钮展开）；点击卡片打开右侧抽屉查看/编辑；
-             文件 agent 的快捷动作 hover 显现，内置 agent 标「内置」角标且不渲染动作区 -->
+             2026-12-16 第三轮返工恢复大卡形态：52px 头像 + 描述 + 标签行 + hover 快捷动作；
+             第二轮新增的功能修复全部保留（runtimeMissing 警示徽章完整文案、visibleCards 拒载放行、
+             mergeAgentView 三级取值链）；未设岗 agent 默认隐藏（底部按钮展开）；
+             整卡可拖出（text/agent-name 契约不变）、点击开抽屉查看/编辑（卡上编辑按钮同入口）；
+             avatar-hover-host：头像悬停动画的宿主标记（AvatarIcon 内 :global 选择器按它触发） -->
         <div class="board-grid">
           <div
             v-for="row in visibleCards"
             :key="row.id"
-            class="agent-card"
+            class="agent-card avatar-hover-host"
             :class="{ 'is-builtin': row.source === 'builtin', 'is-selected': selected && selected.id === row.id }"
             draggable="true"
+            :title="row.isFile && row.runtimeMissing ? `${row.id}：服务端未加载，检查 frontmatter` : row.id"
             @click="openDetail(row)"
             @dragstart="onCardDragStart($event, row.id)"
           >
-            <!-- 角标：内置（服务端提供）/ 最高管理员（lizhengkai_skill，判定复用 crownVisible） -->
-            <span v-if="row.source === 'builtin'" class="corner-badge">内置</span>
-            <span v-else-if="crownVisible(row.id)" class="corner-badge crown">👑 最高管理员</span>
+            <!-- 角标：内置（服务端提供，禁用编辑/克隆/删除）/ 最高管理员（lizhengkai_skill，判定复用 crownVisible） -->
+            <span v-if="row.source === 'builtin'" class="corner-badge" title="内置：服务端提供，不可编辑/克隆/删除">内置</span>
+            <span v-else-if="crownVisible(row.id)" class="corner-badge crown" title="最高管理员">👑 最高管理员</span>
 
             <div class="card-top">
               <AvatarIcon :role-key="roleKeyOf(row)" :agent-name="row.id" :size="52" />
-              <div class="card-name-line">
-                <span class="card-name">{{ row.id }}</span>
+              <div class="card-name-line" :class="{ 'is-two-line': row.personaName }">
+                <!-- 中文名主显示（2026-12-16）：有人格名时中文人大字、agent id 降级为灰小字副行；
+                     无人格名（explore/general/lizhengkai_skill 等内置）照旧只显示 id。
+                     拖拽/操作契约仍用 row.id（onCardDragStart / cloneAgent / confirmRemoveAgent），不传中文名 -->
+                <template v-if="row.personaName">
+                  <span class="card-name is-persona">{{ row.personaName }}</span>
+                  <span class="card-sub-id" :title="row.id">{{ row.id }}</span>
+                </template>
+                <span v-else class="card-name">{{ row.id }}</span>
                 <el-tag v-if="row.hidden" size="small" type="info">隐藏</el-tag>
               </div>
             </div>
@@ -46,18 +66,17 @@
               <el-tag size="small" :type="row.source === 'builtin' ? 'warning' : 'success'">{{ row.mode || '未加载' }}</el-tag>
               <el-tag size="small" effect="plain">{{ roleNameOf(row) }}</el-tag>
               <el-tag v-if="row.model" size="small" type="info">{{ row.model }}</el-tag>
+              <!-- 拒载警示：文件 agent 运行时视图缺失（如 frontmatter permissions 含非法 action 被服务端拒载）；
+                   此类卡片不被「未设岗折叠」隐藏（visibleCards 放行），保证故障可见而非静默消失 -->
+              <el-tag v-if="row.isFile && row.runtimeMissing" size="small" type="warning">服务端未加载，检查 frontmatter</el-tag>
             </div>
 
             <div class="card-desc" :title="row.description || ''">{{ row.description || '（无描述）' }}</div>
 
-            <!-- 启停开关降级说明：实测 frontmatter enabled 字段不被 OpenCode 认账（2026-12-15 写入
-                 enabled:false 后 GET /api/agent 照常收录、hidden 仍 false、无任何禁用标记，
-                 enabled 仅透传进 request.body），按设计文档 5.2 砍掉开关、降级为只读运行态展示 -->
-            <div class="card-runtime">运行态：{{ runtimeLabel(row) }}</div>
-
-            <!-- 快捷动作：hover 显现；仅文件 agent（source=file）渲染，内置 agent 禁用编辑/克隆/删除 -->
+            <!-- 快捷动作：hover 显现；仅文件 agent（source=file）渲染，内置 agent 禁用编辑/克隆/删除。
+                 编辑与点击开抽屉同入口（openDetail 内 emit edit 契约信号），无需独立 onEdit -->
             <div v-if="row.source === 'file'" class="card-actions">
-              <el-button size="small" text type="primary" @click.stop="onEdit(row)">编辑</el-button>
+              <el-button size="small" text type="primary" @click.stop="openDetail(row)">编辑</el-button>
               <el-button size="small" text @click.stop="cloneAgent(row.id)">克隆</el-button>
               <el-button size="small" text type="danger" @click.stop="confirmRemoveAgent(row)">删除</el-button>
             </div>
@@ -82,7 +101,12 @@
           <AvatarIcon :role-key="roleKeyOf(selected)" :agent-name="selected.id" :size="56" />
           <div class="drawer-head-info">
             <div class="drawer-title-line">
-              <span class="drawer-title">{{ selected.id }}</span>
+              <!-- 中文名主显示（2026-12-16，与卡片墙同规则）：有人格名中文人大字 + id 灰小字副行，无人格名只显示 id -->
+              <template v-if="selected.personaName">
+                <span class="drawer-title is-persona">{{ selected.personaName }}</span>
+                <span class="drawer-sub-id" :title="selected.id">{{ selected.id }}</span>
+              </template>
+              <span v-else class="drawer-title">{{ selected.id }}</span>
               <span v-if="selected.source === 'builtin'" class="corner-badge">内置</span>
               <span v-else-if="crownVisible(selected.id)" class="corner-badge crown">👑 最高管理员</span>
             </div>
@@ -91,6 +115,8 @@
               <el-tag size="small" effect="plain">{{ roleNameOf(selected) }}</el-tag>
               <el-tag v-if="selected.model" size="small" type="info">{{ selected.model }}</el-tag>
               <el-tag v-if="selected.hidden" size="small" type="info">隐藏</el-tag>
+              <!-- 拒载警示与卡片墙同口径：运行时视图缺失时提示检查 frontmatter -->
+              <el-tag v-if="selected.isFile && selected.runtimeMissing" size="small" type="warning">服务端未加载，检查 frontmatter</el-tag>
             </div>
           </div>
         </div>
@@ -103,6 +129,8 @@
           <el-descriptions :column="1" border>
             <el-descriptions-item label="名称">{{ selected.name }}</el-descriptions-item>
             <el-descriptions-item label="模式">{{ selected.mode }}</el-descriptions-item>
+            <!-- 紧凑卡不再展示 model（2026-12-16），信息收进抽屉保证不丢 -->
+            <el-descriptions-item label="model">{{ selected.model || '（默认模型）' }}</el-descriptions-item>
             <el-descriptions-item label="描述">{{ selected.description || '（无描述）' }}</el-descriptions-item>
           </el-descriptions>
           <el-alert
@@ -118,6 +146,13 @@
 
         <!-- 文件 agent：结构化 frontmatter 编辑（含岗位选择）+ permissions 表格 + 正文 -->
         <template v-else>
+          <!-- 人格特征只读展示：来自正文「## 人格特征」小节（store 快照 extractPersona 解析透传），
+               仅展示不提供编辑入口（改人格请直接改正文）；persona 为空不渲染本块 -->
+          <div v-if="selected.persona" class="persona-section">
+            <div class="persona-title">{{ selected.personaName ? `人格特征：${selected.personaName}` : '人格特征' }}</div>
+            <div class="persona-text">{{ selected.persona }}</div>
+          </div>
+
           <el-alert
             v-if="fileParseFailed"
             type="warning"
@@ -161,7 +196,22 @@
               />
             </el-form-item>
             <el-form-item label="model">
-              <el-input v-model="editForm.model" :disabled="editUnsupported('model')" placeholder="如 llmproxy/auto（留空用默认模型）" style="width: 320px" />
+              <!-- model 改下拉可选（2026-12-18）：候选来自服务运行时模型列表，与 AgentWizard 同一模式；
+                   allow-create 保留手填能力，清单外模型标识仍可直接输入 -->
+              <el-select
+                v-model="editForm.model"
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                :disabled="editUnsupported('model')"
+                :loading="modelLoading"
+                placeholder="选择或直接输入，如 llmproxy/auto（留空用默认模型）"
+                style="width: 100%"
+              >
+                <el-option v-for="opt in modelOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+              </el-select>
+              <div class="muted">候选来自服务运行时模型列表，可直接输入清单外的模型标识</div>
             </el-form-item>
             <el-form-item label="permissions">
               <div v-if="editUnsupported('permissions')" class="muted">
@@ -179,6 +229,9 @@
           <div class="editor-actions">
             <el-button type="primary" :loading="saving" @click="saveAgentFile">保存 Agent</el-button>
             <el-button @click="reloadSelected">放弃修改</el-button>
+            <!-- 克隆/删除入口（2026-12-16 紧凑化从卡上快捷动作收编进抽屉，功能不丢） -->
+            <el-button @click="cloneAgent(selected.id)">克隆</el-button>
+            <el-button type="danger" @click="confirmRemoveAgent(selected)">删除</el-button>
             <span class="hint">保存写入 agents/目录下同名 .md 文件，服务端热加载后生效</span>
           </div>
         </template>
@@ -194,31 +247,61 @@
 <script>
 // ===== 卡片墙数据纯函数（零依赖，从非 setup 块导出：校验脚本把本块源码写入临时 mjs 直接 import，
 // 因此本块禁止 import 任何模块，置顶判定在此自包含实现）=====
-// mergeAgentView(fileAgents, builtinAgents)：文件事实（agents.list.files 的 [{ name, path }]）
+// mergeAgentView(fileAgents, builtinAgents, fileDetails, fallbackNames)：文件事实（agents.list.files 的 [{ name, path }]）
 // 与运行时视图（GET /api/agent 的 [{ id, name, mode, description, model?, hidden, permissions }]）合并：
 // - 同名（文件 name === 运行时 id）只保留一行且 source 标 'file'（文件事实优先：可编辑/克隆/删除）
 // - 仅运行时视图有的标 'builtin'（服务端内置，禁用三个快捷动作）
 // - 仅文件列表有的（内置加载失败/热加载延迟）兜底标 'file'，展示字段置空、带 path
+// - 第三参数 fileDetails 可选（Map<name, { description, mode, model }> 或同构对象数组）：
+//   文件 agent 被服务端拒载（如 frontmatter permissions 含非法 action）时运行时行缺失、
+//   description 置空会让岗位识别失效、卡片被「未设岗折叠」静默隐藏（2026-12-16 实测缺陷）；
+//   展示字段按「运行时值优先，缺失（undefined/null/空串）回退文件解析值，再兜底空串」取值
+// - 行带 runtimeMissing 标记（isFile 行且运行时视图无同名 id），卡片墙据此显示警示徽章、
+//   且此类卡片不被「未设岗折叠」隐藏，保证拒载故障可见而非静默消失
+// - 行补 personaName / persona（2026-12-16）：文件行取 fileDetails 里 extractPersona 的解析结果
+//   （运行时视图 GET /api/agent 无人格字段，故不从 rt 取），builtin 行置空串，两种来源行形状一致；
+//   卡片墙按 personaName 渲染人格名小标签，详情抽屉按 persona 渲染「人格特征」只读块（空值不渲染）
+//   personaName 追加写死兜底（2026-12-17）：fd 解析缺失（RPC 异常/文件拒载）时取第四参 fallbackNames[id]，
+//   动态解析结果优先不覆盖；第四参可选，缺省按空表兜底——纯函数块禁止 import，兜底表由 setup 调用处传入
 // - lizhengkai_skill（最高管理员）恒排首位
 const TOP_AGENT_ID = 'lizhengkai_skill'
 
-export function mergeAgentView(fileAgents, builtinAgents) {
+// 展示字段取值链：a 非空（非 undefined/null/空串）取 a，否则取 b（可能仍为空，调用方兜底空串）
+function pickFallback(a, b) {
+  if (a !== undefined && a !== null && a !== '') return a
+  return b !== undefined && b !== null && b !== '' ? b : ''
+}
+
+export function mergeAgentView(fileAgents, builtinAgents, fileDetails, fallbackNames) {
   const files = Array.isArray(fileAgents) ? fileAgents : []
   const builtins = Array.isArray(builtinAgents) ? builtinAgents : []
+  // fileDetails 归一化：Map 直接用，同构对象数组（元素带 name）转 Map，其余忽略
+  let detailsById = null
+  if (fileDetails instanceof Map) {
+    detailsById = fileDetails
+  } else if (Array.isArray(fileDetails)) {
+    detailsById = new Map(fileDetails.filter((d) => d && d.name).map((d) => [d.name, d]))
+  }
+  const detailOf = (name) => (detailsById ? detailsById.get(name) : undefined)
   const runtimeById = new Map(builtins.map((a) => [a.id, a]))
   const rows = files.map((f) => {
     const rt = runtimeById.get(f.name)
+    const fd = detailOf(f.name)
     return {
       id: f.name,
       name: rt?.name ?? f.name,
-      mode: rt?.mode ?? '',
-      description: rt?.description ?? '',
-      model: rt?.model ?? '',
+      mode: pickFallback(rt?.mode, fd?.mode),
+      description: pickFallback(rt?.description, fd?.description),
+      model: pickFallback(rt?.model, fd?.model),
+      // 写死兜底（2026-12-17）：fd 无解析结果（RPC 异常等）时回退 FALLBACK 表，卡片仍显示中文名；动态解析优先
+      personaName: fd?.personaName || (fallbackNames && fallbackNames[f.name]) || '',
+      persona: fd?.persona || '',
       hidden: rt?.hidden ?? false,
       permissions: rt?.permissions ?? [],
       path: f.path,
       isFile: true,
-      source: 'file'
+      source: 'file',
+      runtimeMissing: !rt
     }
   })
   const seen = new Set(rows.map((r) => r.id))
@@ -230,11 +313,14 @@ export function mergeAgentView(fileAgents, builtinAgents) {
       mode: a.mode,
       description: a.description,
       model: a.model ?? '',
+      personaName: '',
+      persona: '',
       hidden: a.hidden ?? false,
       permissions: a.permissions ?? [],
       path: '',
       isFile: false,
-      source: 'builtin'
+      source: 'builtin',
+      runtimeMissing: false
     })
   }
   // 最高管理员置顶：其余保持「运行时视图优先、文件兜底补充」的既有顺序
@@ -253,10 +339,10 @@ export function mergeAgentView(fileAgents, builtinAgents) {
 // （Permission.Ruleset 形状，实测 openapi Config.AgentEncoded 支持，见 task-7-report）。
 // 卡片四动作 emit 契约：edit(name) / clone(name) / remove(name) / create——create 已由本组件消费
 // （Task 8 接入 AgentWizard 向导抽屉），edit/clone/remove 在本组件内部执行动作的同时 emit 作为契约信号。
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
-import { parseAgentFile, serializeAgentFile } from '../../utils/agentfile.js'
+import { parseAgentFile, serializeAgentFile, FALLBACK_PERSONA_NAMES } from '../../utils/agentfile.js'
 import { AGENT_ROLES, matchRole } from '../../constants/agentRoles.js'
 import AvatarIcon, { crownVisible } from '../workbench/AvatarIcon.vue'
 import PermissionRulesTable from '../tools/PermissionRulesTable.vue'
@@ -269,7 +355,7 @@ const opencodeStore = useOpenCodeStore()
 const loading = ref(false)
 const saving = ref(false)
 
-// 当前选中 agent：mergeAgentView 的行 { id, name, mode, description, model, hidden, permissions, path, isFile, source }
+// 当前选中 agent：mergeAgentView 的行 { id, name, mode, description, model, personaName, persona, hidden, permissions, path, isFile, source }
 const selected = ref(null)
 
 // 详情抽屉开关（换版 UI：卡片点击打开，替代旧右栏编辑区）
@@ -284,6 +370,34 @@ const originalText = ref('')
 // 该文件的 frontmatter 含不受支持结构（模板 alert 提示用）
 const fileParseFailed = computed(() => editForm.value.unsupportedKeys.length > 0)
 
+// ===== model 下拉选择（2026-12-18）：与 AgentWizard 同一模式 =====
+// 懒加载进行中标记（下拉 loading 态）
+const modelLoading = ref(false)
+// model 下拉候选：store.modelList（client.model.list）拼 providerID/modelID 引用格式
+const modelOptions = computed(() =>
+  opencodeStore.modelList.map((m) => ({
+    value: `${m.providerID}/${m.modelID}`,
+    label: `${m.name || m.modelID}（${m.providerID}/${m.modelID}）`
+  }))
+)
+// 编辑抽屉打开时懒加载模型列表（与 AgentWizard 一致：只在未加载且不在加载中时发起），
+// 失败仅警告不阻塞——下拉可降级为 allow-create 手填模型标识
+watch(
+  () => detailVisible.value,
+  (open) => {
+    if (!open) return
+    if (!opencodeStore.modelListLoaded && !modelLoading.value) {
+      modelLoading.value = true
+      opencodeStore
+        .loadModels()
+        .catch(() => ElMessage.warning('模型列表加载失败，可直接手填模型标识'))
+        .finally(() => {
+          modelLoading.value = false
+        })
+    }
+  }
+)
+
 // 文件 agent 名集合（克隆重名判定用）
 const fileNames = computed(() => new Set(opencodeStore.agentFiles.map((f) => f.name)))
 
@@ -293,24 +407,34 @@ const fileNames = computed(() => new Set(opencodeStore.agentFiles.map((f) => f.n
 const removedNames = ref([])
 
 // 卡片墙行：mergeAgentView 纯函数产出（同名文件优先、source 标记、最高管理员置顶），
-// 先滤掉本会话已删除的名字再合并。
+// 先滤掉本会话已删除的名字再合并；第三参传文件原文解析快照（store.agentFileDetails），
+// 服务端拒载的文件 agent 用文件 frontmatter 的 description/mode/model 兜底展示；
+// 第四参传写死人格名兜底表（2026-12-17）：RPC 异常导致解析缺失时卡片仍显示中文名。
 const agentView = computed(() =>
   mergeAgentView(
     opencodeStore.agentFiles.filter((f) => !removedNames.value.includes(f.name)),
-    opencodeStore.builtinAgents.filter((a) => !removedNames.value.includes(a.id))
+    opencodeStore.builtinAgents.filter((a) => !removedNames.value.includes(a.id)),
+    opencodeStore.agentFileDetails,
+    FALLBACK_PERSONA_NAMES
   )
 )
 
-// 未设岗折叠（2026-12-15 用户要求）：未设岗 agent 默认不展示，底部按钮展开
+// 未设岗折叠（2026-12-15 用户要求）：未设岗 agent 默认不展示，底部按钮展开；
+// 运行时缺失的文件 agent（拒载警示卡）不折叠——它正是要用户看见的故障，静默隐藏等于吞掉缺陷
 const showUnassigned = ref(false)
 
-// 卡片墙可见行：默认只展示已设岗（matchRole 命中）的 agent；展开后全部可见
+// 卡片墙可见行：默认展示「已设岗」+「运行时缺失警示」两类；展开后全部可见
 const visibleCards = computed(() =>
-  showUnassigned.value ? agentView.value : agentView.value.filter((row) => matchRole(row.description))
+  showUnassigned.value
+    ? agentView.value
+    : agentView.value.filter((row) => row.runtimeMissing || matchRole(row.description))
 )
 
-// 未设岗数量（折叠按钮文案用；已展开时按钮文案变为「收起」）
-const unassignedCount = computed(() => agentView.value.filter((row) => !matchRole(row.description)).length)
+// 未设岗数量（折叠按钮文案用；已展开时按钮文案变为「收起」）；
+// 运行时缺失警示卡常驻展示、不归入未设岗计数，避免按钮数字与实际折叠数不符
+const unassignedCount = computed(() =>
+  agentView.value.filter((row) => !row.runtimeMissing && !matchRole(row.description)).length
+)
 
 // 岗位徽章：description 命中内置岗位名返回岗位，未命中回退「未设岗」
 function roleKeyOf(row) {
@@ -328,25 +452,39 @@ function roleNameOf(row) {
   return matchRole(row.description)?.name ?? '未设岗'
 }
 
-// 只读运行态文案（启停开关降级后的展示位）：
+// 启停开关降级说明（2026-12-15 实测结论留痕，2026-12-16 紧凑化后卡上运行态文案一并收进抽屉）：
 // 实测 frontmatter enabled 字段不被 OpenCode 认账（写入 enabled:false 后 GET /api/agent 照常收录、
-// 无禁用标记，enabled 仅透传进 request.body），按设计文档 5.2 砍掉 el-switch，降级为本只读展示。
-function runtimeLabel(row) {
-  const base = row.source === 'builtin' ? '服务端内置定义' : '文件定义，热加载生效'
-  return row.hidden ? `${base} · 已隐藏` : base
-}
+// hidden 仍 false、无任何禁用标记，enabled 仅透传进 request.body），按设计文档 5.2 砍掉 el-switch 开关、
+// 降级为只读展示——hidden 状态由卡片「隐藏」徽章与抽屉 tags 呈现，不再单独渲染「运行态」文案行。
 
 // 结构化字段是否被禁编辑（unsupportedKeys：多行块标量/嵌套对象等降级 raw 的键）
 function editUnsupported(key) {
   return editForm.value.unsupportedKeys.includes(key)
 }
 
-// 刷新：内置列表 + 文件列表（编辑中的选中项重读原文）；清空本会话删除标记，重新对齐真实状态
+// 刷新：内置列表 + 文件列表（编辑中的选中项重读原文）；清空本会话删除标记，重新对齐真实状态。
+// 文件详情快照跟随文件清单加载后刷新（拒载兜底数据，失败静默降级、不阻塞主流程）。
+// 双腿容错（2026-12-16 线上缺陷修复）：Promise.all 一腿失败全挂——agents.list.files 因服务端
+// 插件注册表陈旧 100% 返回 500 时卡片墙整面空白（无头浏览器实测 0 张卡）；改 Promise.allSettled
+// 后两条腿互不拖累，文件腿挂了只置 filesLoadError 告警，内置腿照常渲染。
 async function refreshAll() {
   loading.value = true
   removedNames.value = []
   try {
-    await Promise.all([opencodeStore.loadBuiltinAgents(), opencodeStore.loadAgentFiles()])
+    const [builtinRes, filesRes] = await Promise.allSettled([
+      opencodeStore.loadBuiltinAgents(),
+      opencodeStore.loadAgentFiles()
+    ])
+    // 内置腿失败维持原行为：抛进 catch 走全局「加载失败」提示
+    if (builtinRes.status === 'rejected') throw builtinRes.reason
+    // 文件腿失败不再拖垮整体：置告警标记 + console.warn 留痕，卡片墙只渲染内置卡
+    if (filesRes.status === 'rejected') {
+      filesLoadError.value = true
+      console.warn('[AgentEditor] agents.list.files 加载失败（内置 Agent 不受影响）:', filesRes.reason)
+    } else {
+      filesLoadError.value = false
+    }
+    await opencodeStore.loadAgentFileDetails()
     if (selected.value) {
       const stillThere = agentView.value.find((r) => r.id === selected.value.id)
       if (stillThere) await loadIntoEditor(stillThere)
@@ -356,6 +494,21 @@ async function refreshAll() {
     ElMessage.error('加载失败: ' + e.message)
   } finally {
     loading.value = false
+  }
+}
+
+// 文件清单加载失败告警标记：驱动卡片墙顶部的告警条（内置卡不受影响照常渲染）
+const filesLoadError = ref(false)
+
+// 告警条「重试」：只重跑文件腿（清单 + 详情快照），不动内置腿；成功清标记，失败置回保持告警
+async function retryLoadFiles() {
+  try {
+    await opencodeStore.loadAgentFiles()
+    await opencodeStore.loadAgentFileDetails()
+    filesLoadError.value = false
+  } catch (e) {
+    filesLoadError.value = true
+    ElMessage.error('文件 Agent 清单加载失败: ' + e.message)
   }
 }
 
@@ -372,16 +525,12 @@ async function onSelectAgent(row) {
   await loadIntoEditor(row)
 }
 
-// 打开详情抽屉（换版 UI 统一入口：卡片点击与「编辑」快捷动作都走这里）
+// 打开详情抽屉（2026-12-16 紧凑化后卡片点击即编辑入口，替代旧卡上「编辑」按钮）：
+// emit edit(name) 契约信号保留（与 clone/remove 同模式：执行动作的同时 emit 作为契约信号）
 function openDetail(row) {
+  emit('edit', row.id)
   onSelectAgent(row)
   detailVisible.value = true
-}
-
-// 编辑快捷动作：emit edit(name) 契约信号 + 打开详情抽屉（编辑与查看同抽屉）
-function onEdit(row) {
-  emit('edit', row.id)
-  openDetail(row)
 }
 
 // 新建快捷动作：打开 AgentWizard 三步向导；emit create 保留为契约信号（照 clone/remove 模式）
@@ -487,6 +636,8 @@ async function saveAgentFile() {
     await opencodeStore.saveAgentFile(selected.value.id, text)
     ElMessage.success('Agent 已保存，服务端热加载后生效')
     await loadIntoEditor(selected.value)
+    // 落盘后同步刷新文件详情快照（保存可能修复/引入拒载，卡片墙兜底数据要保持最新）
+    await opencodeStore.loadAgentFileDetails()
   } catch (e) {
     ElMessage.error('保存失败: ' + e.message)
   } finally {
@@ -511,6 +662,8 @@ async function cloneAgent(id) {
     await opencodeStore.saveAgentFile(name, res.text)
     emit('clone', name)
     ElMessage.success(`已克隆为 ${name}，服务端热加载后生效`)
+    // 克隆落盘后同步刷新文件详情快照（新文件进快照，卡片墙可兜底展示岗位）
+    await opencodeStore.loadAgentFileDetails()
   } catch (e) {
     ElMessage.error('克隆失败: ' + e.message)
   }
@@ -557,6 +710,7 @@ async function confirmRemoveAgent(row) {
   flex-direction: column;
   gap: 12px;
 }
+/* 卡片墙（2026-12-16 第三轮返工恢复大卡）：网格排布，240px 起步均分自适应列数 */
 .board-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -584,6 +738,7 @@ async function confirmRemoveAgent(row) {
 .agent-card.is-selected {
   border-color: var(--el-color-primary);
 }
+/* 角标（大卡完整文案）：内置 / 👑 最高管理员，语义同时有 title 提示 */
 .corner-badge {
   position: absolute;
   top: 8px;
@@ -609,6 +764,12 @@ async function confirmRemoveAgent(row) {
   gap: 6px;
   min-width: 0;
 }
+/* 中文名主显示（2026-12-16）：有 personaName 时主名 + id 副字竖排；无人格名照旧单行 id */
+.card-name-line.is-two-line {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
 .card-name {
   font-weight: 600;
   font-size: 15px;
@@ -616,6 +777,21 @@ async function confirmRemoveAgent(row) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 主名形态：与原 id 主名同级大字，中文人名直接当卡面主名 */
+.card-name.is-persona {
+  font-size: 16px;
+}
+/* id 副字：灰、小号、截断（悬浮 title 已在模板绑 id 便于对照） */
+.card-sub-id {
+  font-size: 11px;
+  color: #9ca3af;
+  font-family: 'SF Mono', Monaco, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+/* 标签行：mode / 岗位 / model / 拒载警示 */
 .card-tags {
   display: flex;
   flex-wrap: wrap;
@@ -631,10 +807,7 @@ async function confirmRemoveAgent(row) {
   overflow: hidden;
   min-height: 36px;
 }
-.card-runtime {
-  font-size: 12px;
-  color: var(--el-text-color-placeholder);
-}
+/* 快捷动作：hover 显现（仅文件 agent 渲染） */
 .card-actions {
   display: flex;
   gap: 4px;
@@ -649,6 +822,16 @@ async function confirmRemoveAgent(row) {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+}
+/* 文件清单加载失败告警条：文案与重试按钮同行（点右侧重试） */
+.files-error-alert {
+  margin-bottom: 12px;
+}
+.files-error-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .list-hint {
   font-size: 12px;
@@ -676,6 +859,19 @@ async function confirmRemoveAgent(row) {
   font-size: 17px;
   font-weight: 600;
 }
+/* 中文名主显示（2026-12-16）：主名同级大字 + id 灰小字副行 */
+.drawer-title.is-persona {
+  font-size: 19px;
+}
+.drawer-sub-id {
+  font-size: 12px;
+  color: #9ca3af;
+  font-family: 'SF Mono', Monaco, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
 .drawer-tags {
   display: flex;
   flex-wrap: wrap;
@@ -700,6 +896,26 @@ async function confirmRemoveAgent(row) {
 }
 .perm-section {
   margin-top: 12px;
+}
+/* 人格特征只读展示：浅底色卡片感（Element Plus 变量取色，不引入新依赖），pre-line 保留正文换行 */
+.persona-section {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
+}
+.persona-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  margin-bottom: 6px;
+}
+.persona-text {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  white-space: pre-line;
+  word-break: break-word;
 }
 .editor-actions {
   display: flex;

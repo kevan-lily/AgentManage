@@ -6,12 +6,15 @@
 //   3. 四个卡片动作 emit：edit(name) / clone(name) / remove(name) / create
 //   4. 启停开关降级断言：实测 frontmatter enabled 字段不被 OpenCode 认账（2026-12-15，写入 enabled:false 后
 //      GET /api/agent 列表照常收录、hidden 仍 false、无任何禁用标记，enabled 仅透传进 request.body），
-//      按设计文档 5.2 裁定砍掉 el-switch、降级为只读运行态展示——故此处断言【不存在】el-switch，
-//      且模板含只读运行态文案；若未来服务端认账 enabled，再恢复开关与本断言
-//   5. 卡片展示契约：AvatarIcon 头像、岗位徽章（matchRole 未命中显示「未设岗」）、最高管理员皇冠徽章、
-//      mode/model 标签、「内置」角标（builtin 禁用编辑/克隆/删除）
+//      按设计文档 5.2 裁定砍掉 el-switch——故此处断言【不存在】el-switch，且 setup 注释保留降级结论；
+//      卡上「运行态」文案行二轮起收编进抽屉、三轮恢复大卡后也不恢复（card-runtime 反断言保留）
+//   5. 卡片展示契约（2026-12-16 三轮返工恢复大卡）：52px AvatarIcon 大头像、描述区 card-desc、
+//      岗位徽章（matchRole 未命中显示「未设岗」）、最高管理员皇冠角标（完整文案 👑 最高管理员）、
+//      mode 标签、「内置」角标（title 保语义）、model 标签回卡 + 抽屉双入口、
+//      runtimeMissing「服务端未加载，检查 frontmatter」警示徽章（二轮功能修复，不得回退）
 //   6. 行为接线：matchRole / crownVisible 复用既有导出、删除二次确认 ElMessageBox.confirm 走 removeAgentFile、
-//      克隆读原文 + '-copy' 后缀重名追加序号走 saveAgentFile、编辑打开逻辑保留（loadIntoEditor）
+//      克隆读原文 + '-copy' 后缀重名追加序号走 saveAgentFile、卡上 hover 动作三按钮（编辑走 openDetail
+//      含 emit edit 契约、克隆、删除，仅文件 agent 渲染）、抽屉底部克隆/删除第二入口保留
 //   7. matchRole 真模块行为：岗位名命中返回岗位、未命中返回 null（组件层回退「未设岗」文案）
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
@@ -159,8 +162,10 @@ if (/enabled/.test(setupSrc) && /不.*认账|认账|降级/.test(plainScript + s
 } else {
   fail('缺少 enabled 实测结论的降级说明注释（降级决策必须留痕）')
 }
-if (/运行态/.test(tplSrc)) pass('降级运行态展示：模板含只读「运行态」信息')
-else fail('模板缺少只读运行态展示文案「运行态」')
+// 卡上「运行态」文案行二轮起收编进抽屉，三轮恢复大卡后也不恢复（hidden 由「隐藏」徽章呈现、
+// enabled 降级结论保留在 setup 注释中）；此处反断言 card-runtime 区不得回潮
+if (!/card-runtime/.test(tplSrc)) pass('运行态展示收编断言：卡上 card-runtime 行不再存在（信息在抽屉与徽章）')
+else fail('卡上 card-runtime 区仍存在（运行态文案行应保持在抽屉侧）')
 
 // ---------- 6. 卡片展示契约 ----------
 if (setupSrc.includes("from '../workbench/AvatarIcon.vue'")) pass('复用 AvatarIcon 头像组件（import 路径正确）')
@@ -184,20 +189,77 @@ if (tplSrc.includes('最高管理员')) pass('lizhengkai_skill 皇冠徽章文�
 else fail('模板缺少「最高管理员」皇冠徽章')
 if (/row\.mode\b/.test(tplSrc)) pass('卡片展示 mode 标签（row.mode）')
 else fail('模板缺少 mode 标签绑定（row.mode）')
-if (/row\.model\b/.test(tplSrc)) pass('卡片展示 model 标签（row.model）')
-else fail('模板缺少 model 标签绑定（row.model）')
+// 2026-12-16 三轮返工恢复大卡：model 标签回到卡上标签行（第二轮紧凑化曾收进抽屉），
+// 抽屉侧 model 展示保留（内置 descriptions「model」行 + 文件编辑表单 editForm.model，双入口无害）
+if (/row\.model\b/.test(tplSrc) && /selected\.model/.test(tplSrc) && /editForm\.model/.test(tplSrc)) {
+  pass('model 展示：卡上标签行（row.model）+ 抽屉双入口（selected.model + editForm.model）')
+} else {
+  fail('model 展示不全（大卡标签行 row.model + 抽屉 selected.model/editForm.model）')
+}
+// 大卡形态断言（三轮返工恢复）：52px 大头像替代二轮紧凑卡的 28px
+if (/:size="52"/.test(tplSrc)) pass('大卡形态断言：卡片头像为 52px（三轮返工恢复大卡）')
+else fail('卡片未使用 52px 大头像（大卡恢复未完成）')
 if (tplSrc.includes('内置')) pass('内置 agent「内置」角标')
 else fail('模板缺少「内置」角标')
 
-// ---------- 7. 行为接线：快捷动作 / 内置禁用 / 删除确认 / 克隆 / 编辑抽屉保留 ----------
-// 内置 agent 禁用编辑/克隆/删除：动作区必须挂在 source==='file' 条件下
-const actionIdx = tplSrc.indexOf('card-actions')
-if (actionIdx === -1) {
-  fail('模板未找到快捷动作区（card-actions）')
+// ---------- 6b. 中文名主显示契约（2026-12-16 用户要求全站中文名优先） ----------
+// 卡片：有人格名时中文人大字主名（is-persona）+ agent id 灰小字副行（card-sub-id），无人格名照旧只显示 id
+if (/v-if="row\.personaName"/.test(tplSrc) && /card-name is-persona/.test(tplSrc)) {
+  pass('卡片主名：personaName 命中时渲染中文人名主名（card-name is-persona）')
 } else {
+  fail('卡片缺 personaName 主名分支（card-name is-persona）')
+}
+if (/class="card-sub-id"/.test(tplSrc) && /\{\{ row\.id \}\}/.test(tplSrc)) {
+  pass('卡片副字：agent id 降级为 card-sub-id 灰小字（{{ row.id }}）')
+} else {
+  fail('卡片缺 card-sub-id 副字（id 对照不可丢）')
+}
+// 抽屉标题同步同规则：drawer-title is-persona 主名 + drawer-sub-id 副字
+if (/v-if="selected\.personaName"/.test(tplSrc) && /drawer-title is-persona/.test(tplSrc) && /class="drawer-sub-id"/.test(tplSrc)) {
+  pass('抽屉标题：personaName 主名（drawer-title is-persona）+ id 副字（drawer-sub-id）')
+} else {
+  fail('抽屉标题缺 personaName 主名 / drawer-sub-id 副字')
+}
+// 拖拽契约不变：整卡拖出仍传 row.id（dataTransfer 与任务卡 drop 端的 text/agent-name 对齐，绝不传中文名）
+if (/onCardDragStart\(\$event,\s*row\.id\)/.test(tplSrc)) {
+  pass('拖拽契约仍为 row.id（onCardDragStart($event, row.id)，中文名不进 dataTransfer）')
+} else {
+  fail('拖拽契约变了（onCardDragStart 必须仍传 row.id）')
+}
+// store 映射 getter 存在：读 opencode.js 源码断言（agentFileDetails 键 = 文件名去 .md 后缀 = 运行时 id）
+const storeSrc = readFileSync(join(here, '../src/stores/opencode.js'), 'utf-8')
+if (/const\s+agentPersonaNameMap\s*=\s*computed/.test(storeSrc) && /agentPersonaNameMap,/.test(storeSrc)) {
+  pass('store 映射 getter：agentPersonaNameMap computed 已定义且对外导出')
+} else {
+  fail('store 缺 agentPersonaNameMap getter（定义或导出缺失）')
+}
+if (/if\s*\(d\?\.personaName\)\s*map\.set\(id,\s*d\.personaName\)/.test(storeSrc)) {
+  pass('store 映射口径：仅 personaName 非空时收录（键 = 运行时 id，内置无文件人格不入表）')
+} else {
+  fail('store 映射口径不符（须 personaName 非空才 map.set(id, d.personaName)）')
+}
+
+// ---------- 7. 行为接线：内置禁用 / 删除确认 / 克隆 / 编辑抽屉保留 ----------
+// 2026-12-16 三轮返工：卡上快捷动作区（card-actions）恢复 hover 动作（编辑/克隆/删除，仅文件 agent），
+// 抽屉底部克隆/删除保留为第二入口（双入口无害）；编辑与点击开抽屉同入口（openDetail 内 emit edit）
+const actionIdx = tplSrc.indexOf('card-actions')
+if (actionIdx !== -1) {
   const cond = tplSrc.slice(Math.max(0, actionIdx - 200), actionIdx)
-  if (/source\s*===\s*['"]file['"]/.test(cond)) pass('快捷动作仅文件 agent 渲染（内置禁用编辑/克隆/删除）')
+  const actionBlock = tplSrc.slice(actionIdx, actionIdx + 500)
+  if (/source\s*===\s*['"]file['"]/.test(cond)) pass('快捷动作区恢复且仅文件 agent 渲染（内置禁用编辑/克隆/删除）')
   else fail('快捷动作区未以 source=file 条件渲染（内置 agent 会被误开放动作）')
+  if (/openDetail\(row\)/.test(actionBlock) && /cloneAgent\(row\.id\)/.test(actionBlock) && /confirmRemoveAgent\(row\)/.test(actionBlock)) {
+    pass('卡上动作三按钮接线：编辑走 openDetail（含 emit edit 契约）+ 克隆 + 删除')
+  } else {
+    fail('卡上动作区按钮接线不全（编辑 openDetail / 克隆 cloneAgent / 删除 confirmRemoveAgent）')
+  }
+} else {
+  fail('卡上快捷动作区缺失（三轮返工要求恢复 hover 动作）')
+}
+if (/cloneAgent\(\s*selected\.id\s*\)/.test(tplSrc) && /confirmRemoveAgent\(\s*selected\s*\)/.test(tplSrc)) {
+  pass('抽屉底部操作区含克隆/删除入口（cloneAgent + confirmRemoveAgent 接线，第二入口保留）')
+} else {
+  fail('抽屉底部缺少克隆/删除入口')
 }
 for (const [ev, label] of [['edit', '编辑'], ['clone', '克隆'], ['remove', '删除']]) {
   if (new RegExp(`emit\\(['"]${ev}['"]|@click[^=]*=['"]\\s*\\w*\\(?${ev}`).test(tplSrc) || new RegExp(`emit\\(['"]${ev}['"]`).test(setupSrc)) {
@@ -252,6 +314,23 @@ if (typeof matchRole('测试工程师：负责质量保障') === 'object' && mat
 }
 if (matchRole('乱写的没有岗位') === null) pass('matchRole 未命中返回 null（组件层显示「未设岗」）')
 else fail("matchRole('乱写的没有岗位') 应返回 null")
+
+// ---------- 10. 双腿容错契约（2026-12-16 线上缺陷修复）：agents.list.files RPC 500 不拖垮内置腿 ----------
+// 缺陷：refreshAll 用 Promise.all，agents.list.files 因服务端插件注册表陈旧 100% 返回 500，
+// 一腿失败全挂、卡片墙整面空白（无头浏览器实测 0 张卡）；修复后文件腿挂了只告警，内置卡照常渲染
+if (/Promise\.allSettled\(/.test(setupSrc)) pass('容错断言：refreshAll 双腿加载走 Promise.allSettled（互不拖累）')
+else fail('refreshAll 未用 Promise.allSettled（文件腿失败会拖垮内置腿）')
+if (!/Promise\.all\(/.test(setupSrc)) pass('容错反断言：一腿失败全挂的 Promise.all 旧写法已移除')
+else fail('仍存在 Promise.all（一腿失败全挂，必须改 allSettled）')
+if (/filesLoadError/.test(setupSrc) && /filesLoadError/.test(tplSrc)) pass('容错断言：filesLoadError 标记已声明且驱动告警条渲染')
+else fail('filesLoadError 标记缺失（文件腿失败无告警入口）')
+if (/agents\.list\.files/.test(tplSrc)) pass('容错断言：告警文案点名 agents.list.files（故障 RPC 可检索）')
+else fail('告警文案未点名 agents.list.files')
+if (/retryLoadFiles/.test(setupSrc) && /@click="retryLoadFiles"/.test(tplSrc) && />重试</.test(tplSrc)) {
+  pass('容错断言：重试文字按钮接线 retryLoadFiles（重跑 loadAgentFiles + loadAgentFileDetails 并清标记）')
+} else {
+  fail('重试按钮或 retryLoadFiles 接线缺失')
+}
 
 console.log(failed ? `\n${failed} 项失败` : '\nAgentBoard 工位卡片墙全部契约断言通过')
 process.exit(failed ? 1 : 0)

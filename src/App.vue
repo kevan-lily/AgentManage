@@ -1,155 +1,75 @@
 <template>
   <div id="app">
     <el-container class="app-container">
-      <!-- 左侧文字侧边栏：图标 + 中文文字，支持折叠，折叠状态存 localStorage -->
+      <!-- 左侧导航栏：分区标签 + 全平铺菜单，SVG 图标，支持折叠（状态存 localStorage） -->
       <nav class="app-sidebar" :class="{ collapsed: sidebarCollapsed }">
-        <!-- Logo -->
-        <div class="sidebar-logo">
-          <div class="logo-mark">
-            <div class="logo-ring"></div>
-            <div class="logo-core"></div>
+        <!-- 品牌行：Logo + 标题，折叠时只留 Logo -->
+        <div class="sidebar-brand">
+          <div class="brand-mark">
+            <el-icon :size="16"><Cpu /></el-icon>
           </div>
-          <span v-if="!sidebarCollapsed" class="sidebar-logo-text">Agent 管理台</span>
+          <transition name="fade">
+            <span v-if="!sidebarCollapsed" class="brand-text">Agent 管理台</span>
+          </transition>
         </div>
 
-        <!-- 导航菜单：当前页由 default-active 高亮，点击逐项走既有 navigateTo，不新增路由 -->
-        <el-menu
-          class="sidebar-menu"
-          :default-active="menuActive"
-          :collapse="sidebarCollapsed"
-          :collapse-transition="false"
-        >
-          <!-- 仪表盘 -->
-          <el-menu-item index="dashboard" @click="navigateTo('dashboard')">
-            <el-icon><House /></el-icon>
-            <template #title>仪表盘</template>
-          </el-menu-item>
-
-          <!-- 工作台 -->
-          <el-menu-item index="workbench" @click="navigateTo('workbench')">
-            <el-icon><Promotion /></el-icon>
-            <template #title>工作台</template>
-          </el-menu-item>
-
-          <!-- 身份管理组 -->
-          <el-sub-menu index="identity" popper-class="sidebar-popper">
-            <template #title>
-              <el-icon><User /></el-icon>
-              <span>身份管理</span>
-            </template>
-            <el-menu-item index="agents-md" @click="navigateTo('agents-md')">
-              <el-icon><Avatar /></el-icon>
-              <template #title>全局指令</template>
-            </el-menu-item>
-            <el-menu-item index="profile" @click="navigateTo('profile')">
-              <el-icon><UserFilled /></el-icon>
-              <template #title>用户画像</template>
-            </el-menu-item>
-          </el-sub-menu>
-
-          <!-- 记忆管理组：父级标题点击直接跳每日笔记，子菜单仍可手动展开选长期记忆 -->
-          <el-sub-menu index="memory" popper-class="sidebar-popper">
-            <template #title>
-              <el-icon><Document /></el-icon>
-              <span class="memory-title" @click="navigateTo('memory-daily')">记忆管理</span>
-            </template>
-            <el-menu-item index="memory-long" @click="navigateTo('memory-long')">
-              <el-icon><Notebook /></el-icon>
-              <template #title>长期记忆</template>
-            </el-menu-item>
-            <el-menu-item index="memory-daily" @click="navigateTo('memory-daily')">
-              <el-icon><Calendar /></el-icon>
-              <template #title>每日笔记</template>
-            </el-menu-item>
-          </el-sub-menu>
-
-          <!-- 技能与工具组 -->
-          <el-sub-menu index="tools" popper-class="sidebar-popper">
-            <template #title>
-              <el-icon><Tools /></el-icon>
-              <span>工具管理</span>
-            </template>
-            <el-menu-item index="skills" @click="navigateTo('skills')">
-              <el-icon><MagicStick /></el-icon>
-              <template #title>Skills 技能</template>
-            </el-menu-item>
-            <el-menu-item index="scripts" @click="navigateTo('scripts')">
-              <el-icon><DocumentCopy /></el-icon>
-              <template #title>命令模板</template>
-            </el-menu-item>
-            <el-menu-item index="permissions" @click="navigateTo('permissions')">
-              <el-icon><Lock /></el-icon>
-              <template #title>权限配置</template>
-            </el-menu-item>
-          </el-sub-menu>
-
-          <!-- 配置管理组 -->
-          <el-sub-menu index="config" popper-class="sidebar-popper">
-            <template #title>
-              <el-icon><Setting /></el-icon>
-              <span>配置管理</span>
-            </template>
-            <el-menu-item index="config-basic" @click="navigateTo('config-basic')">
-              <el-icon><Operation /></el-icon>
-              <template #title>基本配置</template>
-            </el-menu-item>
-            <el-menu-item index="config-models" @click="navigateTo('config-models')">
-              <el-icon><Cpu /></el-icon>
-              <template #title>模型配置</template>
-            </el-menu-item>
-            <el-menu-item index="config-agents" @click="navigateTo('config-agents')">
-              <el-icon><Avatar /></el-icon>
-              <template #title>Agent 配置</template>
-            </el-menu-item>
-            <el-menu-item index="config-mcp" @click="navigateTo('config-mcp')">
-              <el-icon><Connection /></el-icon>
-              <template #title>MCP 管理</template>
-            </el-menu-item>
-          </el-sub-menu>
-
-          <!-- 项目 -->
-          <el-menu-item index="project" @click="navigateTo('project')">
-            <el-icon><FolderOpened /></el-icon>
-            <template #title>项目配置</template>
-          </el-menu-item>
-
-          <!-- 导入导出 -->
-          <el-menu-item index="import-export" @click="navigateTo('import-export')">
-            <el-icon><Download /></el-icon>
-            <template #title>导入导出</template>
-          </el-menu-item>
-        </el-menu>
+        <!-- 导航主体：分区顺序与既有路由一一对应，不新增路由 -->
+        <div class="sidebar-nav">
+          <template v-for="section in navSections" :key="section.key">
+            <div v-if="!sidebarCollapsed" class="nav-section-label">{{ section.label }}</div>
+            <div v-else class="nav-section-divider"></div>
+            <button
+              v-for="item in section.items"
+              :key="item.key"
+              class="nav-item"
+              :class="{ active: menuActive === item.key }"
+              @click="navigateTo(item.key)"
+              @mouseenter="showTip($event, item.title)"
+              @mouseleave="hideTip"
+            >
+              <el-icon :size="17"><component :is="item.icon" /></el-icon>
+              <span v-if="!sidebarCollapsed" class="nav-item-text">{{ item.title }}</span>
+            </button>
+          </template>
+        </div>
 
         <!-- 底部操作：连接加载 / 刷新 / 保存 / 折叠开关 -->
         <div class="sidebar-actions">
-          <div class="action-item" :class="{ loading: loading }" @click="loadData">
+          <button class="action-item" :class="{ loading: loading }" @click="loadData">
             <el-icon class="rotate" v-if="loading"><Loading /></el-icon>
-            <el-icon v-else><FolderOpened /></el-icon>
+            <el-icon v-else><Link /></el-icon>
             <span v-if="!sidebarCollapsed">连接并加载</span>
-          </div>
-          <div class="action-item" :class="{ disabled: !opencodeStore.loaded }" @click="refreshData">
+          </button>
+          <button class="action-item" :class="{ disabled: !opencodeStore.loaded }" @click="refreshData">
             <el-icon class="rotate" v-if="refreshing"><Loading /></el-icon>
             <el-icon v-else><Refresh /></el-icon>
             <span v-if="!sidebarCollapsed">刷新数据</span>
-          </div>
-          <div class="action-item save-btn" :class="{ disabled: !opencodeStore.loaded }" @click="saveAll">
-            <el-icon><DocumentChecked /></el-icon>
+          </button>
+          <button class="save-btn" :class="{ disabled: !opencodeStore.loaded }" @click="saveAll">
+            <el-icon :size="15"><DocumentChecked /></el-icon>
             <span v-if="!sidebarCollapsed">保存配置</span>
-          </div>
-          <div class="action-item collapse-btn" @click="toggleSidebar">
+          </button>
+          <button class="action-item collapse-btn" @click="toggleSidebar">
             <el-icon v-if="!sidebarCollapsed"><Fold /></el-icon>
             <el-icon v-else><Expand /></el-icon>
             <span v-if="!sidebarCollapsed">收起菜单</span>
-          </div>
+          </button>
         </div>
       </nav>
+
+      <!-- 折叠态导航气泡：fixed 定位，避免被侧边栏 overflow 裁剪 -->
+      <transition name="tip">
+        <div v-if="tip.show" class="nav-tooltip" :style="{ top: tip.top + 'px' }">{{ tip.text }}</div>
+      </transition>
 
       <!-- 主内容区 -->
       <el-container class="main-container">
         <el-header class="app-header">
           <div class="header-left">
             <div class="breadcrumb">
-              <span class="breadcrumb-icon">{{ currentPage?.icon }}</span>
+              <div class="breadcrumb-icon">
+                <el-icon :size="20"><component :is="currentPage.icon" /></el-icon>
+              </div>
               <span class="breadcrumb-title">{{ pageTitle }}</span>
             </div>
           </div>
@@ -236,11 +156,10 @@ import { useOpenCodeStore } from './stores/opencode.js'
 import { useConnectionStore } from './stores/connection'
 import { ElMessage } from 'element-plus'
 import {
-  House, User, Document, Tools, Setting,
-  FolderOpened, Download, DocumentChecked, Refresh,
-  Avatar, UserFilled, Notebook, Calendar,
-  MagicStick, DocumentCopy, Lock, Operation,
-  Cpu, Connection, Loading, Promotion, Fold, Expand
+  Odometer, Monitor, Guide, Postcard, Collection, Calendar, Search,
+  MagicStick, Tickets, Lock, SetUp, Cpu, Avatar, Connection,
+  FolderOpened, Switch, Link, Refresh, DocumentChecked, Files,
+  Loading, Fold, Expand
 } from '@element-plus/icons-vue'
 
 const router = useRouter()
@@ -293,6 +212,53 @@ const menuActive = computed(() => {
   return activeMenu.value.startsWith('project') ? 'project' : activeMenu.value
 })
 
+// ===== 导航分区数据：标签 + 全平铺菜单项，key 与既有路由一致 =====
+const navSections = [
+  { key: 'overview', label: '概览', items: [
+    { key: 'dashboard', title: '仪表盘', icon: Odometer },
+    { key: 'workbench', title: '工作台', icon: Monitor }
+  ] },
+  { key: 'identity', label: '身份', items: [
+    { key: 'agents-md', title: '全局指令', icon: Guide },
+    { key: 'profile', title: '用户画像', icon: Postcard }
+  ] },
+  { key: 'memory', label: '记忆', items: [
+    { key: 'memory-long', title: '长期记忆', icon: Collection },
+    { key: 'memory-daily', title: '每日笔记', icon: Calendar },
+    { key: 'memory-search', title: '记忆检索', icon: Search }
+  ] },
+  { key: 'tools', label: '工具', items: [
+    { key: 'skills', title: 'Skills 技能', icon: MagicStick },
+    { key: 'scripts', title: '命令模板', icon: Tickets },
+    { key: 'permissions', title: '权限配置', icon: Lock }
+  ] },
+  { key: 'config', label: '配置', items: [
+    { key: 'config-basic', title: '基本配置', icon: SetUp },
+    { key: 'config-models', title: '模型配置', icon: Cpu },
+    { key: 'config-agents', title: 'Agent 配置', icon: Avatar },
+    { key: 'config-mcp', title: 'MCP 管理', icon: Connection }
+  ] },
+  { key: 'data', label: '数据', items: [
+    { key: 'project', title: '项目配置', icon: FolderOpened },
+    { key: 'import-export', title: '导入导出', icon: Switch }
+  ] }
+]
+
+// ===== 折叠态导航气泡：fixed 定位跟随 hover 项，避免被侧边栏裁剪 =====
+const tip = reactive({ show: false, text: '', top: 0 })
+
+const showTip = (event, text) => {
+  if (!sidebarCollapsed.value) return
+  const rect = event.currentTarget.getBoundingClientRect()
+  tip.text = text
+  tip.top = rect.top + rect.height / 2
+  tip.show = true
+}
+
+const hideTip = () => {
+  tip.show = false
+}
+
 // 侧边栏折叠状态：读写 localStorage，下次进入保持上次的展开/折叠选择
 const SIDEBAR_COLLAPSED_KEY = 'amui.sidebar.collapsed'
 const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1')
@@ -302,27 +268,29 @@ const toggleSidebar = () => {
   localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed.value ? '1' : '0')
 }
 
+// 页头图标：与侧边栏共用同一套 SVG 图标（icon 为组件引用）
 const pageConfigs = {
-  'dashboard': { title: '仪表盘', icon: '🏠' },
-  'workbench': { title: '工作台', icon: '🚀' },
-  'agents-md': { title: '全局指令', icon: '📝' },
-  'profile': { title: '用户画像', icon: '👤' },
-  'memory-long': { title: '长期记忆', icon: '📚' },
-  'memory-daily': { title: '每日笔记', icon: '📅' },
-  'skills': { title: 'Skills 技能', icon: '✨' },
-  'scripts': { title: '命令模板', icon: '📜' },
-  'permissions': { title: '权限配置', icon: '🔒' },
-  'config-basic': { title: '基本配置', icon: '⚙️' },
-  'config-models': { title: '模型配置', icon: '🤖' },
-  'config-agents': { title: 'Agent 配置', icon: '🎭' },
-  'config-mcp': { title: 'MCP 管理', icon: '🔌' },
-  'project': { title: '项目配置', icon: '📁' },
-  'import-export': { title: '导入导出', icon: '💾' }
+  'dashboard': { title: '仪表盘', icon: Odometer },
+  'workbench': { title: '工作台', icon: Monitor },
+  'agents-md': { title: '全局指令', icon: Guide },
+  'profile': { title: '用户画像', icon: Postcard },
+  'memory-long': { title: '长期记忆', icon: Collection },
+  'memory-daily': { title: '每日笔记', icon: Calendar },
+  'memory-search': { title: '记忆检索', icon: Search },
+  'skills': { title: 'Skills 技能', icon: MagicStick },
+  'scripts': { title: '命令模板', icon: Tickets },
+  'permissions': { title: '权限配置', icon: Lock },
+  'config-basic': { title: '基本配置', icon: SetUp },
+  'config-models': { title: '模型配置', icon: Cpu },
+  'config-agents': { title: 'Agent 配置', icon: Avatar },
+  'config-mcp': { title: 'MCP 管理', icon: Connection },
+  'project': { title: '项目配置', icon: FolderOpened },
+  'import-export': { title: '导入导出', icon: Switch }
 }
 
 const currentPage = computed(() => {
   const key = activeMenu.value.startsWith('project/') ? 'project' : activeMenu.value
-  return pageConfigs[key] || { title: '管理中心', icon: '🤖' }
+  return pageConfigs[key] || { title: '管理中心', icon: Files }
 })
 
 const pageTitle = computed(() => currentPage.value?.title || '管理中心')
@@ -392,10 +360,11 @@ body {
   height: 100%;
 }
 
-/* ========== 左侧文字侧边栏 ========== */
+/* ========== 左侧导航栏：纯色深底 + 细边框，现代开发者工具风格 ========== */
 .app-sidebar {
-  width: 200px;
-  background: linear-gradient(180deg, #0d0d0d 0%, #1a1a2e 50%, #16213e 100%);
+  width: 208px;
+  background: #141519;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   position: relative;
@@ -409,149 +378,158 @@ body {
   width: 64px;
 }
 
-/* ========== Logo - 几何风格 ========== */
-.sidebar-logo {
+/* ========== 品牌行 ========== */
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+
+.app-sidebar.collapsed .sidebar-brand {
+  padding: 0;
+  justify-content: center;
+}
+
+/* Logo：渐变圆角方块 + 白色核心图标，去掉旋转动画 */
+.brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #409eff, #7c5cff);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  height: 48px;
-  margin: 12px 12px 8px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  white-space: nowrap;
-  flex-shrink: 0;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.35);
 }
 
-.sidebar-logo-text {
+.brand-text {
   font-size: 14px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.85);
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
 }
 
-.logo-mark {
-  position: relative;
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-}
-
-.logo-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 8px;
-  border: 2px solid transparent;
-  background: linear-gradient(135deg, #409eff, #67c23a) border-box;
-  -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: logo-spin 8s linear infinite;
-}
-
-@keyframes logo-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.logo-core {
-  position: absolute;
-  inset: 6px;
-  border-radius: 4px;
-  background: linear-gradient(135deg, #409eff, #a855f7);
-  opacity: 0.9;
-}
-
-/* ========== 菜单主体：el-menu 暗色透明覆盖 ========== */
-.sidebar-menu {
+/* ========== 导航主体 ========== */
+.sidebar-nav {
   flex: 1;
-  width: 100%;
-  border-right: none;
-  background: transparent;
   overflow-y: auto;
   overflow-x: hidden;
+  padding: 6px 0 12px;
 }
 
-.app-sidebar.collapsed .sidebar-menu {
-  width: 64px;
+/* 细滚动条：不抢视觉 */
+.sidebar-nav::-webkit-scrollbar {
+  width: 4px;
 }
 
-/* 展开的组内子菜单容器：透出侧边栏背景 */
-.sidebar-menu .el-menu {
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.sidebar-nav::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* 菜单项与组标题：紧凑间距 + 圆角 */
-.sidebar-menu .el-menu-item,
-.sidebar-menu .el-sub-menu__title {
-  height: 40px;
-  line-height: 40px;
-  margin: 2px 10px;
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.72);
-  transition: all 0.15s ease;
+/* 分区标签：小号灰字 */
+.nav-section-label {
+  padding: 16px 22px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.32);
 }
 
-.sidebar-menu .el-menu-item:hover,
-.sidebar-menu .el-sub-menu__title:hover {
-  background: rgba(255, 255, 255, 0.08);
+/* 折叠态分隔线：代替分区标签 */
+.nav-section-divider {
+  height: 1px;
+  margin: 10px 14px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.app-sidebar.collapsed .nav-section-divider {
+  margin: 10px 18px;
+}
+
+/* 菜单项：平铺按钮，hover 微亮，active 蓝色 tint + 内描边 */
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% - 16px);
+  margin: 1px 8px;
+  padding: 0 10px;
+  height: 34px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.06);
   color: #fff;
 }
 
-/* 图标：定宽保证折叠态对齐 */
-.sidebar-menu .el-menu-item .el-icon,
-.sidebar-menu .el-sub-menu__title .el-icon {
-  width: 18px;
-  margin-right: 8px;
-  font-size: 17px;
-  color: rgba(255, 255, 255, 0.6);
+.nav-item.active {
+  background: rgba(64, 158, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(64, 158, 255, 0.28);
+  color: #fff;
+}
+
+.nav-item .el-icon {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.5);
   transition: color 0.15s ease;
 }
 
-.sidebar-menu .el-menu-item:hover .el-icon,
-.sidebar-menu .el-sub-menu__title:hover .el-icon {
-  color: #fff;
+.nav-item:hover .el-icon {
+  color: rgba(255, 255, 255, 0.9);
 }
 
-/* 当前项：高亮底色 + 高亮图标 + 左侧高亮条 */
-.sidebar-menu .el-menu-item.is-active {
-  color: #409eff;
-  background: linear-gradient(135deg, rgba(64, 158, 255, 0.28), rgba(64, 158, 255, 0.14));
+.nav-item.active .el-icon {
+  color: #6db3ff;
 }
 
-.sidebar-menu .el-menu-item.is-active .el-icon {
-  color: #409eff;
+.nav-item-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.sidebar-menu .el-menu-item.is-active::before {
-  content: '';
-  position: absolute;
-  left: -10px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 22px;
-  background: linear-gradient(180deg, #409eff, #67c23a);
-  border-radius: 0 4px 4px 0;
-}
-
-/* 组内子项：文字稍小，缩进由 element-plus 按层级自动计算 */
-.sidebar-menu .el-menu .el-menu-item {
-  font-size: 13px;
-  min-width: 0;
-}
-
-/* 记忆管理标题文字：整块可点击，点击直接跳每日笔记 */
-.sidebar-menu .memory-title {
-  flex: 1;
-  cursor: pointer;
+/* 折叠态菜单项：40px 图标钮 */
+.app-sidebar.collapsed .nav-item {
+  width: 40px;
+  margin: 2px 12px;
+  padding: 0;
+  justify-content: center;
+  height: 36px;
 }
 
 /* ========== 底部操作 ========== */
 .sidebar-actions {
   display: flex;
   flex-direction: column;
-  padding: 8px 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 2px;
+  padding: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
 }
 
@@ -559,39 +537,61 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
-  margin: 2px 0;
+  border: none;
   border-radius: 8px;
-  color: rgba(255, 255, 255, 0.72);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
   font-size: 13px;
+  font-family: inherit;
+  text-align: left;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .action-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.06);
   color: #fff;
 }
 
 .action-item .el-icon {
-  font-size: 16px;
+  font-size: 15px;
   flex-shrink: 0;
 }
 
-/* 保存按钮：沿用绿色强调 */
-.action-item.save-btn {
-  color: #67c23a;
+/* 保存按钮：主色实心，视觉强调 */
+.save-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 34px;
+  margin-top: 6px;
+  border: none;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #409eff, #5a7dff);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.15s ease, transform 0.1s ease;
 }
 
-.action-item.save-btn:hover {
-  background: rgba(103, 194, 58, 0.15);
-  color: #85cf60;
+.save-btn:hover {
+  filter: brightness(1.12);
+}
+
+.save-btn:active {
+  transform: scale(0.98);
 }
 
 /* 禁用态（服务未加载） */
-.action-item.disabled {
+.action-item.disabled,
+.save-btn.disabled {
   opacity: 0.4;
   pointer-events: none;
 }
@@ -611,47 +611,62 @@ body {
   margin-top: 4px;
 }
 
-/* 折叠态适配：操作区图标居中 */
+/* 折叠态适配：操作区图标钮居中 */
 .app-sidebar.collapsed .sidebar-actions {
-  padding: 8px 0;
+  padding: 10px 0;
   align-items: center;
 }
 
 .app-sidebar.collapsed .action-item {
   width: 40px;
+  margin: 2px 0;
   padding: 0;
   justify-content: center;
 }
 
-/* ========== 折叠态子菜单弹出面板（挂 body，跟随侧边栏暗色风格） ========== */
-.el-popper.sidebar-popper {
-  background: rgba(20, 20, 30, 0.98);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+.app-sidebar.collapsed .save-btn {
+  width: 40px;
+  margin: 6px 0 0;
+  padding: 0;
 }
 
-.el-popper.sidebar-popper .el-menu--popup {
-  background: transparent;
-  padding: 6px;
-  min-width: 150px;
+/* ========== 折叠态导航气泡 ========== */
+.nav-tooltip {
+  position: fixed;
+  left: 72px;
+  transform: translateY(-50%);
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #26272e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 3000;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
 }
 
-.el-popper.sidebar-popper .el-menu-item {
-  height: 36px;
-  line-height: 36px;
-  margin: 2px 0;
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 13px;
+.tip-enter-active,
+.tip-leave-active {
+  transition: opacity 0.12s ease, transform 0.12s ease;
 }
 
-.el-popper.sidebar-popper .el-menu-item:hover {
-  background: rgba(64, 158, 255, 0.15);
-  color: #fff;
+.tip-enter-from,
+.tip-leave-to {
+  opacity: 0;
+  transform: translateY(-50%) translateX(-4px);
 }
 
-.el-popper.sidebar-popper .el-menu-item.is-active {
-  color: #409eff;
-  background: rgba(64, 158, 255, 0.2);
+/* 品牌文字淡入淡出 */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.15s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 
 /* ========== 主内容区 ========== */
@@ -679,7 +694,9 @@ body {
 }
 
 .breadcrumb-icon {
-  font-size: 24px;
+  display: flex;
+  align-items: center;
+  color: #409eff;
 }
 
 .breadcrumb-title {

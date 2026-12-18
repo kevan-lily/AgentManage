@@ -79,11 +79,12 @@ assert(/path:\s*'\/workbench'/.test(routerSource), "router/index.js 存在 path:
 assert(/import\('\.\.\/components\/workbench\/WorkbenchPage\.vue'\)/.test(routerSource),
   "router /workbench 懒加载（() => import('../components/workbench/WorkbenchPage.vue')）")
 
-// ---------- 6. 导航契约：菜单映射 + 导航项 ----------
+// ---------- 6. 导航契约：菜单映射 + 导航项（2026-12-18 对齐 App.vue 改版：emoji 图标换 Monitor 组件、导航改 navigateTo(item.key) 动态调用） ----------
 const appSource = readFileSync(appPath, 'utf-8')
-assert(/'workbench':\s*\{\s*title:\s*'工作台',\s*icon:\s*'🚀'\s*\}/.test(appSource),
-  "App.vue pageConfigs 含 workbench 映射（{ title: '工作台', icon: '🚀' }）")
-assert(appSource.includes("navigateTo('workbench')"), "App.vue 模板含 navigateTo('workbench') 导航项")
+assert(/'workbench':\s*\{\s*title:\s*'工作台',\s*icon:\s*Monitor\s*\}/.test(appSource),
+  "App.vue pageConfigs 含 workbench 映射（{ title: '工作台', icon: Monitor }）")
+assert(/key:\s*'workbench',\s*title:\s*'工作台'/.test(appSource), "App.vue 菜单含 workbench 项（key: 'workbench'）")
+assert(appSource.includes('navigateTo(item.key)'), "App.vue 模板含 navigateTo(item.key) 动态导航调用（workbench 项可点入）")
 
 // ---------- 7. 负向自检：删掉 AgentEditor import 后断言器必须抓到（防脚本失效成摆设） ----------
 const broken = source.replace(/import\s+AgentEditor[\s\S]*?from\s+'\.\.\/config\/AgentEditor\.vue'\n/, '')

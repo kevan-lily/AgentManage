@@ -1,5 +1,5 @@
 <template>
-  <el-card class="insight-stream-card">
+  <el-card v-if="visible" class="insight-stream-card">
     <template #header>
       <div class="card-header">
         <span class="header-icon">🧠</span>
@@ -18,6 +18,12 @@
             <el-button size="small" :type="viewMode === 'list' ? 'primary' : ''" :plain="viewMode !== 'list'" class="mode-btn" @click="viewMode = 'list'">
               <el-icon><Menu /></el-icon>
             </el-button>
+          </el-tooltip>
+          <el-tooltip content="关闭后首页不渲染此卡片，可随时恢复" placement="top">
+            <div class="visible-switch">
+              <span class="switch-label">展示</span>
+              <el-switch size="small" :model-value="visible" @change="toggleVisible" />
+            </div>
           </el-tooltip>
           <el-button size="small" type="primary" plain class="record-btn" @click="openCreateDialog">
             手动记录
@@ -113,6 +119,9 @@
             @keydown.space.prevent="togglePin(n.id)"
             @keydown.esc.prevent="clearPin"
           >
+            <!-- 波纹扩散：悬停/聚焦时从圆点向外扩散两圈同心涟漪（纯装饰，pointer-events:none） -->
+            <circle class="node-ripple ripple-a" :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" />
+            <circle class="node-ripple ripple-b" :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" />
             <!-- 主轴圆点 + 透明热区：dot 在簇内横向错开（每条成员的圆点独立可见） -->
             <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" class="entry-dot" />
             <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR + 6" fill="transparent" />
@@ -222,6 +231,11 @@
       </template>
     </el-dialog>
   </el-card>
+  <!-- 关闭态：整卡不渲染，只留一行恢复条，保证随时可重新打开 -->
+  <div v-else class="insight-hidden-bar">
+    <span class="hidden-text">Agent 思维片段已隐藏</span>
+    <el-button size="small" text type="primary" @click="toggleVisible(true)">显示</el-button>
+  </div>
 </template>
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
@@ -235,6 +249,15 @@ const loadError = ref(false)
 const saving = ref(false)
 // 视图模式：graph 知识图谱（默认）/ list 列表
 const viewMode = ref('graph')
+// ===== 卡片展示开关：关闭后整卡不渲染（v-if），选择存 localStorage，默认开 =====
+// 组件实例始终挂载（v-if 只作用于内部卡片 DOM），Dashboard 的轮询与 ref 调用不受影响
+const INSIGHT_VISIBLE_KEY = 'amui.insight.visible'
+const visible = ref(localStorage.getItem(INSIGHT_VISIBLE_KEY) !== '0')
+
+function toggleVisible(val) {
+  visible.value = val
+  localStorage.setItem(INSIGHT_VISIBLE_KEY, val ? '1' : '0')
+}
 // 当前过滤标签（null = 不过滤）；点击条目标签切换，点右上角关闭按钮清除
 const activeTag = ref(null)
 // 过滤后的条目（插件已倒序，这里只做标签过滤）
@@ -727,6 +750,32 @@ defineExpose({ loadData })
 .record-btn {
   margin-left: 2px;
 }
+/* 展示开关：文字 + 小开关，弱化不抢手动记录按钮的焦点 */
+.visible-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+.visible-switch .switch-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+/* 关闭态恢复条：一行浅色细条，占位极小 */
+.insight-hidden-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px;
+  border: 1px dashed #dcdfe6;
+  border-radius: 4px;
+  background: #fafafa;
+}
+.insight-hidden-bar .hidden-text {
+  font-size: 12px;
+  color: #94a3b8;
+}
 .empty-hint {
   text-align: center;
   padding: 28px 0;
@@ -877,13 +926,13 @@ defineExpose({ loadData })
   outline: none;
 }
 /* 键盘聚焦：去掉浏览器默认矩形框，用圆点外环表达（Tab 可达 + 方向键前移后移由浏览器自带） */
-.entry-node:focus-visible circle:first-child {
+.entry-node:focus-visible .entry-dot {
   stroke: #09090b;
   stroke-width: 1.2px;
   paint-order: stroke;
 }
 /* 固定预览的节点：圆点实心加重 + 细环，提示预览已钉住 */
-.entry-node.pinned circle:first-child {
+.entry-node.pinned .entry-dot {
   fill: #09090b;
   stroke: #09090b;
   stroke-width: 1.2px;
@@ -903,13 +952,47 @@ defineExpose({ loadData })
   opacity: 1;
 }
 /* hover：圆点明显放大定位（不变色不加装饰），带过渡避免瞬跳 */
-.entry-node circle:first-child {
+.entry-node .entry-dot {
   transform-box: fill-box;
   transform-origin: center;
   transition: transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
-.entry-node:hover circle:first-child {
+.entry-node:hover .entry-dot {
   transform: scale(1.9);
+}
+/* 波纹扩散：悬停/键盘聚焦时两圈同心涟漪从圆点向外扩散（周期 1.5s，第二圈错开半拍），
+   细线低对比，只做「焦点在这」的呼吸感，不抢内容 */
+.node-ripple {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 0.8;
+  opacity: 0;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.entry-node:hover .node-ripple,
+.entry-node:focus-visible .node-ripple,
+.entry-node.pinned .node-ripple {
+  animation: ripple-out 1.4s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+.entry-node:hover .ripple-b,
+.entry-node:focus-visible .ripple-b,
+.entry-node.pinned .ripple-b {
+  animation-delay: 0.7s;
+}
+@keyframes ripple-out {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  65% {
+    opacity: 0.14;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(7);
+  }
 }
 /* 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，视觉零存在） */
 .branch-hit {
@@ -1096,7 +1179,8 @@ defineExpose({ loadData })
   .entry-label,
   .leaf-text,
   .entry-node,
-  .entry-node circle:first-child,
+  .entry-node .entry-dot,
+  .node-ripple,
   .preview-card,
   .preview-inner {
     transition: none;

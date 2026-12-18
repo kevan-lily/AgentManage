@@ -84,6 +84,28 @@ export async function atomicWrite(target: string, text: string): Promise<void> {
 }
 
 /**
+ * 二进制原子写：与 atomicWrite 同款（同目录 tmp + rename，目录缺失自动 mkdir -p），
+ * 唯一差别是内容按字节写（附件是图片/文档，不能走 utf8 文本通道）。
+ * 失败时清理 tmp 再抛原始错误——不留半截文件，也不掩盖真实原因。
+ * 导出供 taskboard.ts 的附件落盘复用。
+ */
+export async function atomicWriteBinary(target: string, bytes: Uint8Array): Promise<void> {
+  await mkdir(nodePath.dirname(target), { recursive: true })
+  const tmpPath = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`
+  try {
+    await writeFile(tmpPath, Buffer.from(bytes))
+    await rename(tmpPath, target)
+  } catch (error) {
+    try {
+      await unlink(tmpPath)
+    } catch {
+      // 清理失败不掩盖原始错误（tmp 可能尚未创建）
+    }
+    throw error
+  }
+}
+
+/**
  * user.md 写入后的全局配置 instructions 幂等维护（仅 user.md 调用）。
  * 三态容忍：全局配置不存在（创建含 instructions 的新配置）、
  * 无 instructions 字段（新建数组）、instructions 已含条目（不动）。

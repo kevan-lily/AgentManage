@@ -17,7 +17,7 @@ const taskFiles = [
   'AlertsPanel.vue', 'Dashboard.vue',
   'InsightStream.vue',
   'AgentMatters.vue', 'GitAdminLog.vue',
-  'ProjectStats.vue', 'TaskTimeline.vue', 'DocumentTree.vue',
+  'ProjectStats.vue', 'DocumentTree.vue',
   'SessionTimeline.vue', 'SessionMessagesDialog.vue',
   'StatusBar.vue'
 ]
@@ -202,7 +202,8 @@ if (files.some((x) => x.f === probeFile)) {
 }
 
   // ---------- 8. 首页第三轮契约：槽位互换 + Git 提交日志整行（2026-12-17） ----------
-  // 布局：briefing-row → gitlog-row → workbench-row（左工作文档 | 右栏 ProjectStats / TaskTimeline / DdlAuditCard）→ quick-row
+  // 布局：briefing-row → gitlog-row → workbench-row（左工作文档 | 右栏 ProjectStats / DdlAuditCard）→ quick-row
+  // 2026-12-17：会话记录（会话列表）模块删除，DdlAuditCard 接替其位置与尺寸
   // 注意：verify 主循环已覆盖全部 dashboard .vue 编译（TokenStats.vue / TokenChart.vue 文件保留仍参与编译）
   const dashPath = join(here, '../src/components/dashboard/Dashboard.vue')
   const dashSrc = readFileSync(dashPath, 'utf-8')
@@ -230,9 +231,15 @@ if (files.some((x) => x.f === probeFile)) {
       return start === -1 || end === -1 ? '' : dashTpl.slice(start, end)
     })()
 
-    // DdlAuditCard 在 side-col 内且位于 TaskTimeline 之后
-    if (sideCol.includes('<DdlAuditCard') && sideCol.includes('ref="ddlAuditRef"') && sideCol.indexOf('<DdlAuditCard') > sideCol.indexOf('<TaskTimeline')) pass('DdlAuditCard 位于 side-col 内且位于 TaskTimeline 之后')
-    else fail('DdlAuditCard 须位于 side-col 内且位于 TaskTimeline 之后')
+    // DdlAuditCard 位于 side-col 内、ProjectStats 之后（原会话记录槽位与尺寸），且会话记录模块已删除
+    if (sideCol.includes('<DdlAuditCard') && sideCol.includes('ref="ddlAuditRef"') && sideCol.includes('class="ddl-widget"') && sideCol.indexOf('<DdlAuditCard') > sideCol.indexOf('<ProjectStats')) pass('DdlAuditCard 位于 side-col 内、ProjectStats 之后并沿用 ddl-widget 槽位')
+    else fail('DdlAuditCard 须位于 side-col 内、ProjectStats 之后并带 class="ddl-widget"')
+    if (!dashTpl.includes('<TaskTimeline') && !dashScript.includes('TaskTimeline') && !dashScript.includes('taskTimelineRef')) pass('Dashboard 已删除会话记录（TaskTimeline）引用')
+    else fail('Dashboard 仍残留 TaskTimeline 引用')
+    if (!files.some((x) => x.f === 'TaskTimeline.vue')) pass('TaskTimeline.vue 模块文件已删除')
+    else fail('TaskTimeline.vue 模块文件未删除')
+    if (/\.ddl-widget\s*\{[^}]*min-height:\s*320px/.test(dashSrc)) pass('Dashboard 保留原会话记录槽位尺寸（.ddl-widget min-height: 320px）')
+    else fail('Dashboard 缺少 .ddl-widget 槽位尺寸样式（min-height: 320px）')
 
     // QuickActions 移出 side-col 并位于底部整行 .quick-row
     if (quickIdx !== -1 && quickBlock.includes('<QuickActions') && quickBlock.includes('ref="quickActionsRef"') && !sideCol.includes('<QuickActions') && dashTpl.indexOf('class="quick-row"') > dashTpl.indexOf('class="workbench-row"')) pass('QuickActions 已移出 side-col，位于 workbench-row 之后的 .quick-row 独占整行')
@@ -247,8 +254,9 @@ if (files.some((x) => x.f === probeFile)) {
 
     if (dashScript.includes("import GitAdminLog from './GitAdminLog.vue'")) pass("Dashboard script 含 import GitAdminLog from './GitAdminLog.vue'")
     else fail('Dashboard 缺少 GitAdminLog 导入')
-    if (/gitLogRef\.value\?\.refresh/.test(dashScript)) pass('Dashboard 统一刷新回调接入 gitLogRef.value?.refresh()')
-    else fail('Dashboard 统一刷新回调未接入 gitLogRef.value?.refresh()')
+    // （2026-12-17 Task 2 反转）Git 日志卡刷新已从全局定时器剥离：GitAdminLog.vue 内部 20s 自治刷新（去向见 Task 3）
+    if (!/gitLogRef\.value\?\.refresh/.test(dashScript)) pass('Dashboard 全局刷新已剥离 gitLogRef.value?.refresh()（Git 日志 20s 自治）')
+    else fail('Dashboard 仍由全局定时器调用 gitLogRef.value?.refresh()（Task 2 要求剥离，Git 日志 20s 自治）')
 
     if (/\.quick-row\s*\{[^}]*display:\s*grid/.test(dashSrc)) pass('Dashboard 含 .quick-row 网格独占样式')
     else fail('Dashboard 缺少 .quick-row 网格独占样式')
@@ -261,6 +269,41 @@ if (files.some((x) => x.f === probeFile)) {
     else fail('side-col 内仍含 TokenStats')
     if (files.some((x) => x.f === 'TokenStats.vue')) pass('TokenStats.vue 文件保留（首页不再引用）')
     else fail('TokenStats.vue 文件被误删（本轮要求保留）')
+
+    // ---------- Task 2（2026-12-17）：全局刷新 45s + 剥离员工事项卡与 Git 日志卡 ----------
+    // 45 秒倒计时：countdown 初值与到点重置均为 45，且不允许 30 秒版本回潮
+    if (dashScript.includes('const countdown = ref(45)')) pass('Dashboard countdown 初值为 ref(45)')
+    else fail('Dashboard countdown 初值应为 ref(45)')
+    if (/countdown\.value\s*=\s*45/.test(dashScript)) pass('Dashboard 到点重置 countdown.value = 45')
+    else fail('Dashboard 到点重置应为 countdown.value = 45')
+    if (!/ref\(30\)/.test(dashScript) && !/countdown\.value\s*=\s*30/.test(dashScript)) pass('Dashboard 已无 30 秒倒计时残留（防回潮：ref(30) 与 countdown.value = 30 均不存在）')
+    else fail('Dashboard 仍残留 30 秒倒计时（ref(30) 或 countdown.value = 30）')
+    if (/每45秒/.test(dashSrc)) pass('Dashboard 自动刷新注释已更新为每45秒')
+    else fail('Dashboard 自动刷新注释应包含「每45秒」')
+
+    // 剥离：refreshAllComponents 函数体内不得再出现 briefingCardRef / gitLogRef（两卡自治刷新，避免重复拉数）
+    const refreshFn = (() => {
+      const start = dashScript.indexOf('async function refreshAllComponents')
+      if (start === -1) return ''
+      const bounds = ['\nfunction ', '\nasync function ', '\nconst ', '\nonMounted']
+        .map((m) => dashScript.indexOf(m, start + 30))
+        .filter((i) => i !== -1)
+      return dashScript.slice(start, Math.min(...bounds))
+    })()
+    if (refreshFn && !refreshFn.includes('briefingCardRef')) pass('refreshAllComponents 已剥离员工事项卡（briefingCardRef）调用')
+    else fail('refreshAllComponents 仍调用 briefingCardRef（员工事项 3s/10s 自治，应剥离，去向 Task 1）')
+    if (refreshFn && !refreshFn.includes('gitLogRef')) pass('refreshAllComponents 已剥离 Git 日志卡（gitLogRef）调用')
+    else fail('refreshAllComponents 仍调用 gitLogRef（Git 日志 20s 自治，应剥离，去向 Task 3）')
+    if (refreshFn.includes('自治') && refreshFn.includes('避免重复拉数')) pass('refreshAllComponents 注释注明剥离原因（自治刷新、避免重复拉数）')
+    else fail('refreshAllComponents 缺少剥离原因注释（应含「自治」与「避免重复拉数」）')
+
+    // 保留：两卡 ref 声明与模板绑定不动（组件仍挂载，仅不再由全局定时器刷新）
+    if (/const briefingCardRef = ref\(null\)/.test(dashScript)) pass('briefingCardRef 声明保留')
+    else fail('briefingCardRef 声明不应删除')
+    if (/const gitLogRef = ref\(null\)/.test(dashScript)) pass('gitLogRef 声明保留')
+    else fail('gitLogRef 声明不应删除')
+    if (dashTpl.includes('ref="briefingCardRef"') && dashTpl.includes('ref="gitLogRef"')) pass('模板 ref 绑定保留（briefingCardRef / gitLogRef）')
+    else fail('模板 ref 绑定（briefingCardRef / gitLogRef）不应删除')
   }
 
 console.log(failed ? `\n${failed} 项失败` : `\n全部 ${files.length} 个组件编译零错误 + 绑定对照通过`)

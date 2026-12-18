@@ -48,7 +48,7 @@ check('每项 key 非空、英文小写标识且唯一', () => {
   const keys = new Set()
   for (const r of AGENT_ROLES) {
     assert.ok(typeof r.key === 'string' && r.key.trim() !== '', `「${r.name}」key 应非空`)
-    assert.match(r.key, /^[a-z][a-z0-9]*$/, `「${r.name}」key「${r.key}」应为英文小写标识`)
+    assert.match(r.key, /^[a-z][a-z0-9_]*$/, `「${r.name}」key「${r.key}」应为英文小写标识`)
     assert.ok(!keys.has(r.key), `key「${r.key}」重复`)
     keys.add(r.key)
   }
