@@ -11,7 +11,8 @@ import {
   durationOf,
   formatDuration,
   parseDiffPatch,
-  layoutSessionGraph,
+  layoutSessionLanes,
+  formatAxisTime,
   roleKeyOfAgent,
   roleFxOfAgent,
   roleLabelOfAgent,
@@ -159,32 +160,85 @@ const emptyPatch = parseDiffPatch('')
 assert(emptyPatch.lines.length === 0 && !emptyPatch.truncated && emptyPatch.additions === 0 && emptyPatch.deletions === 0, '空补丁返回空结果')
 assert(parseDiffPatch(null).lines.length === 0 && parseDiffPatch(undefined).lines.length === 0, '非法补丁不崩')
 
-// ===== 用例 7：时间线布局计算 =====
+// ===== 用例 7：岗位泳道时间轴布局计算 =====
 
-const l0 = layoutSessionGraph(0)
-assert(l0.edges.length === 0 && l0.children.length === 0, '0 子节点无边无子节点')
-assert(l0.canvasWidth === 1440 && l0.root && l0.positions.length === 1, '0 子节点默认画布宽 1440 且只含根节点')
-assert(l0.canvasHeight >= 104 + 48 && l0.root.y === 24, '0 子节点画布高度容纳根节点且从内边距开始')
-const l3w = layoutSessionGraph(3, { canvasWidth: 1200 })
-assert(l3w.children.length === 3 && l3w.edges.length === 3, '3 子节点生成 3 条连线')
-assert(l3w.canvasWidth === 1200 && l3w.cols === 3, '容器 1200 宽自适应 3 列铺满')
-assert(l3w.children[0].x > l3w.root.x && l3w.children[0].y === l3w.root.y, '第 1 个子节点在根节点右侧（首行从左到右）')
-assert(l3w.children[1].x > l3w.children[0].x && l3w.children[1].y === l3w.root.y, '首行第二个子节点继续向右')
-assert(l3w.children[2].x === l3w.children[1].x && l3w.children[2].y > l3w.children[1].y, '第 4 个节点换行后落在行尾下方')
-const l4w = layoutSessionGraph(4, { canvasWidth: 1200 })
-assert(l4w.children[3].y > l4w.children[0].y && l4w.children[3].x < l4w.children[2].x, '第二行从右往左（蛇形折返）')
-assert(l4w.children.every((c) => c.x >= 24), '所有子节点坐标不越左内边距')
-assert(l4w.edges.every((e) => /^M .* C .*/.test(e.d)), '连线为三次贝塞尔路径')
-assert(l4w.edges.map((e) => e.index).join(',') === '0,1,2,3', '连线 index 与子节点序号一致')
-const l20 = layoutSessionGraph(20, { canvasWidth: 1600 })
-assert(l20.cols === 5 && l20.nodeWidth === 288, '宽屏 1600 自适应 5 列且列宽均分')
-assert(l20.children.every((c) => c.x >= 24 && c.x + c.w <= 1600 - 24), '宽屏卡片铺满且不超出画布')
-assert(layoutSessionGraph(40, { canvasWidth: 2955 }).cols === 7, '超宽屏 2955 最多铺 7 列')
-assert(layoutSessionGraph(40, { canvasWidth: 2955 }).nodeWidth === 391, '超宽屏 7 列时卡片均分铺满')
-assert(l20.children.some((c, i) => i > 0 && c.y > l20.children[i - 1].y), '多行节点随行数纵向铺开')
-assert(layoutSessionGraph(3, { canvasWidth: 900 }).cols === 2, '窄屏 900 自适应 2 列')
-assert(layoutSessionGraph(-3).children.length === 0 && layoutSessionGraph('x').children.length === 0, '非法 childCount 按 0')
-assert(layoutSessionGraph(NaN, { minNodeWidth: 300, gapY: 10 }).children.length === 0, '非法 count 不崩；opts 覆盖可传')
+const DAY_BASE = new Date(2026, 11, 21, 14, 0, 0).getTime()
+const MIN = 60 * 1000
+
+const laneNode = (over) => ({
+  id: 'x', title: '任务', status: 'completed', roleKey: 'frontend', roleLabel: '前端工程师', color: '#409EFF',
+  created: DAY_BASE, durationMs: 5 * MIN, files: [],
+  ...over
+})
+
+const e0 = layoutSessionLanes([], { now: DAY_BASE })
+assert(e0.lanes.length === 0 && e0.cards.length === 0 && e0.ticks.length === 0 && e0.lanesHeight === 0, '0 子会话无泳道无卡片无刻度')
+assert(typeof e0.canvasWidth === 'number' && e0.canvasWidth >= e0.trackWidth && e0.labelWidth > 0, '0 子会话返回合法画布宽度组成')
+assert(layoutSessionLanes(null).lanes.length === 0 && layoutSessionLanes('x').cards.length === 0, '非法 children 按空集合处理不崩')
+
+// 同岗位归同一泳道；固定岗位顺序
+const env1 = layoutSessionLanes([
+  laneNode({ id: 'b1', status: 'completed', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE + 1 * MIN, durationMs: 4 * MIN }),
+  laneNode({ id: 'f1', status: 'completed', created: DAY_BASE + 2 * MIN, durationMs: 4 * MIN }),
+  laneNode({ id: 'f2', status: 'completed', created: DAY_BASE + 20 * MIN, durationMs: 5 * MIN })
+], { now: DAY_BASE + 30 * MIN, containerWidth: 1200 })
+assert(env1.lanes.length === 2 && env1.lanes[0].key === 'frontend' && env1.lanes[1].key === 'backend', '按固定岗位顺序排泳道（前端在后端前）')
+assert(env1.lanes[0].count === 2 && env1.lanes[1].count === 1, '同岗位子会话归入同一泳道且计数正确')
+assert(env1.cards.length === 3, '每张子会话卡生成一条布局')
+assert(env1.cards.every((c) => c.x >= env1.labelWidth && c.x + c.w <= env1.labelWidth + env1.trackWidth + 0.001), '所有卡片不越出时间轴轨道')
+const laneF1 = env1.cards.find((c) => c.index === 1)
+const laneF2 = env1.cards.find((c) => c.index === 2)
+assert(laneF2.x > laneF1.x, '同泳道后创建子会话横向位置更靠右')
+assert(env1.lanesHeight === env1.lanes.reduce((sum, l) => sum + l.height, 0), '总泳道高度等于各泳道高度之和')
+assert(env1.nowX >= env1.labelWidth && env1.nowX <= env1.labelWidth + env1.trackWidth, '「现在」时刻线落在轨道内')
+
+// 未知岗位归 generic 泳道
+const envG = layoutSessionLanes([laneNode({ roleKey: 'unknown', roleLabel: '', color: 'bad' })], { now: DAY_BASE + 10 * MIN })
+assert(envG.lanes.length === 1 && envG.lanes[0].key === 'generic', '未知 roleKey 归入 generic 泳道')
+assert(envG.lanes[0].roleLabel === '通用代理' && /^#[0-9a-fA-F]{6}$/.test(envG.lanes[0].color), '未知岗位文案与配色回退通用代理')
+
+// 运行中：右缘延伸到 nowX，now 增大而延伸
+const anchor = laneNode({ id: 'a1', status: 'completed', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE, durationMs: 60 * MIN })
+const runningNode2 = laneNode({ id: 'r2', status: 'running', created: DAY_BASE + 30 * MIN, durationMs: 0 })
+const runA = layoutSessionLanes([anchor, runningNode2], { now: DAY_BASE + 40 * MIN, containerWidth: 1200 })
+const runB = layoutSessionLanes([anchor, runningNode2], { now: DAY_BASE + 50 * MIN, containerWidth: 1200 })
+const runCardA = runA.cards.find((c) => c.index === 1)
+const runCardB = runB.cards.find((c) => c.index === 1)
+assert(Math.abs((runCardA.x + runCardA.w) - runA.nowX) < 0.5, '运行中卡片右缘对齐「现在」时刻线')
+assert(Math.abs((runCardB.x + runCardB.w) - runB.nowX) < 0.5 && runCardB.w > runCardA.w, '运行中卡片随 now 增大同步向右延伸')
+
+// 最小跨度扩展
+const shortSpan = layoutSessionLanes([laneNode({ created: DAY_BASE, durationMs: MIN })], { now: DAY_BASE + 2 * MIN })
+assert(shortSpan.rangeEnd - shortSpan.rangeStart === 600000, '时间跨度不足 10 分钟按 10 分钟铺开')
+
+// 同泳道重叠换行
+const overlap = layoutSessionLanes([
+  laneNode({ id: 'w1', status: 'waiting', created: DAY_BASE, durationMs: null }),
+  laneNode({ id: 'w2', status: 'waiting', created: DAY_BASE + MIN, durationMs: null })
+], { now: DAY_BASE + 20 * MIN, containerWidth: 1200 })
+assert(overlap.cards[0].row === 0 && overlap.cards[1].row === 1, '同泳道时间重叠卡片换行排布')
+assert(overlap.lanes[0].height > 76, '换行后泳道高度随之增高')
+assert(overlap.cards.every((c) => c.x + c.w <= overlap.labelWidth + overlap.trackWidth + 0.001), '等待中卡片不越出轨道右边界')
+
+// 刻度与时间格式化
+assert(env1.ticks.length === 6, '时间轴生成 6 个刻度')
+assert(env1.ticks[0].align === 'start' && env1.ticks[5].align === 'end' && env1.ticks[2].align === 'middle', '刻度首尾与中间对齐方式')
+assert(env1.ticks.every((t, i) => i === 0 || t.offset > env1.ticks[i - 1].offset), '刻度从左到右递增')
+assert(env1.ticks[0].label === '14:01', '刻度标签按 HH:mm 格式展示（起点取最早子会话时间）')
+assert(formatAxisTime(DAY_BASE, false) === '14:00', 'formatAxisTime 非跨天返回 HH:mm')
+const crossA = new Date(2026, 11, 21, 23, 50, 0).getTime()
+const crossB = new Date(2026, 11, 22, 0, 10, 0).getTime()
+const crossEnv = layoutSessionLanes([laneNode({ created: crossA, durationMs: 20 * MIN })], { now: crossB })
+assert(crossEnv.ticks[0].label === '12-21 23:50' && crossEnv.ticks[5].label === '12-22 00:10', '跨天时间跨度刻度带月-日')
+assert(formatAxisTime(NaN) === '' && formatAxisTime(null) === '', 'formatAxisTime 非法入参返回空串')
+
+// 窄容器横向滚动与非法字段兜底
+const narrow = layoutSessionLanes([laneNode({})], { containerWidth: 500, now: DAY_BASE + 10 * MIN })
+assert(narrow.trackWidth === 560 && narrow.canvasWidth === 132 + 560 + 16, '容器过窄时轨道保持最小宽度并产生横向滚动')
+const noCreatedLane = layoutSessionLanes([laneNode({ created: null, status: 'completed' })], { now: DAY_BASE })
+assert(noCreatedLane.cards[0].x === noCreatedLane.labelWidth && noCreatedLane.lanes.length === 1, 'created 缺失的卡片落在轨道最左端')
+const badStatus = layoutSessionLanes([laneNode({ status: 'unknown' })], { now: DAY_BASE + 10 * MIN })
+assert(badStatus.cards[0].status === 'waiting', '非法状态按 waiting 兜底参与布局')
 
 // ===== 用例 8：岗位映射 =====
 

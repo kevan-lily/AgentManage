@@ -422,103 +422,229 @@ export function parseDiffPatch(patch, maxLines = 600) {
   return { lines, truncated, additions, deletions }
 }
 
-// 布局默认尺寸（像素）：时间线蛇形网格铺满容器宽度，相邻节点按创建时间顺序连线
-const LAYOUT_DEFAULTS = {
-  canvasWidth: 1440,
-  minNodeWidth: 280,
-  maxCols: 7,
-  gapX: 28,
-  gapY: 22,
-  pad: 24,
-  nodeHeight: 104
+// 岗位泳道固定顺序：轮询刷新时泳道不跳动；未命中岗位归入 generic
+export const LANE_ROLE_ORDER = ['architect', 'frontend', 'backend', 'tester', 'dba', 'git_admin', 'generic']
+
+// 岗位泳道时间轴布局默认尺寸（像素）与时间参数
+const LANE_DEFAULTS = {
+  containerWidth: 1440,
+  labelWidth: 132,
+  padRight: 16,
+  padY: 10,
+  minTrackWidth: 560,
+  cardHeight: 56,
+  cardGapX: 10,
+  cardGapY: 8,
+  minCardWidth: 120,
+  waitingCardWidth: 140,
+  minSpanMs: 10 * 60 * 1000,
+  tickCount: 6
+}
+
+// 节点岗位 key 归一：缺失或不在泳道顺序表内归 generic
+function laneKeyOfNode(node) {
+  const k = node && typeof node.roleKey === 'string' ? node.roleKey : ''
+  return LANE_ROLE_ORDER.includes(k) ? k : 'generic'
 }
 
 /**
- * 关系图时间线布局：根节点与子节点按创建时间升序排入蛇形网格
- * （偶数行从左到右、奇数行从右到左），相邻节点三次贝塞尔连线；
- * 画布宽度铺满传入容器宽度，卡片宽度按列数均分，列数按容器宽度自适应（1~7 列）。
- * @param {number} childCount 子节点数量（非法按 0）
- * @param {object} opts 覆盖布局尺寸（键名同 LAYOUT_DEFAULTS）
- * @returns {{canvasWidth:number, canvasHeight:number, cols:number, nodeWidth:number,
- *   positions:Array<{x:number,y:number,w:number,h:number}>,
- *   root:{x:number,y:number,w:number,h:number},
- *   children:Array<{x:number,y:number,w:number,h:number}>,
- *   edges:Array<{index:number,d:string}>}}
+ * 时间轴刻度标签：本机时区 HH:mm；跨天加月-日（MM-DD HH:mm）；非法时间返回空串
+ * @param {number} ts 时间戳（毫秒）
+ * @param {boolean} crossDay 时间范围是否跨自然日
  */
-export function layoutSessionGraph(childCount, opts = {}) {
-  const o = { ...LAYOUT_DEFAULTS, ...(opts && typeof opts === 'object' ? opts : {}) }
+export function formatAxisTime(ts, crossDay = false) {
+  if (!isFiniteNumber(ts)) return ''
+  const d = new Date(ts)
+  const p2 = (n) => String(n).padStart(2, '0')
+  const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`
+  return crossDay ? `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${hm}` : hm
+}
+
+/**
+ * 岗位泳道时间轴布局（方案二，2026-12-21 用户确认）：
+ * 每个岗位一行泳道；子会话卡按 created 映射横向位置，宽度按耗时映射；
+ * 运行中卡片从 created 一直延伸到「现在」时刻；等待中固定占位宽度；
+ * 同泳道卡片时间重叠时依次换行（row 递增）撑高泳道；
+ * 时间跨度不足 minSpanMs 时按 minSpanMs 铺开，容器过窄时轨道保持最小宽度横向滚动。
+ * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
+ * @param {object} opts 覆盖参数与 now（当前时间戳，默认 Date.now()）
+ * @returns {{canvasWidth:number, labelWidth:number, trackWidth:number, rangeStart:number,
+ *   rangeEnd:number, nowX:number, nowOffset:number, nowLabel:string,
+ *   lanes:Array<{key:string,roleLabel:string,color:string,short:string,count:number,top:number,height:number}>,
+ *   cards:Array<{index:number,laneKey:string,status:string,row:number,x:number,y:number,w:number,h:number}>,
+ *   ticks:Array<{x:number,offset:number,label:string,align:string}>,
+ *   lanesHeight:number}}
+ */
+export function layoutSessionLanes(children, opts = {}) {
+  const o = { ...LANE_DEFAULTS, ...(opts && typeof opts === 'object' ? opts : {}) }
   const num = (v, fallback) => (isFiniteNumber(v) && v > 0 ? v : fallback)
-  const canvasWidth = Math.floor(num(o.canvasWidth, LAYOUT_DEFAULTS.canvasWidth))
-  const minNodeWidth = num(o.minNodeWidth, LAYOUT_DEFAULTS.minNodeWidth)
-  const gapX = num(o.gapX, LAYOUT_DEFAULTS.gapX)
-  const gapY = num(o.gapY, LAYOUT_DEFAULTS.gapY)
-  const pad = num(o.pad, LAYOUT_DEFAULTS.pad)
-  const nodeHeight = num(o.nodeHeight, LAYOUT_DEFAULTS.nodeHeight)
-  const maxCols = Math.max(1, Math.floor(num(o.maxCols, LAYOUT_DEFAULTS.maxCols)))
-  const count = isFiniteNumber(childCount) && childCount > 0 ? Math.floor(childCount) : 0
-  const total = count + 1
+  const containerWidth = Math.max(320, Math.floor(num(o.containerWidth, LANE_DEFAULTS.containerWidth)))
+  const labelWidth = Math.floor(num(o.labelWidth, LANE_DEFAULTS.labelWidth))
+  const padRight = Math.floor(num(o.padRight, LANE_DEFAULTS.padRight))
+  const padY = Math.floor(num(o.padY, LANE_DEFAULTS.padY))
+  const minTrackWidth = Math.floor(num(o.minTrackWidth, LANE_DEFAULTS.minTrackWidth))
+  const cardHeight = Math.floor(num(o.cardHeight, LANE_DEFAULTS.cardHeight))
+  const cardGapX = Math.floor(num(o.cardGapX, LANE_DEFAULTS.cardGapX))
+  const cardGapY = Math.floor(num(o.cardGapY, LANE_DEFAULTS.cardGapY))
+  const minCardWidth = Math.floor(num(o.minCardWidth, LANE_DEFAULTS.minCardWidth))
+  const waitingCardWidth = Math.floor(num(o.waitingCardWidth, LANE_DEFAULTS.waitingCardWidth))
+  const minSpanMs = num(o.minSpanMs, LANE_DEFAULTS.minSpanMs)
+  const tickCount = Math.max(2, Math.floor(num(o.tickCount, LANE_DEFAULTS.tickCount)))
+  const now = isFiniteNumber(o.now) ? o.now : Date.now()
 
-  // 按容器宽度决定列数：每列至少 minNodeWidth，列宽均分剩余空间铺满整行
-  const available = Math.max(minNodeWidth, canvasWidth - pad * 2)
-  const cols = Math.max(1, Math.min(maxCols, Math.floor((available + gapX) / (minNodeWidth + gapX))))
-  const nodeWidth = Math.max(1, Math.floor((available - (cols - 1) * gapX) / cols))
-  const rows = Math.ceil(total / cols)
-  const canvasHeight = pad * 2 + rows * nodeHeight + (rows - 1) * gapY
+  const trackWidth = Math.max(minTrackWidth, containerWidth - labelWidth - padRight)
+  const canvasWidth = labelWidth + trackWidth + padRight
+  const list = Array.isArray(children)
+    ? children.map((n, index) => ({ n, index })).filter((it) => it.n && typeof it.n === 'object')
+    : []
+  if (list.length === 0) {
+    return {
+      canvasWidth,
+      labelWidth,
+      trackWidth,
+      rangeStart: now,
+      rangeEnd: now + minSpanMs,
+      nowX: labelWidth,
+      nowOffset: 0,
+      nowLabel: formatAxisTime(now, false),
+      lanes: [],
+      cards: [],
+      ticks: [],
+      lanesHeight: 0
+    }
+  }
 
-  // 蛇形时间线坐标：index 0 是根节点，随后按 created 升序的子节点
-  const positions = []
-  for (let i = 0; i < total; i += 1) {
-    const row = Math.floor(i / cols)
-    const inRow = i % cols
-    const col = row % 2 === 0 ? inRow : cols - 1 - inRow
-    positions.push({
-      x: pad + col * (nodeWidth + gapX),
-      y: pad + row * (nodeHeight + gapY),
-      w: nodeWidth,
-      h: nodeHeight
+  // 时间范围：起点取 min(now, 有效 created)，终点取 max(now, 有效 created, 终态结束时刻)
+  const createdValues = []
+  const endValues = []
+  for (const { n } of list) {
+    const status = GRAPH_STATUS[n.status] ? n.status : 'waiting'
+    if (!isFiniteNumber(n.created)) continue
+    createdValues.push(n.created)
+    if (status === 'running') {
+      endValues.push(now)
+    } else if (status === 'waiting') {
+      endValues.push(n.created)
+    } else if (isFiniteNumber(n.durationMs) && n.durationMs > 0) {
+      endValues.push(n.created + n.durationMs)
+    } else {
+      endValues.push(n.created)
+    }
+  }
+  const rangeStart = Math.min(now, ...createdValues)
+  let rangeEnd = Math.max(now, ...createdValues, ...endValues)
+  if (rangeEnd - rangeStart < minSpanMs) rangeEnd = rangeStart + minSpanMs
+  const span = rangeEnd - rangeStart
+  const timeToX = (ts) => {
+    const clamped = Math.min(Math.max(ts, rangeStart), rangeEnd)
+    return labelWidth + ((clamped - rangeStart) / span) * trackWidth
+  }
+
+  // 按岗位分组：泳道按固定顺序输出，仅包含有子会话的岗位
+  const groupMap = new Map()
+  for (const it of list) {
+    const key = laneKeyOfNode(it.n)
+    if (!groupMap.has(key)) groupMap.set(key, [])
+    groupMap.get(key).push(it)
+  }
+  const orderedKeys = LANE_ROLE_ORDER.filter((k) => groupMap.has(k))
+
+  const lanes = []
+  const cards = []
+  let cursorY = 0
+  for (const key of orderedKeys) {
+    const items = groupMap.get(key)
+    const first = items[0].n
+    const roleLabel = typeof first.roleLabel === 'string' && first.roleLabel
+      ? first.roleLabel
+      : (ROLE_LABELS[key] || ROLE_LABELS.generic)
+    const color = typeof first.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(first.color)
+      ? first.color
+      : (ROLE_COLORS[key] || ROLE_COLORS.generic)
+    const rowEnds = []
+    const laneCards = []
+    for (const { n, index } of items) {
+      const status = GRAPH_STATUS[n.status] ? n.status : 'waiting'
+      let startX = isFiniteNumber(n.created) ? timeToX(n.created) : labelWidth
+      let width
+      if (status === 'running') {
+        width = Math.max(minCardWidth, timeToX(now) - startX)
+      } else if (status === 'waiting') {
+        width = Math.max(minCardWidth, waitingCardWidth)
+      } else {
+        const dur = isFiniteNumber(n.durationMs) && n.durationMs > 0 ? n.durationMs : 0
+        width = Math.max(minCardWidth, (dur / span) * trackWidth)
+      }
+      width = Math.min(width, trackWidth)
+      startX = Math.min(Math.max(startX, labelWidth), labelWidth + trackWidth - width)
+      let row = -1
+      for (let r = 0; r < rowEnds.length; r += 1) {
+        if (rowEnds[r] <= startX - cardGapX) {
+          row = r
+          break
+        }
+      }
+      if (row === -1) {
+        row = rowEnds.length
+        rowEnds.push(0)
+      }
+      rowEnds[row] = startX + width
+      laneCards.push({ index, startX, width, row, status })
+    }
+    const rows = Math.max(1, rowEnds.length)
+    const height = padY * 2 + rows * cardHeight + (rows - 1) * cardGapY
+    const top = cursorY
+    cursorY += height
+    lanes.push({
+      key,
+      roleLabel,
+      color,
+      short: (roleLabel || '通').slice(0, 1),
+      count: items.length,
+      top,
+      height
+    })
+    for (const c of laneCards) {
+      cards.push({
+        index: c.index,
+        laneKey: key,
+        status: c.status,
+        row: c.row,
+        x: c.startX,
+        y: top + padY + c.row * (cardHeight + cardGapY),
+        w: c.width,
+        h: cardHeight
+      })
+    }
+  }
+  cards.sort((a, b) => a.index - b.index)
+
+  // 时间轴刻度：等分 span，首尾对齐
+  const crossDay = new Date(rangeStart).toDateString() !== new Date(rangeEnd).toDateString()
+  const ticks = []
+  for (let i = 0; i < tickCount; i += 1) {
+    const ratio = i / (tickCount - 1)
+    const ts = rangeStart + span * ratio
+    ticks.push({
+      x: labelWidth + trackWidth * ratio,
+      offset: trackWidth * ratio,
+      label: formatAxisTime(ts, crossDay),
+      align: i === 0 ? 'start' : (i === tickCount - 1 ? 'end' : 'middle')
     })
   }
-
-  // 相邻节点连线：同行水平贝塞尔，换行（蛇形折返处）垂直贝塞尔
-  const edges = []
-  for (let i = 0; i < count; i += 1) {
-    const a = positions[i]
-    const b = positions[i + 1]
-    const sameRow = a.y === b.y
-    let d
-    if (sameRow && b.x > a.x) {
-      const x1 = a.x + a.w
-      const y1 = a.y + a.h / 2
-      const x2 = b.x
-      const y2 = b.y + b.h / 2
-      const mx = (x1 + x2) / 2
-      d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`
-    } else if (sameRow) {
-      const x1 = a.x
-      const y1 = a.y + a.h / 2
-      const x2 = b.x + b.w
-      const y2 = b.y + b.h / 2
-      const mx = (x1 + x2) / 2
-      d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`
-    } else {
-      const x1 = a.x + a.w / 2
-      const y1 = a.y + a.h
-      const x2 = b.x + b.w / 2
-      const y2 = b.y
-      const my = (y1 + y2) / 2
-      d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`
-    }
-    edges.push({ index: i, d })
-  }
-
+  const nowX = timeToX(now)
   return {
     canvasWidth,
-    canvasHeight,
-    cols,
-    nodeWidth,
-    positions,
-    root: positions[0],
-    children: positions.slice(1),
-    edges
+    labelWidth,
+    trackWidth,
+    rangeStart,
+    rangeEnd,
+    nowX,
+    nowOffset: nowX - labelWidth,
+    nowLabel: formatAxisTime(now, false),
+    lanes,
+    cards,
+    ticks,
+    lanesHeight: cursorY
   }
 }

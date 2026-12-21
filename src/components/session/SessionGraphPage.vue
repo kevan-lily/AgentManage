@@ -1,7 +1,10 @@
 <!--
   SessionGraphPage：会话全屏关系流程图页（路由 /session-graph?sessionId=xxx）
-  - 结构：顶部栏（返回 · 标题与根会话信息 · 四态统计 · 刷新状态 · 手动刷新）+
-    关系流程画布（SessionGraphCanvas：根会话 → 子会话连线与节点）+ 状态图例
+  - 结构：顶部栏（返回 · 标题与根会话信息 · 可点击四态统计 · 刷新状态 · 手动刷新）+
+    岗位泳道时间轴画布（SessionGraphCanvas：根会话行 + 时间刻度轴 + 岗位泳道 +
+    子会话卡 + 「现在」时刻线）+ 状态图例
+  - 状态筛选：顶部四态统计为可点击按钮（2026-12-21 方案二），点击只看该状态子会话，
+    其余卡片与泳道变淡；点击「子会话 N」或再次点击已选状态恢复全部
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
     session.get（根会话）/ session.list({ parentID, limit: 100 })（子会话）/
     session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）
@@ -39,20 +42,50 @@
       </div>
 
       <div class="sg-topbar-right">
-        <div v-if="hasLoaded" class="sg-stats">
-          <span class="sg-stat sg-stat-total">子会话 {{ stats.total }}</span>
-          <span class="sg-stat st-running">
+        <div v-if="hasLoaded" class="sg-stats" role="group" aria-label="按状态筛选子会话">
+          <button
+            type="button"
+            class="sg-stat sg-stat-total"
+            :class="{ 'is-active': statusFilter === 'all' }"
+            :aria-pressed="statusFilter === 'all'"
+            @click="setStatusFilter('all')"
+          >子会话 {{ stats.total }}</button>
+          <button
+            type="button"
+            class="sg-stat st-running"
+            :class="{ 'is-active': statusFilter === 'running' }"
+            :aria-pressed="statusFilter === 'running'"
+            @click="toggleStatusFilter('running')"
+          >
             <i class="sg-stat-dot" />{{ GRAPH_STATUS.running.label }} {{ stats.running }}
-          </span>
-          <span class="sg-stat st-completed">
+          </button>
+          <button
+            type="button"
+            class="sg-stat st-completed"
+            :class="{ 'is-active': statusFilter === 'completed' }"
+            :aria-pressed="statusFilter === 'completed'"
+            @click="toggleStatusFilter('completed')"
+          >
             <i class="sg-stat-dot" />{{ GRAPH_STATUS.completed.label }} {{ stats.completed }}
-          </span>
-          <span class="sg-stat st-failed">
+          </button>
+          <button
+            type="button"
+            class="sg-stat st-failed"
+            :class="{ 'is-active': statusFilter === 'failed' }"
+            :aria-pressed="statusFilter === 'failed'"
+            @click="toggleStatusFilter('failed')"
+          >
             <i class="sg-stat-dot" />{{ GRAPH_STATUS.failed.label }} {{ stats.failed }}
-          </span>
-          <span class="sg-stat st-waiting">
+          </button>
+          <button
+            type="button"
+            class="sg-stat st-waiting"
+            :class="{ 'is-active': statusFilter === 'waiting' }"
+            :aria-pressed="statusFilter === 'waiting'"
+            @click="toggleStatusFilter('waiting')"
+          >
             <i class="sg-stat-dot" />{{ GRAPH_STATUS.waiting.label }} {{ stats.waiting }}
-          </span>
+          </button>
         </div>
         <span class="sg-refresh-info" :class="{ 'is-error': !!refreshError }">
           <template v-if="refreshError">{{ refreshError }}</template>
@@ -124,14 +157,14 @@
       </div>
 
       <div class="sg-canvas-scroll">
-        <SessionGraphCanvas :graph="graph" @open-node="openNode" @open-file="openFile" />
+        <SessionGraphCanvas :graph="graph" :status-filter="statusFilter" :now="nowTs" @open-node="openNode" @open-file="openFile" />
       </div>
       <div class="sg-legend">
-        <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中 · 流光快速推进</span>
-        <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成 · 绿色慢流光</span>
-        <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 红色虚线光点</span>
-        <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中 · 灰色虚线光点</span>
-        <span class="sg-legend-item sg-legend-tip">节点按创建时间沿蛇形时间线排布</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中 · 延伸至现在并流光</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成 · 绿色对勾</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 红色告警「需处理」</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中 · 虚线占位</span>
+        <span class="sg-legend-item sg-legend-tip">横轴为派发时间，同岗位子会话落在同一泳道；点击顶部状态可筛选</span>
       </div>
     </template>
 
@@ -198,6 +231,8 @@ const allSessions = ref([])
 const activeMap = ref({})
 const filesById = ref({})
 const nowTs = ref(Date.now())
+// 子会话状态筛选（顶部四态统计点击切换）：'all' | 'running' | 'completed' | 'failed' | 'waiting'
+const statusFilter = ref('all')
 
 // 弹窗状态
 const dialogVisible = ref(false)
@@ -290,6 +325,16 @@ const selectedTaskId = computed(() => {
 function onPickTask(id) {
   if (typeof id !== 'string' || !id || id === sessionId.value) return
   router.replace({ path: '/session-graph', query: { sessionId: id } })
+}
+// 状态筛选：点击某状态只看该状态子会话，再次点击已选状态恢复全部
+function toggleStatusFilter(status) {
+  if (!GRAPH_STATUS[status]) return
+  statusFilter.value = statusFilter.value === status ? 'all' : status
+}
+
+// 恢复显示全部子会话
+function setStatusFilter(status) {
+  statusFilter.value = GRAPH_STATUS[status] ? status : 'all'
 }
 const rootDirName = computed(() => {
   const loc = rootInfo.value?.location
@@ -489,6 +534,7 @@ function resetState() {
   error.value = ''
   refreshError.value = ''
   lastRefreshAt.value = 0
+  statusFilter.value = 'all'
   rootInfo.value = null
   childrenRaw.value = []
   activeMap.value = {}
@@ -617,10 +663,25 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   font-size: 12px;
   line-height: 18px;
+  font-family: inherit;
   white-space: nowrap;
   background: #f3f4f6;
   color: #4b5563;
   border: 1px solid #e5e7eb;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease, filter 0.15s ease;
+}
+.sg-stat:hover {
+  filter: brightness(0.98);
+}
+.sg-stat:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+.sg-stat.is-active {
+  font-weight: 600;
+  border-color: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent);
 }
 .sg-stat-total {
   background: #fff;

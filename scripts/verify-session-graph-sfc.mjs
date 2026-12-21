@@ -66,6 +66,7 @@ function inspectSfc(relPath) {
 
 const fx = inspectSfc('src/components/session/AgentRoleFx.vue')
 const node = inspectSfc('src/components/session/SessionGraphNode.vue')
+const laneCard = inspectSfc('src/components/session/SessionGraphLaneCard.vue')
 const canvas = inspectSfc('src/components/session/SessionGraphCanvas.vue')
 const diff = inspectSfc('src/components/session/FileDiffDialog.vue')
 const sub = inspectSfc('src/components/session/SubSessionDialog.vue')
@@ -83,6 +84,7 @@ const routerSrc = (() => {
 
 assert(fx.exists && fx.errors.length === 0, 'AgentRoleFx.vue 存在且 parse + compileScript + compileTemplate 零错误')
 assert(node.exists && node.errors.length === 0, 'SessionGraphNode.vue 存在且编译零错误')
+assert(laneCard.exists && laneCard.errors.length === 0, 'SessionGraphLaneCard.vue 存在且编译零错误')
 assert(canvas.exists && canvas.errors.length === 0, 'SessionGraphCanvas.vue 存在且编译零错误')
 assert(diff.exists && diff.errors.length === 0, 'FileDiffDialog.vue 存在且编译零错误')
 assert(sub.exists && sub.errors.length === 0, 'SubSessionDialog.vue 存在且编译零错误')
@@ -193,77 +195,131 @@ assert(
   '节点标题行展示创建时间（时间线顺序依据）'
 )
 
-// ===== SessionGraphCanvas：连线与流动光点 =====
+// ===== SessionGraphLaneCard：岗位泳道子会话卡契约 =====
+
+assert(
+  /class="lane-card"/.test(laneCard.tpl) && /:class="'status-' \+ status"/.test(laneCard.tpl),
+  '泳道卡片根元素 class=lane-card 并按状态输出 status-<状态> class'
+)
+assert(
+  /role="button"/.test(laneCard.tpl) && /tabindex="0"/.test(laneCard.tpl)
+    && /@click="onOpen"/.test(laneCard.tpl)
+    && /@keydown\.enter\.prevent="onOpen"/.test(laneCard.tpl)
+    && /@keydown\.space\.prevent="onOpen"/.test(laneCard.tpl),
+  '泳道卡片可点击且支持 Enter / Space 键盘打开'
+)
+assert(
+  /function onOpen\(\) \{[\s\S]{0,40}emit\('open', props\.node\)[\s\S]{0,20}\}/.test(laneCard.src)
+    && /defineEmits\(\['open'\]\)/.test(laneCard.src),
+  '泳道卡片 onOpen 触发 open 事件携带节点'
+)
+assert(
+  /class="lane-card-shimmer"/.test(laneCard.tpl) && /status === 'running'/.test(laneCard.tpl)
+    && /@keyframes lane-card-shimmer/.test(laneCard.src)
+    && /lane-card\.status-running/.test(laneCard.src),
+  '运行中泳道卡片带底部流光与蓝色描边'
+)
+assert(
+  /需处理/.test(laneCard.tpl) && /status === 'failed'/.test(laneCard.tpl)
+    && /lane-card\.status-failed/.test(laneCard.src),
+  '失败泳道卡片带「需处理」标记与红色样式'
+)
+assert(
+  /GRAPH_STATUS\[s\] \? s : 'waiting'/.test(laneCard.src)
+    && /lane-card\.status-waiting/.test(laneCard.src),
+  '泳道卡片非法状态兜底 waiting 且带虚线样式'
+)
+assert(
+  /fileCount/.test(laneCard.src) && /\{\{ fileCount \}\} 文件/.test(laneCard.tpl),
+  '泳道卡片展示生成文件数'
+)
+assert(
+  /prefers-reduced-motion: reduce/.test(laneCard.src) && /animation: none !important/.test(laneCard.src),
+  '泳道卡片遵守 prefers-reduced-motion'
+)
+
+// ===== SessionGraphCanvas：岗位泳道时间轴（方案二，2026-12-21） =====
 
 assert(
   /import SessionGraphNode from '\.\/SessionGraphNode\.vue'/.test(canvas.src)
-    && /import \{ layoutSessionGraph, GRAPH_STATUS \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
-  '画布引入 layoutSessionGraph 与 SessionGraphNode'
+    && /import SessionGraphLaneCard from '\.\/SessionGraphLaneCard\.vue'/.test(canvas.src)
+    && /import \{ layoutSessionLanes, GRAPH_STATUS \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
+  '画布引入 layoutSessionLanes、SessionGraphNode 与 SessionGraphLaneCard'
 )
 assert(
-  /const layout = computed\(\(\) => layoutSessionGraph\(children\.value\.length, \{[\s\S]{0,120}canvasWidth: measuredWidth\.value/.test(canvas.src),
-  '画布布局用纯函数 layoutSessionGraph 计算（传入容器宽度自适应列数）'
+  /layoutSessionLanes\(children\.value, \{/.test(canvas.src)
+    && /containerWidth: measuredWidth\.value > 0 \? measuredWidth\.value : 1440/.test(canvas.src)
+    && /now: nowMs\.value/.test(canvas.src),
+  '画布布局用纯函数 layoutSessionLanes 计算（传入容器宽度与当前时间）'
 )
 assert(
   /ResizeObserver/.test(canvas.src) && /wrapRef/.test(canvas.src) && /measuredWidth/.test(canvas.src),
-  '画布监听容器宽度（ResizeObserver）实时重算布局铺满界面'
+  '画布监听容器宽度（ResizeObserver）实时重算布局'
 )
 assert(
-  /:d="edge\.d"/.test(canvas.tpl) && /:class="'edge-' \+ edgeStatus\(edge\.index\)"/.test(canvas.tpl),
-  '连线路径取 edge.d 且按子会话状态输出 edge-<状态> class'
+  /statusFilter: \{ type: String, default: 'all' \}/.test(canvas.src)
+    && /function isDimStatus\(status\)/.test(canvas.src)
+    && /if \(filter === 'all' \|\| !GRAPH_STATUS\[filter\]\) return false/.test(canvas.src)
+    && /return status !== filter/.test(canvas.src),
+  '画布按 statusFilter 将不匹配状态的卡片置灰'
 )
 assert(
-  /v-if="edgeStatus\(edge\.index\) === 'running'"/.test(canvas.tpl)
-    && /<mpath :href="'#sg-edge-' \+ edge\.index" \/>/.test(canvas.tpl),
-  '运行中连线渲染流动光点（mpath 沿路径）'
-)
-assert(
-  /<animateMotion dur="1\.5s" repeatCount="indefinite" begin="0s">/.test(canvas.tpl)
-    && /<animateMotion dur="1\.5s" repeatCount="indefinite" begin="0\.5s">/.test(canvas.tpl)
-    && /<animateMotion dur="1\.5s" repeatCount="indefinite" begin="1s">/.test(canvas.tpl),
-  '运行中连线 3 枚错峰流动光点（1.5s，begin 0s / 0.5s / 1s）'
-)
-assert(
-  /v-else-if="edgeStatus\(edge\.index\) === 'completed'"/.test(canvas.tpl)
-    && /<animateMotion dur="3\.6s" repeatCount="indefinite" begin="0s">/.test(canvas.tpl)
-    && /<animateMotion dur="3\.6s" repeatCount="indefinite" begin="1\.8s">/.test(canvas.tpl),
-  '已完成连线 2 枚慢流光点（3.6s，begin 0s / 1.8s）'
-)
-assert(
-  /edgeStatus\(edge\.index\) === 'failed'/.test(canvas.tpl) && /flow-dot-fail/.test(canvas.tpl)
-    && /flow-dot-wait/.test(canvas.tpl),
-  '失败与等待连线各有光点动效（时间线全程流动）'
-)
-assert(
-  /animationDelay: Math\.min\(i, 16\) \* 45 \+ 'ms'/.test(canvas.tpl)
-    && /@keyframes sg-node-in/.test(canvas.src),
-  '节点按时间线序号错峰入场'
-)
-assert(
-  /edge-running/.test(canvas.src) && /edge-completed/.test(canvas.src)
-    && /edge-failed/.test(canvas.src) && /edge-waiting/.test(canvas.src),
-  '连线四态样式齐备（蓝实线 / 绿实线 / 红虚线 / 灰虚线）'
-)
-assert(
-  /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl),
-  '无子会话显示空态提示「当前会话暂未派发子会话」'
-)
-assert(
-  /@open="\(n\) => emit\('open-node', n\)"/.test(canvas.tpl)
+  /<SessionGraphNode\s+v-if="rootNode"\s+:node="rootNode"\s+:is-root="true"/.test(canvas.tpl)
+    && /@open="\(n\) => emit\('open-node', n\)"/.test(canvas.tpl)
     && /@open-file="\(f, n\) => emit\('open-file', f, n\)"/.test(canvas.tpl),
-  '画布透传 open-node 与 open-file 事件'
+  '根节点（首席技术官会话）仍用 SessionGraphNode 渲染并绑定 open-node / open-file'
 )
 assert(
-  /<SessionGraphNode[\s\S]{0,120}:node="rootNode"[\s\S]{0,120}:is-root="true"[\s\S]{0,160}@open="\(n\) => emit\('open-node', n\)"[\s\S]{0,120}@open-file="\(f, n\) => emit\('open-file', f, n\)"/.test(canvas.tpl),
-  '根节点（首席技术官会话）绑定 open-node / open-file，可点击查看会话'
+  /class="sg-segbar"/.test(canvas.tpl) && /v-for="seg in progressSegs"/.test(canvas.tpl),
+  '根会话行右侧渲染完成进度分段条'
+)
+assert(
+  /v-for="\(tick, i\) in layout\.ticks"/.test(canvas.tpl) && /class="sg-tick"/.test(canvas.tpl)
+    && /class="sg-now-flag"/.test(canvas.tpl),
+  '时间轴渲染刻度与「现在」时刻标签'
+)
+assert(
+  /v-for="lane in layout\.lanes"/.test(canvas.tpl) && /class="sg-lane"/.test(canvas.tpl)
+    && /:class="\{ 'is-dim': laneDim\(lane\) \}"/.test(canvas.tpl),
+  '岗位泳道按 layout.lanes 渲染且无匹配状态的泳道变淡'
+)
+assert(
+  /v-for="card in layout\.cards"/.test(canvas.tpl)
+    && /<SessionGraphLaneCard :node="children\[card\.index\]" @open="\(n\) => emit\('open-node', n\)" \/>/.test(canvas.tpl),
+  '子会话卡片按 layout.cards 绝对定位并由 SessionGraphLaneCard 渲染，点击透传 open-node'
+)
+assert(
+  /:class="\{ 'is-dim': isDimStatus\(card\.status\) \}"/.test(canvas.tpl),
+  '不匹配状态筛选的子会话卡片置灰'
+)
+assert(
+  /class="sg-now-line"/.test(canvas.tpl) && /layout\.nowX/.test(canvas.tpl),
+  '泳道区渲染贯穿泳道的「现在」时刻线'
+)
+assert(
+  /animationDelay: Math\.min\(card\.index, 16\) \* 45 \+ 'ms'/.test(canvas.tpl)
+    && /@keyframes sg-node-in/.test(canvas.src),
+  '子会话卡片按时间顺序错峰入场'
+)
+assert(
+  /children\.length > 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl),
+  '无子会话显示空态提示「当前会话暂未派发子会话」'
 )
 assert(
   /const emit = defineEmits\(\['open-node', 'open-file'\]\)/.test(canvas.src),
   '画布 defineEmits 声明 open-node / open-file'
 )
 assert(
-  /prefers-reduced-motion: reduce/.test(canvas.src) && /\.flow-dot \{[\s\S]{0,60}display: none/.test(canvas.src),
-  '画布减弱动效时隐藏流光点并停止动画'
+  /const props = defineProps\(\{[\s\S]{0,160}graph:[\s\S]{0,260}statusFilter:[\s\S]{0,120}now:/.test(canvas.src),
+  '画布 props 声明 graph / statusFilter / now'
+)
+assert(
+  /prefers-reduced-motion: reduce/.test(canvas.src) && /animation: none !important/.test(canvas.src),
+  '画布遵守 prefers-reduced-motion 并关闭动画'
+)
+assert(
+  /v-html/.test(canvas.tpl) === false,
+  '画布不新增 v-html（文本全部插值渲染）'
 )
 
 // ===== FileDiffDialog：差异弹窗契约 =====
@@ -448,8 +504,39 @@ assert(
   '顶部展示每 5 秒自动刷新状态与手动刷新按钮 loading 态'
 )
 assert(
-  /<SessionGraphCanvas :graph="graph" @open-node="openNode" @open-file="openFile" \/>/.test(page.tpl),
-  '画布接收 graph 并接住 open-node / open-file'
+  /<SessionGraphCanvas :graph="graph" :status-filter="statusFilter" :now="nowTs" @open-node="openNode" @open-file="openFile" \/>/.test(page.tpl),
+  '画布接收 graph / statusFilter / now 并接住 open-node / open-file'
+)
+assert(
+  /class="sg-stat sg-stat-total"/.test(page.tpl) && /@click="setStatusFilter\('all'\)"/.test(page.tpl),
+  '「子会话总数」统计为按钮，点击恢复显示全部状态'
+)
+assert(
+  /class="sg-stat st-running"[\s\S]{0,200}@click="toggleStatusFilter\('running'\)"/.test(page.tpl)
+    && /class="sg-stat st-completed"[\s\S]{0,200}@click="toggleStatusFilter\('completed'\)"/.test(page.tpl)
+    && /class="sg-stat st-failed"[\s\S]{0,200}@click="toggleStatusFilter\('failed'\)"/.test(page.tpl)
+    && /class="sg-stat st-waiting"[\s\S]{0,200}@click="toggleStatusFilter\('waiting'\)"/.test(page.tpl),
+  '四态统计徽章为可点击筛选按钮（toggleStatusFilter）'
+)
+assert(
+  /:class="\{ 'is-active': statusFilter === 'all' \}"/.test(page.tpl)
+    && /:aria-pressed="statusFilter === 'all'"/.test(page.tpl),
+  '统计按钮回显当前筛选态（is-active + aria-pressed）'
+)
+assert(
+  /const statusFilter = ref\('all'\)/.test(page.src)
+    && /function toggleStatusFilter\(status\)[\s\S]{0,200}statusFilter\.value = statusFilter\.value === status \? 'all' : status/.test(page.src)
+    && /function setStatusFilter\(status\)/.test(page.src),
+  '页面维护 statusFilter 状态并提供切换/恢复全部函数'
+)
+assert(
+  /function resetState\(\)[\s\S]{0,1200}statusFilter\.value = 'all'/.test(page.src),
+  '切换会话或离开时重置状态筛选为全部'
+)
+assert(
+  /运行中 · 延伸至现在并流光/.test(page.tpl) && /失败 · 红色告警「需处理」/.test(page.tpl)
+    && /横轴为派发时间，同岗位子会话落在同一泳道/.test(page.tpl),
+  '图例文案更新为岗位泳道时间轴四态口径'
 )
 assert(
   /<SubSessionDialog v-model="dialogVisible" :node="dialogNode" \/>/.test(page.tpl)
