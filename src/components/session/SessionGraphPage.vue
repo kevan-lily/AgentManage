@@ -7,7 +7,9 @@
     session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
-  - 弹窗：点子节点弹出 SubSessionDialog（只读消息流 + 文件清单）；点文件 chip 弹出 FileDiffDialog
+  - 抽屉：点击任一节点（含首席技术官根节点）打开 SubSessionDialog 右侧宽抽屉（只读消息流 + 文件清单）；
+    点文件 chip 弹出 FileDiffDialog
+  - 筛选：图谱头顶胶囊按钮直接点击切换正在执行的首席技术官任务（2026-12-21 用户要求，不用下拉）
   - 边界：缺少 sessionId 显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
 -->
 <template>
@@ -89,35 +91,30 @@
 
     <!-- 关系流程画布 -->
     <template v-else-if="hasLoaded">
-      <!-- 岗位任务筛选（2026-12-21 用户要求）：图谱头顶选择正在执行的首席技术官任务，切换后重载关系图 -->
+      <!-- 岗位任务筛选（2026-12-21 用户要求）：图谱头顶直接点击切换正在执行的首席技术官任务 -->
       <div class="sg-task-filter">
         <div class="sg-task-filter-head">
           <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
           <span class="sg-task-filter-title">首席技术官 · 正在执行的任务</span>
           <span class="sg-task-filter-count">{{ runningCtoTasks.length }}</span>
         </div>
-        <el-select
-          :model-value="selectedTaskId"
-          class="sg-task-select"
-          size="small"
-          filterable
-          :disabled="taskOptions.length === 0"
-          placeholder="选择正在执行的首席技术官任务"
-          @change="onPickTask"
-        >
-          <el-option
+        <div v-if="taskOptions.length > 0" class="sg-task-chips" role="group" aria-label="正在执行的首席技术官任务">
+          <button
             v-for="t in taskOptions"
             :key="t.id"
-            :label="t.title"
-            :value="t.id"
+            type="button"
+            class="sg-task-chip"
+            :class="{ 'is-active': t.id === selectedTaskId, 'is-running': t.running }"
+            :aria-pressed="t.id === selectedTaskId"
+            :title="t.title + ' · ' + t.metaText + '（点击切换关系图）'"
+            @click="onPickTask(t.id)"
           >
-            <div class="sg-task-option">
-              <span class="sg-task-option-title">{{ t.title }}</span>
-              <span class="sg-task-option-meta" :class="{ 'is-running': t.running }">{{ t.metaText }}</span>
-            </div>
-          </el-option>
-        </el-select>
-        <span v-if="runningCtoTasks.length === 0" class="sg-task-filter-hint">当前无正在执行的首席技术官任务</span>
+            <span v-if="t.running" class="sg-task-chip-dot" aria-hidden="true" />
+            <span class="sg-task-chip-title">{{ t.title }}</span>
+            <span class="sg-task-chip-meta">{{ t.metaText }}</span>
+          </button>
+        </div>
+        <span v-else class="sg-task-filter-hint">当前无正在执行的首席技术官任务</span>
       </div>
 
       <div class="sg-canvas-scroll">
@@ -235,7 +232,7 @@ const taskOptions = computed(() => {
     id: t.id,
     title: t.title,
     running: true,
-    metaText: t.durationMs !== null ? `执行中 · 已运行 ${formatDuration(t.durationMs)}` : '执行中'
+    metaText: t.durationMs !== null ? `已运行 ${formatDuration(t.durationMs)}` : '执行中'
   }))
   const root = rootNode.value
   const rootId = root && typeof root.id === 'string' ? root.id : ''
@@ -366,8 +363,9 @@ async function loadGraph({ initial = false, manual = false } = {}) {
       : (Array.isArray(childrenRes) ? childrenRes : [])
     const active = activeRes?.data ?? activeRes
 
-    // 文件差异：并发受控 + 缓存复用
-    const nextFiles = await loadChildFiles(client, children, seq)
+    // 文件差异：并发受控 + 缓存复用（根会话与子会话都挂差异，根节点点击查看时可见文件清单）
+    const rootForFiles = root && typeof root === 'object' && typeof root.id === 'string' ? root : { id: sid }
+    const nextFiles = await loadChildFiles(client, [rootForFiles, ...children], seq)
     if (seq !== reqSeq || sessionId.value !== sid) return
 
     rootInfo.value = root && typeof root === 'object' ? root : null
@@ -633,9 +631,9 @@ onBeforeUnmount(() => {
 /* 岗位任务筛选条（图谱头顶）：选择正在执行的首席技术官任务 */
 .sg-task-filter {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: 8px 14px;
   padding: 10px 14px;
   margin-bottom: 12px;
   background: #fff;
@@ -647,6 +645,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  height: 30px;
   font-size: 13px;
   font-weight: 600;
   color: #374151;
@@ -670,33 +669,83 @@ onBeforeUnmount(() => {
   color: #92400e;
   background: #fef3c7;
 }
-.sg-task-select {
-  width: 360px;
-  max-width: 100%;
-}
-.sg-task-option {
+.sg-task-chips {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 320px;
 }
-.sg-task-option-title {
+.sg-task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #f9fafb;
+  color: #4b5563;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.sg-task-chip:hover {
+  border-color: #d4b25c;
+  background: #fffbeb;
+  color: #374151;
+}
+.sg-task-chip:focus-visible {
+  outline: 2px solid #b8860b;
+  outline-offset: 1px;
+}
+.sg-task-chip.is-active {
+  border-color: #b8860b;
+  background: #fdf6e3;
+  color: #7c5c08;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(184, 134, 11, 0.18);
+}
+.sg-task-chip-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2563eb;
+  animation: sg-chip-pulse 1.4s ease-out infinite;
+}
+.sg-task-chip-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sg-task-option-meta {
+.sg-task-chip-meta {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: 11px;
+  font-weight: 400;
   color: #9ca3af;
+  white-space: nowrap;
 }
-.sg-task-option-meta.is-running {
-  color: #1d4ed8;
+.sg-task-chip.is-running .sg-task-chip-meta {
+  color: #2563eb;
+}
+.sg-task-chip.is-active .sg-task-chip-meta {
+  color: #92702a;
 }
 .sg-task-filter-hint {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
   font-size: 12px;
   color: #9ca3af;
+}
+@keyframes sg-chip-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45); }
+  70% { box-shadow: 0 0 0 5px rgba(37, 99, 235, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
 }
 
 /* 画布滚动区 */
@@ -740,6 +789,9 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .sg-page .is-loading {
+    animation: none !important;
+  }
+  .sg-task-chip-dot {
     animation: none !important;
   }
 }

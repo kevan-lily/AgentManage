@@ -151,16 +151,21 @@ assert(
   '节点按根/子与 status-<状态> 输出 class'
 )
 assert(
-  /role="button"/.test(node.tpl) || /:role="isRoot \? undefined : 'button'"/.test(node.tpl),
-  '子节点卡片可点击（role=button）'
+  /role="button"/.test(node.tpl) && /tabindex="0"/.test(node.tpl) && !/:role="isRoot \? undefined/.test(node.tpl),
+  '根节点与子节点卡片均可点击（role=button + tabindex=0）'
 )
 assert(
   /@keydown\.enter\.prevent="onOpen"/.test(node.tpl) && /@keydown\.space\.prevent="onOpen"/.test(node.tpl),
-  '子节点支持 Enter / Space 键盘打开'
+  '节点支持 Enter / Space 键盘打开'
 )
 assert(
-  /function onOpen\(\)[\s\S]{0,120}if \(props\.isRoot\) return[\s\S]{0,80}emit\('open', props\.node\)/.test(node.src),
-  'onOpen 根节点不触发，子节点 emit open'
+  /function onOpen\(\) \{[\s\S]{0,40}emit\('open', props\.node\)[\s\S]{0,20}\}/.test(node.src)
+    && !/if \(props\.isRoot\) return/.test(node.src),
+  'onOpen 对根节点与子节点都 emit open（首席技术官会话可点击查看）'
+)
+assert(
+  /点击查看首席技术官会话详情/.test(node.tpl) && /\.sg-node \{[\s\S]{0,60}cursor: pointer/.test(node.src),
+  '根节点提示文案与整卡手型光标可点击'
 )
 assert(
   /@click\.stop="onFile\(f\)"/.test(node.tpl) && /emit\('open-file', f, props\.node\)/.test(node.src),
@@ -247,6 +252,10 @@ assert(
   /@open="\(n\) => emit\('open-node', n\)"/.test(canvas.tpl)
     && /@open-file="\(f, n\) => emit\('open-file', f, n\)"/.test(canvas.tpl),
   '画布透传 open-node 与 open-file 事件'
+)
+assert(
+  /<SessionGraphNode[\s\S]{0,120}:node="rootNode"[\s\S]{0,120}:is-root="true"[\s\S]{0,160}@open="\(n\) => emit\('open-node', n\)"[\s\S]{0,120}@open-file="\(f, n\) => emit\('open-file', f, n\)"/.test(canvas.tpl),
+  '根节点（首席技术官会话）绑定 open-node / open-file，可点击查看会话'
 )
 assert(
   /const emit = defineEmits\(\['open-node', 'open-file'\]\)/.test(canvas.src),
@@ -336,13 +345,27 @@ assert(
   '同一节点 id 未变且弹窗保持打开时不重置消息与滚动'
 )
 assert(
-  /width="min\(1320px, 94vw\)"/.test(sub.tpl) && /top="4vh"/.test(sub.tpl)
-    && /append-to-body/.test(sub.tpl) && /destroy-on-close/.test(sub.tpl),
-  '子会话弹窗宽 min(1320px, 94vw)、top 4vh、append-to-body、destroy-on-close'
+  /<el-drawer[\s\S]{0,260}:model-value="props\.modelValue"[\s\S]{0,220}size="86%"[\s\S]{0,200}append-to-body[\s\S]{0,120}destroy-on-close/.test(sub.tpl),
+  '子会话详情改为右侧宽抽屉（size 86%、append-to-body、destroy-on-close）'
 )
 assert(
-  /\.sub-msgs \{[\s\S]{0,120}height: calc\(72vh - 220px\)[\s\S]{0,80}max-height: 66vh/.test(sub.src),
-  '子会话消息区放大（calc(72vh - 220px)，上限 66vh）'
+  /direction="rtl"/.test(sub.tpl) && /class="sg-sub-drawer"/.test(sub.tpl)
+    && !/<el-dialog/.test(sub.tpl) && !/<el-dialog/.test(sub.src),
+  '抽屉从右侧滑出（direction rtl）且替换旧 el-dialog'
+)
+assert(
+  /\.sub-body \{[\s\S]{0,160}flex: 1;[\s\S]{0,80}min-height: 0;[\s\S]{0,80}flex-direction: column/.test(sub.src),
+  '抽屉内容区 flex:1 撑满高度'
+)
+assert(
+  /\.sub-msgs \{[\s\S]{0,120}flex: 1;[\s\S]{0,80}min-height: 0;[\s\S]{0,80}overflow: auto/.test(sub.src)
+    && !/calc\(72vh - 220px\)/.test(sub.src),
+  '消息区 flex:1 自撑剩余高度内部滚动，移除旧小弹窗 calc 高度'
+)
+assert(
+  /\.sg-sub-drawer \.el-drawer__body \{[\s\S]{0,160}display: flex;[\s\S]{0,80}flex-direction: column;[\s\S]{0,80}overflow: hidden;/.test(sub.src)
+    && /\.sg-sub-drawer \.el-drawer__header \{/.test(sub.src),
+  '非 scoped 块限定 .sg-sub-drawer 的抽屉 body/header 布局'
 )
 assert(
   /prefers-reduced-motion: reduce/.test(sub.src),
@@ -457,8 +480,17 @@ assert(
   '筛选条标题为「首席技术官 · 正在执行的任务」'
 )
 assert(
-  /<el-select[\s\S]{0,260}:model-value="selectedTaskId"[\s\S]{0,420}filterable[\s\S]{0,300}:disabled="taskOptions\.length === 0"[\s\S]{0,300}placeholder="选择正在执行的首席技术官任务"[\s\S]{0,120}@change="onPickTask"/.test(page.tpl),
-  '下拉选择绑定 selectedTaskId、支持输入过滤、无可选任务时禁用、变更走 onPickTask'
+  !/<el-select/.test(page.tpl) && !/el-option/.test(page.tpl) && !/sg-task-select/.test(page.tpl),
+  '任务筛选不使用下拉选择（已按用户反馈移除 el-select）'
+)
+assert(
+  /class="sg-task-chips"/.test(page.tpl) && /class="sg-task-chip"/.test(page.tpl)
+    && /v-for="t in taskOptions"[\s\S]{0,520}@click="onPickTask\(t\.id\)"/.test(page.tpl),
+  '候选取任务渲染为可直接点击的按钮胶囊，点击走 onPickTask'
+)
+assert(
+  /'is-active': t\.id === selectedTaskId/.test(page.tpl) && /:aria-pressed="t\.id === selectedTaskId"/.test(page.tpl),
+  '当前查看任务胶囊高亮（is-active + aria-pressed）'
 )
 assert(
   /function onPickTask\(id\)[\s\S]{0,420}router\.replace\(\{ path: '\/session-graph', query: \{ sessionId: id \} \}\)/.test(page.src),
@@ -478,12 +510,17 @@ assert(
   '当前查看的首席技术官任务非运行中也保留在候选中（含状态标注）'
 )
 assert(
-  /当前无正在执行的首席技术官任务/.test(page.tpl) && /sg-task-option-meta/.test(page.tpl),
-  '无执行中任务时给空态提示，候选项带执行中/耗时附注'
+  /当前无正在执行的首席技术官任务/.test(page.tpl) && /sg-task-chip-meta/.test(page.tpl)
+    && /sg-task-chip-dot/.test(page.tpl),
+  '无执行中任务时给空态提示，运行中任务胶囊带脉动点与耗时附注'
 )
 assert(
-  /\.sg-task-filter \{[\s\S]{0,260}border-radius: 12px/.test(page.src) && /\.sg-task-select \{[\s\S]{0,80}width: 360px/.test(page.src),
-  '筛选条与下拉选择样式落地'
+  /\.sg-task-filter \{[\s\S]{0,260}border-radius: 12px/.test(page.src) && /\.sg-task-chip\.is-active \{[\s\S]{0,120}border-color: #b8860b/.test(page.src),
+  '筛选条与任务胶囊（含选中态）样式落地'
+)
+assert(
+  /\[rootForFiles, \.\.\.children\]/.test(page.src),
+  '根会话文件差异与子会话一起拉取（根节点点击查看时可见文件清单）'
 )
 
 // ===== 路由与 App.vue =====

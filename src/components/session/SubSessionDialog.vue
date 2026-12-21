@@ -1,20 +1,23 @@
 <!--
-  SubSessionDialog：子会话详情弹窗（只读）
+  SubSessionDialog：会话详情抽屉（只读；2026-12-21 用户要求由小弹窗改为右侧宽抽屉，整屏高度展示消息流）
   - 头部：岗位头像 + 装饰动效 + 标题 + 状态徽章 + 元信息（岗位 / 创建时间 / 耗时 / 会话 ID）
-  - 生成文件清单 chips：点击在弹窗内打开 FileDiffDialog 查看差异
+  - 生成文件清单 chips：点击打开 FileDiffDialog 查看差异
   - 「隐藏思考与工具」开关（默认开）+ 消息条数 + 刷新消息按钮
   - 消息流：打开或切换节点时拉最近 50 条（message.list order desc）→ 按 time.created 升序
     → extractMessages → buildMessageFlow → SessionMessageFlow（只读，不可点选项）
+  - 布局：抽屉 body 改 flex 纵向，消息区 flex:1 自撑剩余高度内部滚动（不再写死 calc 高度）
   - 请求序号守卫：连续切换节点时旧响应丢弃；加载失败显示错误与重试
+  - 注意：el-drawer 内部节点拿不到组件 scope id，body 的 flex 布局写在文件末尾非 scoped 块，
+    用专属 class .sg-sub-drawer 限定，避免影响其它抽屉
 -->
 <template>
-  <el-dialog
+  <el-drawer
     :model-value="props.modelValue"
-    width="min(1320px, 94vw)"
-    top="4vh"
+    direction="rtl"
+    size="86%"
     append-to-body
     destroy-on-close
-    class="sg-sub-dialog"
+    class="sg-sub-drawer"
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
     <template #header>
@@ -99,9 +102,9 @@
       </div>
     </div>
 
-    <!-- 文件差异弹窗（嵌套在本弹窗内） -->
+    <!-- 文件差异弹窗（嵌套在本抽屉内） -->
     <FileDiffDialog v-model="diffVisible" :file="diffFile" />
-  </el-dialog>
+  </el-drawer>
 </template>
 
 <script setup>
@@ -118,7 +121,7 @@ import { GRAPH_STATUS, ROLE_COLORS, formatDuration } from '../../utils/sessionGr
 const props = defineProps({
   // 弹窗显隐（v-model）
   modelValue: { type: Boolean, default: false },
-  // 子会话节点（图谱节点对象，弹窗内只读展示）
+  // 子会话节点（图谱节点对象，抽屉内只读展示）
   node: { type: Object, default: null }
 })
 
@@ -227,7 +230,7 @@ function openDiff(f) {
   diffVisible.value = true
 }
 
-// 打开弹窗或切换子会话时重置隐藏开关并加载消息
+// 打开抽屉或切换节点时重置隐藏开关并加载消息
 // 注意：多源数组 watch（每个来源独立比较），不能用 () => [a, b] 返回新数组，
 // 否则父级轮询替换 node 引用时（即便 id 不变）也会触发回调、重置消息与滚动位置
 watch(
@@ -328,6 +331,8 @@ watch(
 }
 
 .sub-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -400,9 +405,8 @@ watch(
 }
 
 .sub-msgs {
-  min-height: 300px;
-  height: calc(72vh - 220px);
-  max-height: 66vh;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 6px 4px;
   display: flex;
@@ -436,5 +440,22 @@ watch(
   .sub-body * {
     animation: none !important;
   }
+}
+</style>
+
+<style>
+/* 非 scoped：el-drawer 抽屉容器拿不到组件 scope id，body 的 flex 布局用专属 class .sg-sub-drawer 限定，
+   避免影响其它抽屉；消息区以 flex 自撑整屏高度，去掉旧的 calc 高度魔法数 */
+.sg-sub-drawer .el-drawer__header {
+  margin-bottom: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid #e5e7eb;
+}
+.sg-sub-drawer .el-drawer__body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px 20px 18px;
+  min-height: 0;
 }
 </style>

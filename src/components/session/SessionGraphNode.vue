@@ -3,16 +3,16 @@
   - 左列：AvatarIcon（岗位头像，运行中 working 弹跳）+ AgentRoleFx（岗位专属装饰动效）
   - 中列：标题、岗位名标签、状态徽章（运行中脉动点 / 已完成对勾 / 失败叉 / 等待中时钟）、耗时
   - 底部：生成文件 chips（最多展示 4 个，其余 +N；点击 stopPropagation 触发 open-file）
-  - 根节点不可点击；子节点整卡 role=button，点击 / Enter / Space 触发 open
+  - 根节点与子节点整卡均可点击（role=button，点击 / Enter / Space 触发 open，查看会话抽屉）
 -->
 <template>
   <div
     class="sg-node"
     :class="[isRoot ? 'is-root' : 'is-child', 'status-' + status, { 'fx-host': true }]"
     :style="{ '--role-color': roleColor }"
-    :role="isRoot ? undefined : 'button'"
-    :tabindex="isRoot ? undefined : 0"
-    :title="isRoot ? titleText : '点击查看子会话详情'"
+    role="button"
+    tabindex="0"
+    :title="isRoot ? '点击查看首席技术官会话详情' : '点击查看子会话详情'"
     @click="onOpen"
     @keydown.enter.prevent="onOpen"
     @keydown.space.prevent="onOpen"
@@ -132,7 +132,6 @@ function shortName(file) {
 }
 
 function onOpen() {
-  if (props.isRoot) return
   emit('open', props.node)
 }
 
@@ -157,11 +156,11 @@ function onFile(f) {
   overflow: hidden;
   transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
 }
-.sg-node.is-child {
+.sg-node {
   cursor: pointer;
 }
-.sg-node.is-child:hover,
-.sg-node.is-child:focus-visible {
+.sg-node:hover,
+.sg-node:focus-visible {
   transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.1);
   border-color: var(--role-color);

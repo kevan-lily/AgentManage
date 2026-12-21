@@ -75,9 +75,14 @@
         </g>
       </svg>
 
-      <!-- 根节点（时间线起点） -->
+      <!-- 根节点（时间线起点）：2026-12-21 起可点击查看首席技术官会话 -->
       <div v-if="rootNode" class="sg-abs" :style="{ ...boxStyle(layout.root), animationDelay: '0ms' }">
-        <SessionGraphNode :node="rootNode" :is-root="true" />
+        <SessionGraphNode
+          :node="rootNode"
+          :is-root="true"
+          @open="(n) => emit('open-node', n)"
+          @open-file="(f, n) => emit('open-file', f, n)"
+        />
       </div>
 
       <!-- 子节点：按 created 升序沿蛇形时间线铺开 -->
