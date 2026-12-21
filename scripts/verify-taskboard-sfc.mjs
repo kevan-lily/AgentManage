@@ -592,6 +592,17 @@ if (/SessionConversationDrawer/.test(cardTpl)
 // 本体不改）——编辑抽屉内打开会话抽屉不挂 body 会被父抽屉层叠上下文遮挡
 if (/append-to-body/.test(cardTplEditor)) pass('会话抽屉 append-to-body 透传（编辑抽屉内嵌套层级正确）')
 else fail('会话抽屉缺 append-to-body（嵌套在编辑抽屉内层级会错）')
+// 10.4 任务卡编辑内容快照（2026-12-18 用户需求）：TaskCardEditor 以当前草稿实时组装 conversationTaskCard
+//      并绑到会话抽屉 :task-card（标题/小任务执行/描述/附件/队长/队员，未保存改动也同步）
+if (/:task-card="conversationTaskCard"/.test(cardTplEditor)
+  && /const conversationTaskCard = computed\(/.test(cardSetup)
+  && /title:\s*draftTitle\.value/.test(cardSetup) && /quickTrack:\s*draftQuickTrack\.value/.test(cardSetup)
+  && /description:\s*draftDesc\.value/.test(cardSetup) && /draftAttachments\.value/.test(cardSetup)
+  && /leader:\s*draftLeader\.value/.test(cardSetup) && /draftMembers\.value/.test(cardSetup)) {
+  pass('会话抽屉 task-card 绑定 conversationTaskCard 草稿快照（标题/小任务/描述/附件/队长/队员）')
+} else {
+  fail('会话抽屉缺 task-card 草稿快照绑定（需 conversationTaskCard 覆盖全部编辑字段）')
+}
 // ---------- 11. 终审修复断言（发起面板闸门 + toast 文案） ----------
 // 11.1 发起闸门（review 终审 Important 1）：onConfirmLaunch 函数体内必须先过 ensureTitle 标题闸、
 //     再置 launching（空标题卡发起：会话标题有兜底会创建成功「假成功」，落卡 emit('save') 被插件

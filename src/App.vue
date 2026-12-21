@@ -207,8 +207,9 @@ const activeMenu = computed(() => {
   return route.path.replace('/', '') || 'dashboard'
 })
 
-// 菜单高亮键：project 子路由统一归一到「项目配置」项
+// 菜单高亮键：project 子路由统一归一到「项目配置」项；会话关系图归属于工作台
 const menuActive = computed(() => {
+  if (activeMenu.value === 'session-graph') return 'workbench'
   return activeMenu.value.startsWith('project') ? 'project' : activeMenu.value
 })
 
@@ -272,6 +273,7 @@ const toggleSidebar = () => {
 const pageConfigs = {
   'dashboard': { title: '仪表盘', icon: Odometer },
   'workbench': { title: '工作台', icon: Monitor },
+  'session-graph': { title: '会话关系图', icon: Connection },
   'agents-md': { title: '全局指令', icon: Guide },
   'profile': { title: '用户画像', icon: Postcard },
   'memory-long': { title: '长期记忆', icon: Collection },

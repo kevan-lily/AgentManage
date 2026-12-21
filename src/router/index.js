@@ -19,6 +19,12 @@ const routes = [
     component: () => import('../components/workbench/WorkbenchPage.vue')
   },
   {
+    // 会话关系图页（2026-12-18）：会话抽屉全屏按钮跳转，展示子会话关系与实时状态
+    path: '/session-graph',
+    name: 'SessionGraph',
+    component: () => import('../components/session/SessionGraphPage.vue')
+  },
+  {
     path: '/agents-md',
     name: 'AgentsMd',
     component: () => import('../components/identity/SoulEditor.vue')

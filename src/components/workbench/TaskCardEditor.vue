@@ -544,6 +544,28 @@ const promptText = computed(() => {
 const conversationSession = ref(null)
 const conversationVisible = ref(false)
 
+// 会话抽屉「任务卡编辑内容」只读快照（2026-12-18 用户需求：标题旁小眼睛展开，默认隐藏）：
+// 取编辑抽屉当前草稿（标题 / 小任务执行 / 描述 / 附件 / 队长与队员），未保存改动也实时体现；
+// 展示名与岗位在容器侧解析好，SessionConversationDrawer 只负责渲染，不感知 agents/岗位映射
+const conversationTaskCard = computed(() => ({
+  title: draftTitle.value.trim(),
+  quickTrack: draftQuickTrack.value === true,
+  description: draftDesc.value || '',
+  attachments: (draftAttachments.value || []).map((a) => ({
+    id: a.id,
+    name: a.name,
+    size: a.size
+  })),
+  leader: draftLeader.value || '',
+  leaderName: draftLeader.value ? agentNameOf(draftLeader.value) : '',
+  leaderRole: roleNameOf(draftLeader.value),
+  members: (draftMembers.value || []).map((id) => ({
+    id,
+    name: agentNameOf(id),
+    role: roleNameOf(id)
+  }))
+}))
+
 // 打开会话抽屉：置 conversationSession（抽屉按其 sessionID 拉消息流）并置 v-model 开
 function openConversation(record) {
   conversationSession.value = record
@@ -924,6 +946,7 @@ async function onConfirmLaunch() {
       :leader-name="agentNameOf(conversationSession.leaderName)"
       :leader-agent-id="conversationSession.leaderName"
       :session-time="conversationSession.createdAt"
+      :task-card="conversationTaskCard"
       @session-activity="onSessionActivity"
     />
 </template>

@@ -454,12 +454,19 @@ assert(
   '共享组件逐行渲染 .seg-tool，抽屉删除「共 N 次工具调用」灰字统计'
 )
 
-// 契约 20（2026-12-16 用户要求）：抽屉面积加大且可全屏。
-// 断言：默认宽度 76%、全屏切 100%、模板按钮触发 toggleFullscreen
+// 契约 20（2026-12-18 用户拍板改造）：全屏按钮改为跳转独立关系图页（/session-graph）。
+// 断言：抽屉宽度固定 76%、导入 useRouter + openGraphPage 守卫 sessionId 并 push /session-graph、
+// 模板按钮触发 openGraphPage、不再保留 toggleFullscreen 宽度切换
 assert(
-  /fullscreen\.value \? '100%' : '76%'/.test(drawerSrc) && /function toggleFullscreen\(\)/.test(drawerSrc),
-  '抽屉默认 76% 宽、支持一键全屏（100%）'
+  /const drawerSize = '76%'/.test(drawerSrc)
+    && /import\s*\{[^}]*useRouter[^}]*\}\s*from\s*['"]vue-router['"]/.test(drawerSrc)
+    && /const router = useRouter\(\)/.test(drawerSrc)
+    && /function openGraphPage\(\)/.test(drawerSrc)
+    && /router\.push\(\{\s*path:\s*'\/session-graph',\s*query:\s*\{\s*sessionId:\s*props\.sessionId\s*\}\s*\}\)/.test(drawerSrc)
+    && /@click="openGraphPage"/.test(drawerTpl),
+  '抽屉宽度固定 76%，全屏按钮跳转 /session-graph 关系图页'
 )
+assert(!/toggleFullscreen/.test(drawerSrc) && !/fullscreen\.value/.test(drawerSrc), '抽屉移除 toggleFullscreen 与 fullscreen 宽度切换状态')
 
 // 契约 21（2026-12-16 用户要求）：助手给出的选项可点击确认。
 // 断言：引用 buildMessageContent 解析选项、模板渲染 choice-btn 按钮、点击走 onPickOption，
@@ -748,6 +755,44 @@ if (dialogSrc) {
     '对话框 props 契约保留（modelValue Boolean default false / sessionId / title）'
   )
 }
+
+// ===== 2026-12-18 任务卡编辑内容眼睛（默认隐藏）=====
+assert(
+  /taskCard:\s*\{\s*type:\s*Object,\s*default:\s*null\s*\}/.test(drawerSrc),
+  '抽屉 props 含 taskCard（Object，默认 null）'
+)
+assert(
+  /import\s*\{\s*View,\s*Hide\s*\}\s*from\s*'@element-plus\/icons-vue'/.test(drawerSrc)
+    && /renderMarkdown/.test(drawerSrc),
+  '抽屉引入 View/Hide 图标与共享 renderMarkdown'
+)
+assert(
+  /const showTaskCard = ref\(false\)/.test(drawerSrc)
+    && /showTaskCard\.value = false/.test(drawerSrc),
+  '任务卡内容面板默认隐藏（showTaskCard 默认 false，打开/切会话自动收起）'
+)
+assert(
+  /class="taskcard-eye-btn"/.test(drawerTpl) && /@click="showTaskCard = !showTaskCard"/.test(drawerTpl)
+    && /查看任务卡编辑内容/.test(drawerTpl) && /隐藏任务卡内容/.test(drawerTpl),
+  '标题旁小眼睛按钮：点击切换任务卡内容面板显示隐藏（带提示文案）'
+)
+assert(
+  /v-if="showTaskCard && props\.taskCard"/.test(drawerTpl)
+    && /任务卡编辑内容（只读）/.test(drawerTpl)
+    && /taskCardDescHtml/.test(drawerTpl) && /v-html="taskCardDescHtml"/.test(drawerTpl)
+    && /props\.taskCard\.attachments/.test(drawerTpl)
+    && /props\.taskCard\.leaderName/.test(drawerTpl) && /props\.taskCard\.members/.test(drawerTpl)
+    && /props\.taskCard\.quickTrack/.test(drawerTpl),
+  '任务卡内容面板只读展示标题/小任务执行/描述(Markdown)/附件/队长/队员'
+)
+assert(
+  /const taskCardDescHtml = computed\(\(\) => renderMarkdown\(props\.taskCard\?\.description \|\| ''\)\)/.test(drawerSrc),
+  '任务卡描述走共享 renderMarkdown 渲染（空描述返回空串）'
+)
+assert(
+  /\.taskcard-panel\s*\{[^}]*overflow/.test(drawerSrc) || /\.taskcard-panel-body\s*\{[^}]*max-height[^}]*overflow-y:\s*auto/.test(drawerSrc),
+  '任务卡内容面板限高内部滚动（不挤扁消息流）'
+)
 
 console.log(`\nFAIL 条数: ${failCount}，PASS 条数: ${passCount}`)
 console.log(process.exitCode ? '存在失败断言' : 'extractMessages、会话抽屉、共享渲染组件与对话框全部断言通过')

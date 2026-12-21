@@ -1,0 +1,239 @@
+// 会话关系图纯函数断言（Node 直跑，无测试框架，与项目 verify-*.mjs 同风格）
+// 运行方式：node scripts/verify-session-graph.mjs
+// 覆盖：状态判定四态与优先级、字段归一容错、耗时与格式化、图谱构建与排序统计、
+//       文件挂载、补丁解析（行分类/截断/空）、布局坐标与连线、岗位映射与兜底
+import {
+  GRAPH_STATUS,
+  sessionStatusOf,
+  buildSessionGraph,
+  attachFiles,
+  normalizeFiles,
+  durationOf,
+  formatDuration,
+  parseDiffPatch,
+  layoutSessionGraph,
+  roleKeyOfAgent,
+  roleFxOfAgent,
+  roleLabelOfAgent,
+  roleColorOfAgent,
+  CTO_AGENT_ID,
+  toSessionList,
+  listRunningRoleTasks
+} from '../src/utils/sessionGraph.js'
+
+let passCount = 0
+let failCount = 0
+const assert = (cond, name) => {
+  if (cond) {
+    passCount += 1
+    console.log(`PASS: ${name}`)
+  } else {
+    failCount += 1
+    console.error(`FAIL: ${name}`)
+    process.exitCode = 1
+  }
+}
+
+// ===== 用例 1：状态判定 =====
+
+const base = { id: 's1', time: { created: 1000, updated: 2000 } }
+assert(sessionStatusOf({ ...base, outcome: 'succeeded' }, {}) === 'completed', 'outcome=succeeded → completed')
+assert(sessionStatusOf({ ...base, outcome: 'failed' }, {}) === 'failed', 'outcome=failed → failed')
+assert(sessionStatusOf({ ...base, outcome: 'interrupted' }, {}) === 'failed', 'outcome=interrupted → failed')
+const activeRunning = { s1: { type: 'running' } }
+assert(sessionStatusOf({ ...base, outcome: 'failed' }, activeRunning) === 'running', '运行中映射优先于 outcome')
+assert(sessionStatusOf({ ...base, time: { created: 1000, updated: 2000, busy: 2100, idle: 2500 } }, {}) === 'completed', 'idle>=busy → completed')
+assert(sessionStatusOf({ ...base, time: { created: 1000, updated: 2000, busy: 2600, idle: 2500 } }, {}) === 'running', 'busy>idle → running')
+assert(sessionStatusOf({ ...base, time: { created: 1000, updated: 2000, busy: 2100 } }, {}) === 'running', '仅 busy 存在 → running')
+assert(sessionStatusOf({ ...base, time: { created: 1000, updated: 2000 } }, {}) === 'waiting', '无 outcome 且无时间定论 → waiting')
+assert(sessionStatusOf({ id: 's1', time: { created: 1000 } }, { s1: { type: 'idle' } }) === 'waiting', 'activeMap 非 running 类型不命中运行中')
+assert(sessionStatusOf(null, {}) === 'waiting', '非对象 → waiting')
+assert(sessionStatusOf({}, {}) === 'waiting', '缺 id → waiting')
+assert(sessionStatusOf({ ...base }, null) === 'waiting', 'activeMap 为 null 不崩')
+assert(GRAPH_STATUS.running.label === '运行中' && GRAPH_STATUS.completed.label === '已完成'
+  && GRAPH_STATUS.failed.label === '失败' && GRAPH_STATUS.waiting.label === '等待中', '四态中文元数据齐备')
+
+// ===== 用例 2：文件归一 =====
+
+const nf1 = normalizeFiles([
+  { file: 'a.mjs', additions: 3, deletions: 1, status: 'added', patch: '+x' },
+  { file: '   ', additions: 1 },
+  { additions: 2 },
+  { file: 'b.txt', additions: '3', deletions: NaN, status: 'weird', patch: 123 }
+])
+assert(nf1.length === 2 && nf1[0].status === 'added' && nf1[0].additions === 3, '合法文件保留且字段原样')
+assert(nf1[1].additions === 0 && nf1[1].deletions === 0 && nf1[1].status === 'modified' && nf1[1].patch === '', '非法字段兜底归零/改默认')
+assert(normalizeFiles({ data: [{ file: 'c.js', status: 'deleted' }] }).length === 1, '兼容 { data } 包装')
+assert(normalizeFiles(null).length === 0 && normalizeFiles(undefined).length === 0 && normalizeFiles({}).length === 0, '空值返回空数组')
+
+// ===== 用例 3：耗时与格式化 =====
+
+assert(durationOf({ time: { created: 1000 }, outcome: 'succeeded', time: { created: 1000 } }, 9999) === 8999, '终态无 idle/updated 用 now 兜底')
+const doneSession = { id: 'd1', outcome: 'succeeded', time: { created: 1000, idle: 61000, updated: 62000 } }
+assert(durationOf(doneSession, 99999) === 60000, '终态优先取 idle')
+const runningSession = { id: 'r1', time: { created: 1000, busy: 2000 } }
+assert(durationOf(runningSession, 51000, 'running') === 50000, '运行中终点取 now')
+assert(durationOf({ time: {} }, 5000) === null, '缺 created → null')
+assert(durationOf({ time: { created: 5000 } }, 1000, 'completed') === null, '终点早于起点 → null')
+assert(durationOf(null) === null, '非对象 → null')
+assert(formatDuration(0) === '不足 1 秒' && formatDuration(999) === '不足 1 秒', '不足 1 秒文案')
+assert(formatDuration(12000) === '12 秒', '秒级文案')
+assert(formatDuration(200000) === '3 分 20 秒' && formatDuration(180000) === '3 分', '分钟级文案（整分省略秒）')
+assert(formatDuration(3900000) === '1 小时 5 分' && formatDuration(3600000) === '1 小时', '小时级文案')
+assert(formatDuration(NaN) === '' && formatDuration(-5) === '' && formatDuration('x') === '', '非法耗时返回空串')
+
+// ===== 用例 4：图谱构建、排序、统计 =====
+
+const mk = (id, created, extra = {}) => ({
+  id,
+  title: `任务-${id}`,
+  agent: 'frontend_dev',
+  time: { created },
+  ...extra
+})
+const activeMap = { c3: { type: 'running' } }
+const childrenInput = [
+  mk('c3', 3000),
+  mk('c1', 1000, { outcome: 'succeeded', time: { created: 1000, idle: 2000 } }),
+  mk('c2', 2000, { outcome: 'failed' }),
+  mk('c5', undefined),
+  mk('c4', 1000, { outcome: 'interrupted' })
+]
+const childrenBefore = JSON.stringify(childrenInput)
+const graph = buildSessionGraph({
+  root: { id: 'root', title: '任务：主会话', agent: 'lizhengkai_skill', time: { created: 500, idle: 9000 }, outcome: 'succeeded' },
+  children: childrenInput,
+  activeMap,
+  now: 10000
+})
+assert(JSON.stringify(childrenInput) === childrenBefore, 'buildSessionGraph 不修改入参数组')
+assert(graph.root && graph.root.roleKey === 'cto' && graph.root.fx === 'cto' && graph.root.roleLabel === '首席技术官', '根节点岗位映射正确')
+assert(graph.children.map((n) => n.id).join(',') === 'c1,c4,c2,c3,c5', '子节点按 created 升序、同值按 id 升序、缺失排最后')
+assert(graph.children[0].created === null || typeof graph.children[0].created === 'number', 'created 数值或 null')
+assert(graph.children[3].status === 'running', 'activeMap 命中节点为 running')
+assert(graph.children[2].status === 'failed' && graph.children[1].status === 'failed', 'failed/interrupted 节点为 failed')
+assert(graph.children[0].status === 'completed', 'succeeded 节点为 completed')
+assert(graph.stats.total === 5 && graph.stats.running === 1 && graph.stats.completed === 1
+  && graph.stats.failed === 2 && graph.stats.waiting === 1, '四态统计正确')
+assert(graph.children[4].created === null, '缺 created 节点排在最后')
+const emptyGraph = buildSessionGraph({})
+assert(emptyGraph.root === null && emptyGraph.children.length === 0 && emptyGraph.stats.total === 0, '空输入不崩溃')
+const titleFallback = buildSessionGraph({ children: [{ id: 'x', time: { created: 1 }, title: '  ' }] })
+assert(titleFallback.children[0].title === '未命名任务' && titleFallback.children[0].roleLabel === '通用代理', '标题空与 agent 缺失兜底')
+
+// ===== 用例 5：文件挂载 =====
+
+const attached = attachFiles(graph, {
+  c3: [{ file: 'src/a.vue', additions: 5, deletions: 0, status: 'added', patch: '+a' }],
+  root: []
+})
+assert(attached.children[3].files.length === 1 && attached.children[3].files[0].file === 'src/a.vue', 'attachFiles 按 id 挂文件')
+assert(graph.children[3].files.length === 0, 'attachFiles 不修改原图')
+assert(attached.stats.total === graph.stats.total, 'attachFiles 保留统计')
+assert(attachFiles(null, {}) === null, 'attachFiles 非对象入参返回原值')
+
+// ===== 用例 6：补丁解析 =====
+
+const patch = [
+  'diff --git a/x b/x',
+  'index 111..222 100644',
+  '--- a/x',
+  '+++ b/x',
+  '@@ -1,2 +1,3 @@',
+  ' context',
+  '-old line',
+  '+new line',
+  '+another new'
+].join('\n')
+const parsed = parseDiffPatch(patch)
+assert(parsed.lines.length === 9, '补丁行数逐行解析')
+const types = parsed.lines.map((l) => l.type).join(',')
+assert(types === 'meta,meta,meta,meta,hunk,ctx,del,add,add', '行分类：meta/hunk/ctx/del/add 顺序正确')
+assert(parsed.additions === 2 && parsed.deletions === 1, '增删行统计正确（+++/---不计数）')
+assert(parsed.truncated === false, '未超限不截断')
+const trunc = parseDiffPatch(patch, 5)
+assert(trunc.lines.length === 5 && trunc.truncated === true && trunc.additions === 0 && trunc.deletions === 0, '超限截断且统计只算保留行')
+const emptyPatch = parseDiffPatch('')
+assert(emptyPatch.lines.length === 0 && !emptyPatch.truncated && emptyPatch.additions === 0 && emptyPatch.deletions === 0, '空补丁返回空结果')
+assert(parseDiffPatch(null).lines.length === 0 && parseDiffPatch(undefined).lines.length === 0, '非法补丁不崩')
+
+// ===== 用例 7：时间线布局计算 =====
+
+const l0 = layoutSessionGraph(0)
+assert(l0.edges.length === 0 && l0.children.length === 0, '0 子节点无边无子节点')
+assert(l0.canvasWidth === 1440 && l0.root && l0.positions.length === 1, '0 子节点默认画布宽 1440 且只含根节点')
+assert(l0.canvasHeight >= 104 + 48 && l0.root.y === 24, '0 子节点画布高度容纳根节点且从内边距开始')
+const l3w = layoutSessionGraph(3, { canvasWidth: 1200 })
+assert(l3w.children.length === 3 && l3w.edges.length === 3, '3 子节点生成 3 条连线')
+assert(l3w.canvasWidth === 1200 && l3w.cols === 3, '容器 1200 宽自适应 3 列铺满')
+assert(l3w.children[0].x > l3w.root.x && l3w.children[0].y === l3w.root.y, '第 1 个子节点在根节点右侧（首行从左到右）')
+assert(l3w.children[1].x > l3w.children[0].x && l3w.children[1].y === l3w.root.y, '首行第二个子节点继续向右')
+assert(l3w.children[2].x === l3w.children[1].x && l3w.children[2].y > l3w.children[1].y, '第 4 个节点换行后落在行尾下方')
+const l4w = layoutSessionGraph(4, { canvasWidth: 1200 })
+assert(l4w.children[3].y > l4w.children[0].y && l4w.children[3].x < l4w.children[2].x, '第二行从右往左（蛇形折返）')
+assert(l4w.children.every((c) => c.x >= 24), '所有子节点坐标不越左内边距')
+assert(l4w.edges.every((e) => /^M .* C .*/.test(e.d)), '连线为三次贝塞尔路径')
+assert(l4w.edges.map((e) => e.index).join(',') === '0,1,2,3', '连线 index 与子节点序号一致')
+const l20 = layoutSessionGraph(20, { canvasWidth: 1600 })
+assert(l20.cols === 5 && l20.nodeWidth === 288, '宽屏 1600 自适应 5 列且列宽均分')
+assert(l20.children.every((c) => c.x >= 24 && c.x + c.w <= 1600 - 24), '宽屏卡片铺满且不超出画布')
+assert(layoutSessionGraph(40, { canvasWidth: 2955 }).cols === 7, '超宽屏 2955 最多铺 7 列')
+assert(layoutSessionGraph(40, { canvasWidth: 2955 }).nodeWidth === 391, '超宽屏 7 列时卡片均分铺满')
+assert(l20.children.some((c, i) => i > 0 && c.y > l20.children[i - 1].y), '多行节点随行数纵向铺开')
+assert(layoutSessionGraph(3, { canvasWidth: 900 }).cols === 2, '窄屏 900 自适应 2 列')
+assert(layoutSessionGraph(-3).children.length === 0 && layoutSessionGraph('x').children.length === 0, '非法 childCount 按 0')
+assert(layoutSessionGraph(NaN, { minNodeWidth: 300, gapY: 10 }).children.length === 0, '非法 count 不崩；opts 覆盖可传')
+
+// ===== 用例 8：岗位映射 =====
+
+assert(roleKeyOfAgent('lizhengkai_skill') === 'cto' && roleKeyOfAgent('frontend_dev') === 'frontend'
+  && roleKeyOfAgent('backend_dev') === 'backend' && roleKeyOfAgent('penetration_test') === 'tester'
+  && roleKeyOfAgent('db_admin') === 'dba' && roleKeyOfAgent('git_admin') === 'git_admin'
+  && roleKeyOfAgent('skill_creator') === 'architect', '7 个已知 agent 映射到岗位 key')
+assert(roleKeyOfAgent('general') === '' && roleKeyOfAgent('') === '' && roleKeyOfAgent(null) === '', '未命中/非法入参返回空串')
+assert(roleFxOfAgent('general') === 'generic' && roleFxOfAgent('explore') === 'generic' && roleFxOfAgent(undefined) === 'generic', '未命中岗位特效兜底 generic')
+assert(roleLabelOfAgent('penetration_test') === '测试工程师' && roleLabelOfAgent('unknown_x') === '通用代理', '岗位中文名与兜底')
+assert(roleColorOfAgent('frontend_dev') === '#409EFF' && roleColorOfAgent('unknown_x') === '#13C2C2', '岗位主色与兜底')
+
+// ===== 用例 9：首席技术官正在执行任务筛选（2026-12-21 新增）=====
+
+assert(CTO_AGENT_ID === 'lizhengkai_skill' && roleKeyOfAgent(CTO_AGENT_ID) === 'cto', 'CTO_AGENT_ID 对应首席技术官岗位')
+assert(toSessionList([{ id: 'a' }]).length === 1, 'toSessionList 兼容直接数组')
+assert(toSessionList({ data: [{ id: 'b' }] })[0].id === 'b', 'toSessionList 兼容 { data } 包装')
+assert(toSessionList(null).length === 0 && toSessionList({ data: null }).length === 0 && toSessionList('x').length === 0, 'toSessionList 非法入参返回空数组')
+
+const ctoRunningA = { id: 'cto-a', title: '任务甲', agent: 'lizhengkai_skill', time: { created: 2000, updated: 9000 } }
+const ctoRunningB = { id: 'cto-b', title: '任务乙', agent: 'lizhengkai_skill', time: { created: 5000, updated: 9000 } }
+const ctoRunningC = { id: 'cto-c', title: '  ', agent: 'lizhengkai_skill', time: { created: undefined, updated: 9500 } }
+const ctoDone = { id: 'cto-d', title: '任务丁', agent: 'lizhengkai_skill', outcome: 'succeeded', time: { created: 1000, updated: 3000 } }
+const devRunning = { id: 'dev-a', title: '前端任务', agent: 'frontend_dev', time: { created: 6000, updated: 9000 } }
+const filterSessions = [ctoRunningA, ctoDone, devRunning, ctoRunningB, ctoRunningC, null, { id: 'bad', agent: 'lizhengkai_skill' }]
+const filterActive = { 'cto-a': { type: 'running' }, 'cto-b': { type: 'running' }, 'cto-c': { type: 'running' } }
+const ctoTasks = listRunningRoleTasks(filterSessions, filterActive, CTO_AGENT_ID, 10000)
+assert(ctoTasks.map((t) => t.id).join(',') === 'cto-b,cto-a,cto-c', '仅保留运行中的首席技术官任务，按创建时间倒序、缺失排最后')
+assert(ctoTasks.every((t) => t.status === 'running' && t.statusLabel === '运行中' && t.roleLabel === '首席技术官'), '任务字段带运行中状态与岗位名')
+assert(ctoTasks[0].durationMs === 5000 && ctoTasks[1].durationMs === 8000 && ctoTasks[2].durationMs === null, '耗时按 now 与 created 计算，缺 created 返回 null')
+assert(ctoTasks[2].title === '未命名任务', '标题空白兜底未命名任务')
+assert(!ctoTasks.some((t) => t.id === 'dev-run' || t.id === 'dev-a' || t.id === 'cto-d'), '非首席技术官任务与已完成任务不进入候选')
+assert(listRunningRoleTasks([ctoRunningA], filterActive, 'frontend_dev', 10000).length === 0, '可指定其他岗位筛选（无命中返回空）')
+const busyOnly = listRunningRoleTasks(
+  [{ id: 'cto-z', title: '忙任务', agent: 'lizhengkai_skill', time: { created: 1000, updated: 2000, busy: 3000, idle: 2500 } }],
+  {},
+  CTO_AGENT_ID,
+  10000
+)
+assert(busyOnly.length === 1 && busyOnly[0].durationMs === 9000, '运行中判定含时间兜底（busy > idle）')
+const tieTasks = listRunningRoleTasks(
+  [
+    { id: 'cto-2', title: '乙', agent: 'lizhengkai_skill', time: { created: 1000 } },
+    { id: 'cto-1', title: '甲', agent: 'lizhengkai_skill', time: { created: 1000 } }
+  ],
+  { 'cto-2': { type: 'running' }, 'cto-1': { type: 'running' } },
+  CTO_AGENT_ID,
+  10000
+)
+assert(tieTasks.map((t) => t.id).join(',') === 'cto-1,cto-2', '创建时间相同按 id 升序')
+assert(listRunningRoleTasks(null, null).length === 0 && listRunningRoleTasks(undefined, {}, '', 10000).length === 0, '非法入参不崩溃且返回空数组')
+assert(JSON.stringify(filterSessions.map((s) => s && s.id)) === JSON.stringify(['cto-a', 'cto-d', 'dev-a', 'cto-b', 'cto-c', null, 'bad']), '筛选不修改入参数组')
+
+console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)

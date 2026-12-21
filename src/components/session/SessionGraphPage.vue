@@ -1,0 +1,746 @@
+<!--
+  SessionGraphPage：会话全屏关系流程图页（路由 /session-graph?sessionId=xxx）
+  - 结构：顶部栏（返回 · 标题与根会话信息 · 四态统计 · 刷新状态 · 手动刷新）+
+    关系流程画布（SessionGraphCanvas：根会话 → 子会话连线与节点）+ 状态图例
+  - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
+    session.get（根会话）/ session.list({ parentID, limit: 100 })（子会话）/
+    session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）
+  - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
+    请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
+  - 弹窗：点子节点弹出 SubSessionDialog（只读消息流 + 文件清单）；点文件 chip 弹出 FileDiffDialog
+  - 边界：缺少 sessionId 显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
+-->
+<template>
+  <div class="sg-page">
+    <!-- 顶部栏 -->
+    <div class="sg-topbar">
+      <div class="sg-topbar-left">
+        <el-button size="small" class="sg-back-btn" @click="goBack">
+          <el-icon><ArrowLeft /></el-icon>
+          <span>返回</span>
+        </el-button>
+        <div class="sg-title-block">
+          <div class="sg-title-row">
+            <span class="sg-page-title">会话关系图</span>
+            <span
+              v-if="rootNode"
+              class="sg-root-role"
+              :style="{ '--role-color': rootNode.color }"
+            >{{ rootNode.roleLabel }}</span>
+          </div>
+          <span v-if="rootNode" class="sg-root-meta" :title="rootNode.title">
+            {{ rootNode.title }}<template v-if="rootDirName"> · {{ rootDirName }}</template>
+          </span>
+          <span v-else class="sg-root-meta">子会话关系与实时任务流转</span>
+        </div>
+      </div>
+
+      <div class="sg-topbar-right">
+        <div v-if="hasLoaded" class="sg-stats">
+          <span class="sg-stat sg-stat-total">子会话 {{ stats.total }}</span>
+          <span class="sg-stat st-running">
+            <i class="sg-stat-dot" />{{ GRAPH_STATUS.running.label }} {{ stats.running }}
+          </span>
+          <span class="sg-stat st-completed">
+            <i class="sg-stat-dot" />{{ GRAPH_STATUS.completed.label }} {{ stats.completed }}
+          </span>
+          <span class="sg-stat st-failed">
+            <i class="sg-stat-dot" />{{ GRAPH_STATUS.failed.label }} {{ stats.failed }}
+          </span>
+          <span class="sg-stat st-waiting">
+            <i class="sg-stat-dot" />{{ GRAPH_STATUS.waiting.label }} {{ stats.waiting }}
+          </span>
+        </div>
+        <span class="sg-refresh-info" :class="{ 'is-error': !!refreshError }">
+          <template v-if="refreshError">{{ refreshError }}</template>
+          <template v-else>
+            每 5 秒自动刷新<template v-if="lastRefreshAt"> · 最近 {{ clockOf(lastRefreshAt) }}</template>
+          </template>
+        </span>
+        <el-button
+          size="small"
+          :loading="refreshing"
+          :disabled="!sessionId || loading"
+          @click="onManualRefresh"
+        >刷新</el-button>
+      </div>
+    </div>
+
+    <!-- 缺少会话标识 -->
+    <div v-if="!sessionId" class="sg-state-card">
+      <div class="sg-state-icon"><el-icon :size="28"><Connection /></el-icon></div>
+      <div class="sg-state-title">缺少会话标识</div>
+      <div class="sg-state-desc">请从工作台会话抽屉点击「全屏」进入关系图页</div>
+      <el-button size="small" @click="goBack">返回工作台</el-button>
+    </div>
+
+    <!-- 首屏加载中 -->
+    <div v-else-if="!hasLoaded && loading" class="sg-state-card">
+      <el-icon class="is-loading" :size="24"><Loading /></el-icon>
+      <div class="sg-state-title">正在加载会话关系…</div>
+    </div>
+
+    <!-- 首屏加载失败 -->
+    <div v-else-if="!hasLoaded && error" class="sg-state-card is-error">
+      <div class="sg-state-title">会话关系加载失败</div>
+      <div class="sg-state-desc">{{ error }}</div>
+      <el-button size="small" type="primary" @click="loadGraph({ initial: true })">重试</el-button>
+    </div>
+
+    <!-- 关系流程画布 -->
+    <template v-else-if="hasLoaded">
+      <!-- 岗位任务筛选（2026-12-21 用户要求）：图谱头顶选择正在执行的首席技术官任务，切换后重载关系图 -->
+      <div class="sg-task-filter">
+        <div class="sg-task-filter-head">
+          <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
+          <span class="sg-task-filter-title">首席技术官 · 正在执行的任务</span>
+          <span class="sg-task-filter-count">{{ runningCtoTasks.length }}</span>
+        </div>
+        <el-select
+          :model-value="selectedTaskId"
+          class="sg-task-select"
+          size="small"
+          filterable
+          :disabled="taskOptions.length === 0"
+          placeholder="选择正在执行的首席技术官任务"
+          @change="onPickTask"
+        >
+          <el-option
+            v-for="t in taskOptions"
+            :key="t.id"
+            :label="t.title"
+            :value="t.id"
+          >
+            <div class="sg-task-option">
+              <span class="sg-task-option-title">{{ t.title }}</span>
+              <span class="sg-task-option-meta" :class="{ 'is-running': t.running }">{{ t.metaText }}</span>
+            </div>
+          </el-option>
+        </el-select>
+        <span v-if="runningCtoTasks.length === 0" class="sg-task-filter-hint">当前无正在执行的首席技术官任务</span>
+      </div>
+
+      <div class="sg-canvas-scroll">
+        <SessionGraphCanvas :graph="graph" @open-node="openNode" @open-file="openFile" />
+      </div>
+      <div class="sg-legend">
+        <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中 · 流光快速推进</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成 · 绿色慢流光</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 红色虚线光点</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中 · 灰色虚线光点</span>
+        <span class="sg-legend-item sg-legend-tip">节点按创建时间沿蛇形时间线排布</span>
+      </div>
+    </template>
+
+    <!-- 子会话详情弹窗（只读消息流 + 文件清单）；node 取打开时快照，轮询不再扰动弹窗 -->
+    <SubSessionDialog v-model="dialogVisible" :node="dialogNode" />
+    <!-- 文件差异弹窗（节点文件 chips 触发） -->
+    <FileDiffDialog v-model="diffVisible" :file="diffFile" />
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Connection, Loading } from '@element-plus/icons-vue'
+import { getOpencodeClient } from '../../api/client.js'
+import {
+  GRAPH_STATUS,
+  ROLE_COLORS,
+  CTO_AGENT_ID,
+  buildSessionGraph,
+  attachFiles,
+  normalizeFiles,
+  toSessionList,
+  listRunningRoleTasks,
+  formatDuration
+} from '../../utils/sessionGraph.js'
+import SessionGraphCanvas from './SessionGraphCanvas.vue'
+import SubSessionDialog from './SubSessionDialog.vue'
+import FileDiffDialog from './FileDiffDialog.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+// 轮询周期：用户 2026-12-18 拍板每 5 秒刷新一次
+const POLL_MS = 5000
+// 子会话拉取上限
+const CHILD_LIMIT = 100
+// 全局会话拉取上限（任务筛选候选来源：默认按 updated 倒序，运行中任务在最前）
+const SESSION_LIMIT = 200
+// 子会话 diff 并发受控上限
+const DIFF_CONCURRENCY = 6
+// 首席技术官岗位主色（筛选条圆点）
+const CTO_COLOR = ROLE_COLORS.cto
+
+// 当前会话标识：query.sessionId（非字符串按缺失处理）
+const sessionId = computed(() => {
+  const s = route.query.sessionId
+  return typeof s === 'string' && s.trim() ? s.trim() : ''
+})
+
+const loading = ref(false)
+const refreshing = ref(false)
+const hasLoaded = ref(false)
+const error = ref('')
+const refreshError = ref('')
+const lastRefreshAt = ref(0)
+const rootInfo = ref(null)
+const childrenRaw = ref([])
+const allSessions = ref([])
+const activeMap = ref({})
+const filesById = ref({})
+const nowTs = ref(Date.now())
+
+// 弹窗状态
+const dialogVisible = ref(false)
+const dialogNode = ref(null)
+const diffVisible = ref(false)
+const diffFile = ref(null)
+
+// 请求序号守卫：切会话或新请求发出后，旧响应丢弃
+let reqSeq = 0
+// 当前是否有请求在途（防止轮询与手动刷新叠加）
+let busy = false
+// 轮询定时器
+let pollTimer = null
+// 子会话文件差异缓存：id -> { updated, files }（仅成功结果入缓存，失败下次重试）
+const filesCache = new Map()
+
+// 关系图数据：根节点 + 子节点（含状态、耗时、文件）
+const graph = computed(() => {
+  const base = buildSessionGraph({
+    root: rootInfo.value,
+    children: childrenRaw.value,
+    activeMap: activeMap.value,
+    now: nowTs.value
+  })
+  return attachFiles(base, filesById.value)
+})
+
+const rootNode = computed(() => graph.value.root)
+const stats = computed(() => graph.value.stats || { total: 0, running: 0, completed: 0, failed: 0, waiting: 0 })
+
+// 正在执行的首席技术官任务（筛选候选）：运行中口径复用节点四态判定
+const runningCtoTasks = computed(() => listRunningRoleTasks(
+  allSessions.value,
+  activeMap.value,
+  CTO_AGENT_ID,
+  nowTs.value
+))
+
+// 筛选下拉候选：运行中的首席技术官任务 + 当前查看的首席技术官任务（非运行中也保留，避免选中项空白）
+const taskOptions = computed(() => {
+  const options = runningCtoTasks.value.map((t) => ({
+    id: t.id,
+    title: t.title,
+    running: true,
+    metaText: t.durationMs !== null ? `执行中 · 已运行 ${formatDuration(t.durationMs)}` : '执行中'
+  }))
+  const root = rootNode.value
+  const rootId = root && typeof root.id === 'string' ? root.id : ''
+  if (root && rootId && root.roleKey === 'cto' && !options.some((o) => o.id === rootId)) {
+    const statusLabel = GRAPH_STATUS[root.status]?.label || '等待中'
+    options.unshift({
+      id: rootId,
+      title: root.title,
+      running: false,
+      metaText: `当前查看 · ${statusLabel}`
+    })
+  }
+  return options
+})
+
+// 当前选中的任务标识：仅当路由会话命中候选时才回显，否则显示占位提示
+const selectedTaskId = computed(() => {
+  const sid = sessionId.value
+  if (!sid) return ''
+  return taskOptions.value.some((o) => o.id === sid) ? sid : ''
+})
+
+// 切换筛选任务：写入路由 query（replace 不污染返回历史），由 watch(sessionId) 重置并重载关系图
+function onPickTask(id) {
+  if (typeof id !== 'string' || !id || id === sessionId.value) return
+  router.replace({ path: '/session-graph', query: { sessionId: id } })
+}
+const rootDirName = computed(() => {
+  const loc = rootInfo.value?.location
+  const dir = typeof loc === 'string' ? loc : (loc && typeof loc === 'object' ? (loc.directory || '') : '')
+  return directoryName(dir)
+})
+
+// 弹窗绑定节点：打开时保存快照，避免每 5 秒轮询替换 node 引用影响弹窗内容与滚动位置
+function snapshotNode(node) {
+  if (!node || typeof node !== 'object') return node
+  return {
+    ...node,
+    files: Array.isArray(node.files) ? [...node.files] : []
+  }
+}
+
+function directoryName(dir) {
+  const normalized = String(dir || '').replace(/\\/g, '/').replace(/\/+$/, '')
+  const parts = normalized.split('/').filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : ''
+}
+
+function clockOf(ts) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return ''
+  return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+// 返回上一页：无历史时回工作台
+function goBack() {
+  if (window.history.length > 1) router.back()
+  else router.push('/workbench')
+}
+
+// 拉取单个子会话文件差异：time.updated 未变且已有缓存时复用；失败保留旧缓存并在下次重试
+async function fetchChildFiles(client, child) {
+  const id = child.id
+  const updated = child?.time?.updated
+  const cached = filesCache.get(id)
+  if (cached && cached.updated === updated) return cached.files
+  try {
+    const res = await client.session.diff({ sessionID: id })
+    const files = normalizeFiles(res)
+    filesCache.set(id, { updated, files })
+    return files
+  } catch (e) {
+    console.warn('[SessionGraphPage] 子会话文件差异读取失败:', id, e?.message || e)
+    return cached ? cached.files : []
+  }
+}
+
+// 并发受控拉取全部子会话文件差异（最多 DIFF_CONCURRENCY 路）
+async function loadChildFiles(client, children, seq) {
+  const target = children.filter((c) => c && typeof c.id === 'string' && c.id)
+  const map = {}
+  let cursor = 0
+  const workerCount = Math.min(DIFF_CONCURRENCY, target.length)
+  const workers = []
+  for (let w = 0; w < workerCount; w += 1) {
+    workers.push((async () => {
+      while (cursor < target.length) {
+        const child = target[cursor]
+        cursor += 1
+        const files = await fetchChildFiles(client, child)
+        if (seq !== reqSeq) return
+        map[child.id] = files
+      }
+    })())
+  }
+  await Promise.all(workers)
+  return map
+}
+
+// 拉取关系图数据（首屏 / 轮询 / 手动刷新共用）：失败时首屏展示错误态，轮询保留旧图
+async function loadGraph({ initial = false, manual = false } = {}) {
+  const sid = sessionId.value
+  if (!sid) return
+  if (busy && !initial) return
+  const seq = ++reqSeq
+  busy = true
+  if (initial) {
+    loading.value = true
+    error.value = ''
+  }
+  if (manual) refreshing.value = true
+  try {
+    const client = await getOpencodeClient()
+    // 全局会话列表供「正在执行的首席技术官任务」筛选使用：失败时保留上一轮结果，不拖垮关系图
+    const sessionsPromise = client.session.list({ limit: SESSION_LIMIT }).catch((e) => {
+      console.warn('[SessionGraphPage] 任务筛选会话列表读取失败:', e?.message || e)
+      return null
+    })
+    const [rootRes, childrenRes, activeRes, sessionsRes] = await Promise.all([
+      client.session.get({ sessionID: sid }),
+      client.session.list({ parentID: sid, limit: CHILD_LIMIT }),
+      client.session.active(),
+      sessionsPromise
+    ])
+    if (seq !== reqSeq || sessionId.value !== sid) return
+    const root = rootRes?.data ?? rootRes
+    const children = Array.isArray(childrenRes?.data)
+      ? childrenRes.data
+      : (Array.isArray(childrenRes) ? childrenRes : [])
+    const active = activeRes?.data ?? activeRes
+
+    // 文件差异：并发受控 + 缓存复用
+    const nextFiles = await loadChildFiles(client, children, seq)
+    if (seq !== reqSeq || sessionId.value !== sid) return
+
+    rootInfo.value = root && typeof root === 'object' ? root : null
+    childrenRaw.value = children
+    if (sessionsRes !== null) allSessions.value = toSessionList(sessionsRes)
+    activeMap.value = active && typeof active === 'object' ? active : {}
+    filesById.value = nextFiles
+    nowTs.value = Date.now()
+    lastRefreshAt.value = nowTs.value
+    refreshError.value = ''
+    error.value = ''
+    hasLoaded.value = true
+  } catch (e) {
+    if (seq !== reqSeq || sessionId.value !== sid) return
+    const msg = '关系图加载失败：' + (e?.message || e)
+    if (initial || !hasLoaded.value) {
+      error.value = msg
+    } else {
+      refreshError.value = '刷新失败，将自动重试'
+    }
+  } finally {
+    if (seq === reqSeq) {
+      busy = false
+      loading.value = false
+      if (manual) refreshing.value = false
+    }
+  }
+}
+
+function onManualRefresh() {
+  loadGraph({ manual: true })
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function startPolling() {
+  stopPolling()
+  if (!sessionId.value) return
+  pollTimer = setInterval(() => {
+    if (document.hidden) return
+    loadGraph()
+  }, POLL_MS)
+}
+
+// 重置页面状态（切会话或离开）
+function resetState() {
+  stopPolling()
+  reqSeq += 1
+  busy = false
+  loading.value = false
+  refreshing.value = false
+  hasLoaded.value = false
+  error.value = ''
+  refreshError.value = ''
+  lastRefreshAt.value = 0
+  rootInfo.value = null
+  childrenRaw.value = []
+  activeMap.value = {}
+  filesById.value = {}
+  filesCache.clear()
+  dialogVisible.value = false
+  dialogNode.value = null
+  diffVisible.value = false
+  diffFile.value = null
+}
+
+function openNode(node) {
+  if (!node) return
+  dialogNode.value = snapshotNode(node)
+  dialogVisible.value = true
+}
+
+function openFile(file) {
+  if (!file) return
+  diffFile.value = file
+  diffVisible.value = true
+}
+
+watch(
+  sessionId,
+  (sid) => {
+    resetState()
+    if (!sid) return
+    loadGraph({ initial: true })
+    startPolling()
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(() => {
+  stopPolling()
+  reqSeq += 1
+})
+</script>
+
+<style scoped>
+.sg-page {
+  width: 100%;
+  padding: 0 0 24px;
+}
+
+/* 顶部栏 */
+.sg-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.sg-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.sg-back-btn {
+  flex-shrink: 0;
+}
+.sg-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sg-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sg-page-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.sg-root-role {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--role-color, #b8860b);
+  background: color-mix(in srgb, var(--role-color, #b8860b) 12%, #fff);
+  border: 1px solid color-mix(in srgb, var(--role-color, #b8860b) 35%, #fff);
+}
+.sg-root-meta {
+  max-width: 560px;
+  font-size: 12px;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sg-topbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+/* 四态统计徽章 */
+.sg-stats {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sg-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  background: #f3f4f6;
+  color: #4b5563;
+  border: 1px solid #e5e7eb;
+}
+.sg-stat-total {
+  background: #fff;
+  color: #374151;
+}
+.sg-stat.st-running {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+.sg-stat.st-completed {
+  background: #ecfdf3;
+  color: #15803d;
+  border-color: #bbf7d0;
+}
+.sg-stat.st-failed {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+.sg-stat.st-waiting {
+  background: #f9fafb;
+  color: #6b7280;
+  border-color: #e5e7eb;
+}
+.sg-stat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sg-refresh-info {
+  font-size: 12px;
+  color: #6b7280;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sg-refresh-info.is-error {
+  color: #b45309;
+}
+
+/* 状态卡片（缺参 / 加载中 / 首屏失败） */
+.sg-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 56px 24px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  text-align: center;
+}
+.sg-state-icon {
+  color: #909399;
+}
+.sg-state-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.sg-state-desc {
+  max-width: 520px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #6b7280;
+  word-break: break-word;
+}
+.sg-state-card.is-error .sg-state-title {
+  color: #b91c1c;
+}
+
+/* 岗位任务筛选条（图谱头顶）：选择正在执行的首席技术官任务 */
+.sg-task-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.sg-task-filter-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+  white-space: nowrap;
+}
+.sg-task-filter-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.sg-task-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #92400e;
+  background: #fef3c7;
+}
+.sg-task-select {
+  width: 360px;
+  max-width: 100%;
+}
+.sg-task-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sg-task-option-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sg-task-option-meta {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: #9ca3af;
+}
+.sg-task-option-meta.is-running {
+  color: #1d4ed8;
+}
+.sg-task-filter-hint {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+/* 画布滚动区 */
+.sg-canvas-scroll {
+  overflow-x: auto;
+  padding: 4px 2px 10px;
+}
+
+/* 状态图例 */
+.sg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 8px 4px 0;
+  font-size: 12px;
+  color: #6b7280;
+}
+.sg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.lg-running { background: #3b82f6; }
+.lg-completed { background: #22c55e; }
+.lg-failed { background: #ef4444; }
+.lg-waiting { background: #c0c4cc; }
+
+@media (max-width: 1100px) {
+  .sg-topbar {
+    align-items: flex-start;
+  }
+  .sg-root-meta {
+    max-width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-page .is-loading {
+    animation: none !important;
+  }
+}
+</style>

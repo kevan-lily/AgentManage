@@ -1,7 +1,8 @@
 <!--
   SessionConversationDrawer：任务卡会话抽屉（Task 5，平台内闭环；2026-12-16 改版）
-  - 结构：默认 76% 宽 el-drawer（可一键全屏）+ #header 信息区（标题 / 队长 / 目录 / 自动刷新状态 /
-    刷新、全屏按钮）+ 消息流 flex 自撑剩余高度内部滚动 + #footer 输入区（附件 chips + textarea + 发送）
+  - 结构：默认 76% 宽 el-drawer（2026-12-18 用户拍板：全屏按钮改为跳转独立关系图页 /session-graph，
+    不再做 76% ↔ 100% 宽度切换）+ #header 信息区（标题 / 队长 / 目录 / 自动刷新状态 / 刷新、全屏按钮）+
+    消息流 flex 自撑剩余高度内部滚动 + #footer 输入区（附件 chips + textarea + 发送）
   - 数据：抽屉打开（或切换会话）时经 client.message.list({ sessionID, limit: '200', order: 'desc' })
     自拉最新 200 条（倒序取最新一页，再按 time.created 升序排回来——长会话也不会只看到最早那 200 条）；
     打开期间每 10 秒自动增量拉最新 30 条并按 id 归并；快速切换会话时旧响应按请求序号丢弃
@@ -9,6 +10,7 @@
     openui-lang / 选项单选与多选），消息流构建走共享纯函数 extractMessages → buildMessageFlow；
     默认隐藏思考过程与工具调用行（头部「隐藏思考与工具」开关可恢复），标题区显示可见条数与已隐藏条数；
     顶部 SessionDocsBar 展示本次会话生成或改造的 Markdown 文档，点击弹窗格式化预览
+    顶部 SessionContextBar 展示当前上下文窗口用量与「压缩上下文」按钮（会话指令走 session.compact）
   - 只读门禁（2026-12-17 用户拍板）：会话指令统一由首席技术官（CTO_AGENT_ID='lizhengkai_skill'）发起。
     打开抽屉时 session.get 读回实际执行者：为空则 switchAgent 到首席技术官可续聊；是首席技术官可续聊；
     其它 agent 只读（隐藏输入区与可点选项、头部显示「只读」标记），onSend / onPickChoice 首行 double guard
@@ -22,6 +24,9 @@
     （SessionPromptInput.agents 是 agent 附件语义，不决定执行者）；执行者门禁由 alignSessionAgent 判定
     （仅首席技术官会话可发送）；
     发送中按钮 :loading + 输入 :disabled 防重复提交，成功后清空输入与附件并重拉消息流
+  - 任务卡内容眼睛（2026-12-18 用户需求）：标题旁小眼睛切换只读展示任务卡编辑内容
+    （标题 / 小任务执行 / 描述 / 附件 / 队长与队员，taskCard 快照由 TaskCardEditor 以当前草稿实时传入），
+    默认隐藏，切换会话或重新打开抽屉自动收起
 -->
 <template>
   <el-drawer
@@ -35,7 +40,21 @@
     <template #header>
       <div class="drawer-head">
         <div class="drawer-head-info">
-          <span class="drawer-title">{{ props.sessionTitle || '（无标题会话）' }}</span>
+          <div class="drawer-title-row">
+            <span class="drawer-title">{{ props.sessionTitle || '（无标题会话）' }}</span>
+            <button
+              v-if="props.taskCard"
+              type="button"
+              class="taskcard-eye-btn"
+              :class="{ 'is-open': showTaskCard }"
+              :title="showTaskCard ? '隐藏任务卡内容' : '查看任务卡编辑内容'"
+              :aria-expanded="showTaskCard"
+              aria-label="切换任务卡内容"
+              @click="showTaskCard = !showTaskCard"
+            >
+              <el-icon :size="15"><Hide v-if="showTaskCard" /><View v-else /></el-icon>
+            </button>
+          </div>
           <span class="drawer-meta">
             队长：{{ props.leaderName || '未知' }} · {{ directoryName(props.directory) }}
             <template v-if="props.sessionTime"> · 发起：{{ formatClock(props.sessionTime) }}</template>
@@ -54,10 +73,78 @@
             {{ visibleMessages.length }} 条对话<template v-if="hiddenCount > 0">（已隐藏 {{ hiddenCount }} 条）</template>
           </span>
           <el-button size="small" :loading="loading" :disabled="sending" @click="loadMessages">刷新</el-button>
-          <el-button size="small" @click="toggleFullscreen">{{ fullscreen ? '还原' : '全屏' }}</el-button>
+          <el-button size="small" title="在新页面查看子会话关系图" @click="openGraphPage">全屏</el-button>
         </div>
       </div>
     </template>
+
+    <!-- 任务卡编辑内容（标题旁小眼睛切换，默认隐藏）：只读展示 TaskCardEditor 当前草稿，
+         未保存改动同样实时同步；不占高度时完全不渲染 -->
+    <div v-if="showTaskCard && props.taskCard" class="taskcard-panel">
+      <div class="taskcard-panel-head">
+        <span class="taskcard-panel-title">任务卡编辑内容（只读）</span>
+        <el-button text size="small" @click="showTaskCard = false">收起</el-button>
+      </div>
+      <div class="taskcard-panel-body">
+        <div class="taskcard-row">
+          <span class="taskcard-label">标题</span>
+          <span class="taskcard-value">{{ props.taskCard.title || '（未填写标题）' }}</span>
+        </div>
+        <div class="taskcard-row">
+          <span class="taskcard-label">执行方式</span>
+          <el-tag v-if="props.taskCard.quickTrack" size="small" type="warning">⚡ 小任务（快优先）</el-tag>
+          <span v-else class="taskcard-muted">常规任务</span>
+        </div>
+        <div class="taskcard-row is-block">
+          <span class="taskcard-label">任务描述</span>
+          <!-- Markdown 预览与编辑抽屉同口径（renderMarkdown：marked breaks + gfm）；
+               数据只来自本地任务卡草稿，沿用 TaskCardEditor 既有信任边界不做额外净化 -->
+          <div v-if="taskCardDescHtml" class="taskcard-desc md-body" v-html="taskCardDescHtml" />
+          <span v-else class="taskcard-muted">暂无描述</span>
+        </div>
+        <div class="taskcard-row is-block">
+          <span class="taskcard-label">附件（{{ (props.taskCard.attachments || []).length }}）</span>
+          <div v-if="props.taskCard.attachments && props.taskCard.attachments.length" class="taskcard-chips">
+            <span
+              v-for="(att, ai) in props.taskCard.attachments"
+              :key="(att.id || att.name || 'att') + '-' + ai"
+              class="taskcard-chip"
+              :title="att.name"
+            >
+              📎 {{ att.name }}<span class="taskcard-chip-size">{{ formatSize(att.size) }}</span>
+            </span>
+          </div>
+          <span v-else class="taskcard-muted">暂无附件</span>
+        </div>
+        <div class="taskcard-row">
+          <span class="taskcard-label">队长</span>
+          <span v-if="props.taskCard.leaderName" class="taskcard-value">
+            {{ props.taskCard.leaderName }}
+            <el-tag v-if="props.taskCard.leaderRole" size="small" effect="plain">{{ props.taskCard.leaderRole }}</el-tag>
+          </span>
+          <span v-else class="taskcard-muted">未指定</span>
+        </div>
+        <div class="taskcard-row is-block">
+          <span class="taskcard-label">队员（{{ (props.taskCard.members || []).length }}）</span>
+          <div v-if="props.taskCard.members && props.taskCard.members.length" class="taskcard-chips">
+            <span v-for="m in props.taskCard.members" :key="m.id" class="taskcard-chip">
+              {{ m.name || m.id }}
+              <el-tag v-if="m.role" size="small" effect="plain">{{ m.role }}</el-tag>
+              <span v-if="m.id === props.taskCard.leader" class="taskcard-leader-mark">👑 队长</span>
+            </span>
+          </div>
+          <span v-else class="taskcard-muted">暂无队员</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 上下文使用情况 + 压缩上下文按钮（只读会话禁用压缩按钮） -->
+    <SessionContextBar
+      :usage="contextUsage"
+      :compacting="compacting"
+      :can-compact="canSend"
+      @compact="onCompact"
+    />
 
     <!-- 会话文档清单：本次会话生成或改造的 Markdown 文档，点击格式化预览（空清单不渲染） -->
     <SessionDocsBar :docs="sessionDocs" :directory="props.directory" />
@@ -120,13 +207,17 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { View, Hide } from '@element-plus/icons-vue'
 import { getOpencodeClient } from '../../api/client.js'
 import { extractMessages } from '../../utils/sessionmessage.js'
-import { buildMessageFlow, isMessageVisible } from '../../utils/sessionMarkdown.js'
+import { buildMessageFlow, isMessageVisible, renderMarkdown } from '../../utils/sessionMarkdown.js'
 import { collectSessionDocs } from '../../utils/sessionDocs.js'
+import { contextUsageOf } from '../../utils/sessionContext.js'
 import SessionMessageFlow from '../session/SessionMessageFlow.vue'
 import SessionDocsBar from '../session/SessionDocsBar.vue'
+import SessionContextBar from '../session/SessionContextBar.vue'
 
 const props = defineProps({
   // v-model 开关：抽屉显示隐藏
@@ -146,7 +237,11 @@ const props = defineProps({
   // 切会话执行者（session.switchAgent）必须用 id，两者不能混用；缺省时退回 leaderName
   leaderAgentId: { type: String, default: '' },
   // 会话发起时间（毫秒时间戳，TaskCard 会话记录的 createdAt）：头部展示；0 时不展示该段
-  sessionTime: { type: Number, default: 0 }
+  sessionTime: { type: Number, default: 0 },
+  // 任务卡编辑内容只读快照（TaskCardEditor 以当前草稿实时传入）：
+  // { title, quickTrack, description, attachments:[{id,name,size}], leader, leaderName, leaderRole, members:[{id,name,role}] }
+  // 为 null 时不显示标题旁小眼睛；内容默认隐藏，点眼睛展开
+  taskCard: { type: Object, default: null }
 })
 const emit = defineEmits(['update:modelValue', 'session-activity'])
 
@@ -163,12 +258,24 @@ const CTO_AGENT_ID = 'lizhengkai_skill'
 
 const loading = ref(false)
 const sending = ref(false)
-const fullscreen = ref(false)
+const router = useRouter()
 const messages = ref([]) // 渲染用消息：[{ id, role, created, texts, tools, segments, snapshot, flow, choices }]
 // 默认隐藏思考过程与工具调用行（用户 2026-12-18 确认），开关可随时恢复完整内容
 const hideNoise = ref(true)
+// 任务卡编辑内容面板开关（用户 2026-12-18 需求：标题旁小眼睛切换，默认隐藏）
+const showTaskCard = ref(false)
+// 任务卡描述 Markdown 渲染：复用共享 renderMarkdown（marked breaks + gfm），空描述返回空串
+const taskCardDescHtml = computed(() => renderMarkdown(props.taskCard?.description || ''))
 // 本次会话生成或改造的 Markdown 文档清单（collectSessionDocs 产出，抽屉顶部展示与预览）
 const sessionDocs = ref([])
+// 上下文用量汇总（contextUsageOf 产出：used / limit / percent / level / exceeded）
+const contextUsage = ref({ used: 0, limit: 0, percent: 0, ratio: 0, exceeded: false, level: 0, model: '' })
+// 压缩上下文请求发送中（按钮 loading 防重复点击）
+const compacting = ref(false)
+// 会话模型（session.get 返回的 model 字段）：消息缺 model 时的窗口上限回退来源
+const sessionModel = ref(null)
+// 模型列表（client.model.list）：按模型查 limit.context 作为窗口上限
+const modelList = ref([])
 // 会话实际执行者：加载前为空串（保守只读）；仅等于 CTO_AGENT_ID 时可发送
 const sessionAgent = ref('')
 const canSend = computed(() => sessionAgent.value === CTO_AGENT_ID)
@@ -188,8 +295,8 @@ let refreshTimer = null
 // 用户是否停在消息流底部：不在底部时增量刷新不抢滚动位置
 let stickToBottom = true
 
-// 抽屉宽度：默认 76%（用户 2026-12-16 拍板），全屏时占满
-const drawerSize = computed(() => (fullscreen.value ? '100%' : '76%'))
+// 抽屉宽度固定 76%（2026-12-16 拍板；2026-12-18 全屏改为跳独立关系图页，不再切换 100%）
+const drawerSize = '76%'
 
 // 自动刷新状态提示（鼠标悬停 chip 时看最近一次拉取时间）
 const autoRefreshTitle = computed(() =>
@@ -242,6 +349,28 @@ function rebuildMessages() {
     .map((m) => buildMessageFlow(m))
   messages.value = list
   sessionDocs.value = collectSessionDocs(list, props.directory)
+  recomputeContextUsage()
+}
+
+// 重算上下文用量：rawRows（最近助手消息 tokens）+ 会话/消息模型 + model.list 窗口上限
+function recomputeContextUsage() {
+  contextUsage.value = contextUsageOf(rawRows, sessionModel.value, modelList.value)
+}
+
+// 加载模型列表（全局缓存，抽屉内只拉一次）：失败保持空列表 → 窗口未知只展示已用 tokens
+async function loadModelList() {
+  if (modelList.value.length > 0) return
+  try {
+    const client = await getOpencodeClient()
+    const r = await client.model.list()
+    const list = Array.isArray(r?.data) ? r.data : []
+    if (list.length > 0) {
+      modelList.value = list
+      recomputeContextUsage()
+    }
+  } catch (e) {
+    console.warn('[SessionConversationDrawer] 模型列表读取失败（上下文窗口未知）:', e?.message || e)
+  }
 }
 
 // 滚到底（keepIfNearBottom：用户没停在底部时不动，避免抢滚动位置）
@@ -338,6 +467,8 @@ async function alignSessionAgent() {
     const info = await client.session.get({ sessionID: sid })
     if (props.sessionId !== sid) return // 切会话后旧响应丢弃，防串台
     sessionAgent.value = info?.agent || ''
+    sessionModel.value = info?.model || null
+    recomputeContextUsage()
     if (!info?.agent) {
       await client.session.switchAgent({ sessionID: props.sessionId, agent: CTO_AGENT_ID })
       if (props.sessionId !== sid) return
@@ -353,10 +484,14 @@ function resetAndLoad() {
   rawRows = []
   messages.value = []
   sessionAgent.value = '' // 切会话保守只读：等新会话 session.get 回来再判定
+  sessionModel.value = null
+  contextUsage.value = { used: 0, limit: 0, percent: 0, ratio: 0, exceeded: false, level: 0, model: '' }
+  compacting.value = false
   draftFiles.value = []
   stickToBottom = true
   loadMessages()
   alignSessionAgent()
+  loadModelList()
   startAutoRefresh()
 }
 
@@ -369,6 +504,8 @@ watch(
   () => [props.modelValue, props.sessionId],
   ([visible, sid]) => {
     stopAutoRefresh()
+    // 任务卡编辑内容默认隐藏：每次打开抽屉或切换会话自动收起
+    showTaskCard.value = false
     if (visible && sid) resetAndLoad()
   },
   { immediate: true }
@@ -485,9 +622,30 @@ async function onSend() {
   }
 }
 
-// 全屏切换：76%（默认） ↔ 100%
-function toggleFullscreen() {
-  fullscreen.value = !fullscreen.value
+// 压缩上下文：调 client.session.compact（异步排入会话收件箱，在下个步边界执行）；
+// 只读会话 / 压缩中 / 缺 sessionId 直接拦截，切会话后旧响应不弹提示；
+// 压缩完成后由 10 秒自动刷新带回新消息与用量
+async function onCompact() {
+  if (!canSend.value || compacting.value || !props.sessionId) return
+  const sid = props.sessionId
+  compacting.value = true
+  try {
+    const client = await getOpencodeClient()
+    await client.session.compact({ sessionID: sid })
+    if (props.sessionId !== sid) return
+    ElMessage.success('已提交压缩上下文请求，压缩完成后将自动刷新')
+  } catch (e) {
+    if (props.sessionId !== sid) return
+    ElMessage.error('压缩上下文失败: ' + (e?.message || e))
+  } finally {
+    if (props.sessionId === sid) compacting.value = false
+  }
+}
+
+// 全屏按钮（2026-12-18 用户拍板）：跳转独立关系图页展示子会话关系；会话标识缺失不跳转
+function openGraphPage() {
+  if (!props.sessionId) return
+  router.push({ path: '/session-graph', query: { sessionId: props.sessionId } })
 }
 
 // 消息时间展示（毫秒时间戳 →「MM-DD HH:mm」，消息可能跨天故带日期）
@@ -532,6 +690,12 @@ function directoryName(directory) {
   gap: 4px;
   min-width: 0;
 }
+.drawer-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
 .drawer-title {
   font-size: 16px;
   font-weight: 600;
@@ -539,6 +703,26 @@ function directoryName(directory) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 小眼睛：标题旁低调图标按钮，展开状态用主色提示 */
+.taskcard-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+.taskcard-eye-btn:hover,
+.taskcard-eye-btn.is-open {
+  color: var(--el-color-primary);
+  background: var(--el-fill-color-light);
 }
 .drawer-meta {
   font-size: 12px;
@@ -591,6 +775,169 @@ function directoryName(directory) {
    而 el-drawer 的抽屉容器实测不带本组件 scope id，选择器匹配不上（现象是 body 仍是
    display:block + overflow:auto，消息流被内容撑到 1.8 万像素高，输入框被推出视口点不到），
    所以改用下方非 scoped 的 .conv-drawer 限定块。 */
+
+/* 任务卡编辑内容面板：默认隐藏，展开后置于消息流上方并限高内部滚动，不挤扁消息区 */
+.taskcard-panel {
+  flex-shrink: 0;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+}
+.taskcard-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.taskcard-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-regular);
+}
+.taskcard-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(320px, 38vh);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.taskcard-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.taskcard-row.is-block {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.taskcard-label {
+  flex-shrink: 0;
+  width: 72px;
+  color: var(--el-text-color-secondary);
+}
+.taskcard-row.is-block .taskcard-label {
+  width: auto;
+}
+.taskcard-value {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--el-text-color-primary);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.taskcard-muted {
+  color: var(--el-text-color-placeholder);
+}
+.taskcard-desc {
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+}
+.taskcard-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.taskcard-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  color: var(--el-text-color-regular);
+  overflow-wrap: break-word;
+}
+.taskcard-chip-size {
+  color: var(--el-text-color-placeholder);
+}
+.taskcard-leader-mark {
+  color: var(--el-color-warning);
+  white-space: nowrap;
+}
+
+/* Markdown 预览排版：与 TaskCardEditor 描述区同口径（标题 / 列表 / 代码 / 引用 / 表格） */
+.md-body {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.md-body :deep(h1),
+.md-body :deep(h2),
+.md-body :deep(h3),
+.md-body :deep(h4) {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.md-body :deep(p) {
+  margin: 0 0 4px;
+}
+.md-body :deep(p:last-child) {
+  margin-bottom: 0;
+}
+.md-body :deep(ul),
+.md-body :deep(ol) {
+  margin: 0 0 4px;
+  padding-left: 18px;
+}
+.md-body :deep(li) {
+  margin: 1px 0;
+}
+.md-body :deep(code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--el-fill-color);
+  font-family: var(--el-font-family, monospace);
+  font-size: 11px;
+}
+.md-body :deep(pre) {
+  margin: 0 0 4px;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--el-fill-color);
+  overflow-x: auto;
+}
+.md-body :deep(pre code) {
+  padding: 0;
+  background: none;
+}
+.md-body :deep(blockquote) {
+  margin: 0 0 4px;
+  padding-left: 8px;
+  border-left: 3px solid var(--el-border-color);
+  color: var(--el-text-color-secondary);
+}
+.md-body :deep(a) {
+  color: var(--el-color-primary);
+}
+.md-body :deep(table) {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.md-body :deep(th),
+.md-body :deep(td) {
+  padding: 2px 6px;
+  border: 1px solid var(--el-border-color-lighter);
+}
 
 /* 消息流：flex 自撑剩余高度内部滚动 */
 .drawer-msgs {
