@@ -177,6 +177,16 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { getAmuiRpc } from '../../api/client.js'
 
+// ===== 卡片展示开关（2026-12-21 用户要求，仿思维片段）：默认隐藏，选择存 localStorage =====
+// 组件实例始终挂载（v-if 只作用于内部卡片 DOM），首拉与 20s 定时刷新不受影响
+const GITLOG_VISIBLE_KEY = 'amui.gitlog.visible'
+const visible = ref(localStorage.getItem(GITLOG_VISIBLE_KEY) === '1')
+
+function toggleVisible(val) {
+  visible.value = val
+  localStorage.setItem(GITLOG_VISIBLE_KEY, val ? '1' : '0')
+}
+
 // 筛选：today=今日（默认）/ all=全部
 const filter = ref('today')
 const loading = ref(false)
@@ -271,7 +281,7 @@ defineExpose({ refresh })
 </script>
 
 <template>
-  <el-card class="git-log-card" v-loading="loading && entries.length === 0" element-loading-text="加载 Git 提交日志中...">
+  <el-card v-if="visible" class="git-log-card" v-loading="loading && entries.length === 0" element-loading-text="加载 Git 提交日志中...">
     <template #header>
       <div class="card-header">
         <div class="header-left">
@@ -285,6 +295,12 @@ defineExpose({ refresh })
         </div>
         <div class="header-actions">
           <span class="record-count">{{ groups.length }} 个项目 · {{ entries.length }} 条记录</span>
+          <el-tooltip content="关闭后首页不渲染此卡片，可随时恢复" placement="top">
+            <div class="visible-switch">
+              <span class="switch-label">展示</span>
+              <el-switch size="small" :model-value="visible" @change="toggleVisible" />
+            </div>
+          </el-tooltip>
           <el-button size="small" text :icon="Refresh" class="refresh-btn" :loading="loading" @click="refresh">刷新</el-button>
         </div>
       </div>
@@ -405,6 +421,11 @@ defineExpose({ refresh })
       </div>
     </div>
   </el-card>
+  <!-- 关闭态：整卡不渲染，只留一行恢复条，保证随时可重新打开（仿思维片段卡片开关，默认隐藏） -->
+  <div v-else class="gitlog-hidden-bar">
+    <span class="hidden-text">Git 提交日志已隐藏</span>
+    <el-button size="small" text type="primary" @click="toggleVisible(true)">显示</el-button>
+  </div>
 </template>
 
 <style scoped>
@@ -436,6 +457,33 @@ defineExpose({ refresh })
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* 展示开关：仿思维片段卡片头部开关样式 */
+.visible-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+.visible-switch .switch-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+/* 关闭态恢复条：一行浅色细条，占位极小 */
+.gitlog-hidden-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px;
+  border: 1px dashed #dcdfe6;
+  border-radius: 4px;
+  background: #fafafa;
+  box-sizing: border-box;
+}
+.gitlog-hidden-bar .hidden-text {
+  font-size: 12px;
+  color: #94a3b8;
 }
 .record-count {
   font-size: 12px;

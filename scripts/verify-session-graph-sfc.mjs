@@ -474,20 +474,21 @@ assert(
   '页面不新增 v-html（文本全部插值渲染）'
 )
 
-// ===== 任务筛选：正在执行的首席技术官任务（2026-12-21 新增） =====
+// ===== 任务筛选：首席技术官今日任务（2026-12-21 新增；口径同首页首席技术官 agent 卡片展示任务） =====
 
 assert(
-  /listRunningRoleTasks[\s\S]{0,80}from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(page.src)
-    && /CTO_AGENT_ID/.test(page.src) && /toSessionList/.test(page.src) && /formatDuration/.test(page.src),
-  '页面引入 listRunningRoleTasks / CTO_AGENT_ID / toSessionList / formatDuration'
+  /listRoleTasks[\s\S]{0,80}from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(page.src)
+    && /CTO_AGENT_ID/.test(page.src) && /toSessionList/.test(page.src) && /formatDuration/.test(page.src)
+    && /pickDefaultRoleTask/.test(page.src),
+  '页面引入 listRoleTasks / pickDefaultRoleTask / CTO_AGENT_ID / toSessionList / formatDuration'
 )
 assert(
   page.tpl.indexOf('sg-task-filter') > 0 && page.tpl.indexOf('sg-task-filter') < page.tpl.indexOf('sg-canvas-scroll'),
   '任务筛选条位于关系图谱画布头顶'
 )
 assert(
-  /class="sg-task-filter"/.test(page.tpl) && /首席技术官 · 正在执行的任务/.test(page.tpl),
-  '筛选条标题为「首席技术官 · 正在执行的任务」'
+  /class="sg-task-filter"/.test(page.tpl) && /首席技术官 · 今日任务/.test(page.tpl),
+  '筛选条标题为「首席技术官 · 今日任务」'
 )
 assert(
   !/<el-select/.test(page.tpl) && !/el-option/.test(page.tpl) && !/sg-task-select/.test(page.tpl),
@@ -507,22 +508,32 @@ assert(
   '切换筛选任务用 router.replace 更新 sessionId（不污染返回历史）'
 )
 assert(
-  /client\.session\.list\(\{ limit: SESSION_LIMIT \}\)/.test(page.src) && /const SESSION_LIMIT = 200/.test(page.src)
+  /client\.session\.list\(\{ limit: SESSION_LIMIT \}\)/.test(page.src) && /const SESSION_LIMIT = 500/.test(page.src)
     && /toSessionList\(sessionsRes\)/.test(page.src),
-  '全局会话列表按 limit 200 拉取并归一，供任务筛选候选取数'
+  '全局会话列表按 limit 500 拉取并归一（与首页员工事项同口径），供任务筛选取数'
 )
 assert(
-  /const runningCtoTasks = computed\(\(\) => listRunningRoleTasks\([\s\S]{0,120}allSessions\.value[\s\S]{0,80}activeMap\.value[\s\S]{0,80}CTO_AGENT_ID[\s\S]{0,60}nowTs\.value/.test(page.src),
-  'runningCtoTasks 由 allSessions + activeMap + CTO_AGENT_ID + nowTs 计算'
+  /const roleTasks = computed\(\(\) => listRoleTasks\([\s\S]{0,140}allSessions\.value[\s\S]{0,60}activeMap\.value[\s\S]{0,60}CTO_AGENT_ID[\s\S]{0,60}nowTs\.value,\s*1\s*\)\)/.test(page.src),
+  'roleTasks 由 listRoleTasks(allSessions + activeMap + CTO_AGENT_ID + nowTs + 今日) 计算'
+)
+assert(
+  /running: t\.status === 'running'/.test(page.src) && /activityAt: t\.activityAt/.test(page.src)
+    && /statusLabel\} · \$\{formatTaskTime\(t\.activityAt\)\}/.test(page.src),
+  '胶囊不区分是否运行（运行中显示脉动与耗时，其余显示状态与最后运行时间）'
+)
+assert(
+  /function formatTaskTime\(ts\)/.test(page.src)
+    && /b\.activityAt - a\.activityAt/.test(page.src),
+  '当前查看任务回退时按最后运行时间并入排序'
 )
 assert(
   /当前查看 · \$\{statusLabel\}/.test(page.src) && /root\.roleKey === 'cto'/.test(page.src),
-  '当前查看的首席技术官任务非运行中也保留在候选中（含状态标注）'
+  '当前查看的首席技术官任务不在今日列表时也保留在候选中（含状态标注）'
 )
 assert(
-  /当前无正在执行的首席技术官任务/.test(page.tpl) && /sg-task-chip-meta/.test(page.tpl)
+  /今日暂无首席技术官任务/.test(page.tpl) && /sg-task-chip-meta/.test(page.tpl)
     && /sg-task-chip-dot/.test(page.tpl),
-  '无执行中任务时给空态提示，运行中任务胶囊带脉动点与耗时附注'
+  '无今日任务时给空态提示，运行中任务胶囊带脉动点与耗时附注'
 )
 assert(
   /\.sg-task-filter \{[\s\S]{0,260}border-radius: 12px/.test(page.src) && /\.sg-task-chip\.is-active \{[\s\S]{0,120}border-color: #b8860b/.test(page.src),

@@ -177,6 +177,27 @@ assert(templateText.includes('v-loading') && /v-loading="loading && entries\.len
 assert(templateText.includes('el-empty') && setupContent.includes('今日暂无 git_admin 提交记录') && setupContent.includes('暂无 git_admin 提交记录'), 'el-empty 空态 + 今日/全部对应文案')
 assert(templateText.includes('el-alert'), 'el-alert 错误态')
 
+// ---------- 5b. 展示开关（2026-12-21 用户要求：仿思维片段可隐藏，默认隐藏）----------
+assert(
+  /<el-card\s+v-if="visible"/.test(templateText) && /gitlog-hidden-bar/.test(templateText)
+    && templateText.includes('Git 提交日志已隐藏'),
+  '卡片由 visible 控制渲染（v-if），隐藏态留一行恢复条'
+)
+assert(
+  /const\s+GITLOG_VISIBLE_KEY\s*=\s*'amui\.gitlog\.visible'/.test(setupContent)
+    && /localStorage\.getItem\(GITLOG_VISIBLE_KEY\)\s*===\s*'1'/.test(setupContent),
+  '默认隐藏（localStorage 值为 1 才展示），开关 key 为 amui.gitlog.visible'
+)
+assert(
+  /function\s+toggleVisible\s*\(val\)[\s\S]{0,200}localStorage\.setItem\(GITLOG_VISIBLE_KEY/.test(setupContent),
+  'toggleVisible 切换展示态并写入 localStorage'
+)
+assert(
+  /@change="toggleVisible"/.test(templateText) && /@click="toggleVisible\(true\)"/.test(templateText)
+    && templateText.includes('visible-switch'),
+  '头部「展示」开关与隐藏条「显示」按钮均可恢复展示'
+)
+
 // ---------- 6. 数据链与兼容口径 ----------
 assert(/getAmuiRpc\(\)/.test(setupContent) && /rpc\.gitLogList\(/.test(setupContent), 'setup 调用 getAmuiRpc().gitLogList')
 assert(/filterSnapshot === 'today' \? \{ date: localDateStr\(new Date\(\)\) \} : \{\}/.test(setupContent), "今日传 { date: localDateStr(new Date()) }，全部传 {}")

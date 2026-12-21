@@ -19,6 +19,7 @@ import {
   CTO_AGENT_ID,
   toSessionList,
   listRunningRoleTasks,
+  listRoleTasks,
   pickDefaultRoleTask
 } from '../src/utils/sessionGraph.js'
 
@@ -237,27 +238,82 @@ assert(tieTasks.map((t) => t.id).join(',') === 'cto-1,cto-2', '创建时间相�
 assert(listRunningRoleTasks(null, null).length === 0 && listRunningRoleTasks(undefined, {}, '', 10000).length === 0, '非法入参不崩溃且返回空数组')
 assert(JSON.stringify(filterSessions.map((s) => s && s.id)) === JSON.stringify(['cto-a', 'cto-d', 'dev-a', 'cto-b', 'cto-c', null, 'bad']), '筛选不修改入参数组')
 
+// ===== 首席技术官今日任务（2026-12-21 用户要求：口径同首页首席技术官 agent 卡片展示任务）=====
+
+const dayNoon = new Date(2026, 11, 21, 12, 0, 0).getTime()
+const dayStart = new Date(2026, 11, 21, 0, 0, 0).getTime()
+const HOUR = 3600_000
+const DAY = 24 * HOUR
+const todayRun = { id: 'cto-t3', title: '今日运行中', agent: 'lizhengkai_skill', time: { created: dayStart + 3 * HOUR, updated: dayStart + 4 * HOUR } }
+const todayFail = { id: 'cto-t2', title: '今日失败任务', agent: 'lizhengkai_skill', outcome: 'failed', time: { created: dayStart + HOUR, updated: dayStart + 2 * HOUR } }
+const todayCrossDay = { id: 'cto-t1', title: '跨天完成', agent: 'lizhengkai_skill', outcome: 'succeeded', time: { created: dayStart - HOUR, updated: dayStart + HOUR } }
+const oldStillRunning = { id: 'cto-t4', title: '旧任务仍运行', agent: 'lizhengkai_skill', time: { created: dayStart - 3 * DAY, updated: dayStart - 3 * DAY } }
+const oldDone = { id: 'cto-t5', title: '旧已完成', agent: 'lizhengkai_skill', outcome: 'succeeded', time: { created: dayStart - 2 * DAY, updated: dayStart - 2 * DAY } }
+const noCreated = { id: 'cto-t6', title: '无创建时间', agent: 'lizhengkai_skill', time: { updated: dayStart + 5 * HOUR } }
+const devToday = { id: 'dev-t1', title: '前端今日任务', agent: 'frontend_dev', time: { created: dayStart + HOUR, updated: dayStart + 5 * HOUR } }
+const roleSessions = [todayRun, todayFail, todayCrossDay, oldStillRunning, oldDone, noCreated, devToday, null]
+const roleActive = { 'cto-t3': { type: 'running' }, 'cto-t4': { type: 'running' } }
+const ctoTodayTasks = listRoleTasks(roleSessions, roleActive, CTO_AGENT_ID, dayNoon)
+assert(
+  ctoTodayTasks.map((t) => t.id).join(',') === 'cto-t3,cto-t2,cto-t1,cto-t4',
+  '今日任务纳入 created/updated/运行中命中会话，不区分运行，按最后运行时间倒序'
+)
+assert(
+  ctoTodayTasks.find((t) => t.id === 'cto-t2')?.status === 'failed'
+    && ctoTodayTasks.find((t) => t.id === 'cto-t1')?.status === 'completed'
+    && ctoTodayTasks.find((t) => t.id === 'cto-t3')?.status === 'running'
+    && ctoTodayTasks.find((t) => t.id === 'cto-t4')?.status === 'running',
+  '任务状态沿用四态判定（失败/已完成/运行中并存）'
+)
+assert(
+  ctoTodayTasks.find((t) => t.id === 'cto-t1')?.activityAt === dayStart + HOUR
+    && ctoTodayTasks.find((t) => t.id === 'cto-t2')?.activityAt === dayStart + 2 * HOUR,
+  'activityAt 取最后运行时间（updated 优先）'
+)
+assert(
+  !ctoTodayTasks.some((t) => t.id === 'cto-t5' || t.id === 'cto-t6' || t.id === 'dev-t1'),
+  '旧已完成、created 缺失与其他岗位会话不进入今日任务'
+)
+assert(
+  listRoleTasks(roleSessions, roleActive, CTO_AGENT_ID, dayNoon, 7).some((t) => t.id === 'cto-t5')
+    && !listRoleTasks(roleSessions, roleActive, CTO_AGENT_ID, dayNoon, 7).some((t) => t.id === 'cto-t6'),
+  'rangeDays=7 时近 7 天会话纳入，created 缺失仍排除'
+)
+const roleFilterActive = { 'cto-a': { type: 'running' }, 'cto-b': { type: 'running' }, 'cto-c': { type: 'running' } }
+assert(
+  listRoleTasks(filterSessions, roleFilterActive, CTO_AGENT_ID, 10000).map((t) => t.id).join(',') === 'cto-a,cto-b,cto-d',
+  'created 缺失会话排除，同活动时间按 id 升序，已完成任务保留'
+)
+assert(
+  listRoleTasks(null, null).length === 0 && listRoleTasks(undefined, {}, '', 10000).length === 0,
+  'listRoleTasks 非法入参不崩溃且返回空数组'
+)
+assert(
+  JSON.stringify(roleSessions.map((s) => s && s.id)) === JSON.stringify(['cto-t3', 'cto-t2', 'cto-t1', 'cto-t4', 'cto-t5', 'cto-t6', 'dev-t1', null]),
+  '今日任务筛选不修改入参数组'
+)
+
 // ===== 默认岗位任务定位（首页员工事项入口不带 sessionId 进入关系图）=====
 
 assert(
-  pickDefaultRoleTask(filterSessions, filterActive, CTO_AGENT_ID, 10000) === 'cto-b',
-  '有运行中首席技术官任务时优先取最新创建的一条'
+  pickDefaultRoleTask(filterSessions, filterActive, CTO_AGENT_ID, 10000) === 'cto-a',
+  '默认任务取今日任务首条（按最后运行时间倒序，同值 id 升序）'
 )
 assert(
-  pickDefaultRoleTask(filterSessions, {}, CTO_AGENT_ID, 10000) === 'cto-b',
-  '无运行中任务时回退到最近创建的首席技术官会话（created 倒序）'
+  pickDefaultRoleTask(filterSessions, {}, CTO_AGENT_ID, 10000) === 'cto-a',
+  '默认任务不区分是否运行，仍按最后运行时间取首条'
 )
 assert(
   pickDefaultRoleTask([ctoDone, ctoRunningA], {}, CTO_AGENT_ID, 10000) === 'cto-a',
-  '全部非运行中时取 created 更大的首席技术官会话'
+  '默认任务按 updated 优先排序（非运行任务也可胜出）'
 )
 assert(
   pickDefaultRoleTask([ctoRunningC, ctoRunningA], {}, CTO_AGENT_ID, 10000) === 'cto-a',
-  'created 缺失的首席技术官会话排在有效时间之后'
+  'created 缺失会话不进入今日列表，默认仍取有效会话'
 )
 assert(
   pickDefaultRoleTask([{ id: 'cto-2', agent: 'lizhengkai_skill', time: { created: 1 } }, { id: 'cto-1', agent: 'lizhengkai_skill', time: { created: 1 } }], {}, CTO_AGENT_ID, 10000) === 'cto-1',
-  'created 相同时按 id 升序取第一条'
+  '活动时间相同时按 id 升序取第一条'
 )
 assert(
   pickDefaultRoleTask([devRunning, { id: 'other', title: '别的岗位' }], { 'dev-a': { type: 'running' } }, CTO_AGENT_ID, 10000) === '',
@@ -266,6 +322,17 @@ assert(
 assert(
   pickDefaultRoleTask([devRunning], { 'dev-a': { type: 'running' } }, 'frontend_dev', 10000) === 'dev-a',
   '可指定其他岗位定位默认任务'
+)
+const prevDayY = { id: 'cto-y', agent: 'lizhengkai_skill', time: { created: dayStart - 5 * DAY, updated: dayStart - 1 * DAY } }
+const prevDayZ = { id: 'cto-z', agent: 'lizhengkai_skill', time: { created: dayStart - 4 * DAY, updated: dayStart - 2 * DAY } }
+const noTimeCto = { id: 'cto-notime', agent: 'lizhengkai_skill', time: {} }
+assert(
+  pickDefaultRoleTask([prevDayZ, prevDayY], {}, CTO_AGENT_ID, dayNoon) === 'cto-y',
+  '今日无任务时回退到最近运行的首席技术官会话（updated 倒序）'
+)
+assert(
+  pickDefaultRoleTask([noTimeCto, prevDayZ], {}, CTO_AGENT_ID, dayNoon) === 'cto-z',
+  '回退时无时间会话排最后，不抢占有效会话'
 )
 assert(
   pickDefaultRoleTask(null, null) === '' && pickDefaultRoleTask([null, { agent: 'lizhengkai_skill' }], {}, '', 10000) === '',

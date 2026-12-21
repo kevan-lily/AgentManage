@@ -9,8 +9,9 @@
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
   - 抽屉：点击任一节点（含首席技术官根节点）打开 SubSessionDialog 右侧宽抽屉（只读消息流 + 文件清单）；
     点文件 chip 弹出 FileDiffDialog
-  - 筛选：图谱头顶胶囊按钮直接点击切换正在执行的首席技术官任务（2026-12-21 用户要求，不用下拉）
-  - 边界：缺少 sessionId 显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
+  - 筛选：图谱头顶胶囊按钮直接点击切换首席技术官今日任务（2026-12-21 用户要求，不用下拉；
+    口径同首页首席技术官 agent 卡片展示任务：不区分是否运行，按最后运行时间倒序）
+  - 边界：无 sessionId 自动定位默认任务（运行中/今日任务优先），无结果显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
 -->
 <template>
   <div class="sg-page">
@@ -96,14 +97,14 @@
 
     <!-- 关系流程画布 -->
     <template v-else-if="hasLoaded">
-      <!-- 岗位任务筛选（2026-12-21 用户要求）：图谱头顶直接点击切换正在执行的首席技术官任务 -->
+      <!-- 岗位任务筛选（2026-12-21 用户要求）：图谱头顶直接点击切换首席技术官今日任务（口径同首页首席技术官卡片，按最后运行时间倒序） -->
       <div class="sg-task-filter">
         <div class="sg-task-filter-head">
           <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
-          <span class="sg-task-filter-title">首席技术官 · 正在执行的任务</span>
-          <span class="sg-task-filter-count">{{ runningCtoTasks.length }}</span>
+          <span class="sg-task-filter-title">首席技术官 · 今日任务</span>
+          <span class="sg-task-filter-count">{{ roleTasks.length }}</span>
         </div>
-        <div v-if="taskOptions.length > 0" class="sg-task-chips" role="group" aria-label="正在执行的首席技术官任务">
+        <div v-if="taskOptions.length > 0" class="sg-task-chips" role="group" aria-label="首席技术官今日任务">
           <button
             v-for="t in taskOptions"
             :key="t.id"
@@ -119,7 +120,7 @@
             <span class="sg-task-chip-meta">{{ t.metaText }}</span>
           </button>
         </div>
-        <span v-else class="sg-task-filter-hint">当前无正在执行的首席技术官任务</span>
+        <span v-else class="sg-task-filter-hint">今日暂无首席技术官任务</span>
       </div>
 
       <div class="sg-canvas-scroll">
@@ -154,7 +155,7 @@ import {
   attachFiles,
   normalizeFiles,
   toSessionList,
-  listRunningRoleTasks,
+  listRoleTasks,
   pickDefaultRoleTask,
   formatDuration
 } from '../../utils/sessionGraph.js'
@@ -169,8 +170,8 @@ const router = useRouter()
 const POLL_MS = 5000
 // 子会话拉取上限
 const CHILD_LIMIT = 100
-// 全局会话拉取上限（任务筛选候选来源：默认按 updated 倒序，运行中任务在最前）
-const SESSION_LIMIT = 200
+// 任务列表拉取上限：与首页员工事项 loadProjectSessions(500) 同口径，覆盖今日全部首席技术官任务
+const SESSION_LIMIT = 500
 // 子会话 diff 并发受控上限
 const DIFF_CONCURRENCY = 6
 // 首席技术官岗位主色（筛选条圆点）
@@ -227,35 +228,56 @@ const graph = computed(() => {
 const rootNode = computed(() => graph.value.root)
 const stats = computed(() => graph.value.stats || { total: 0, running: 0, completed: 0, failed: 0, waiting: 0 })
 
-// 正在执行的首席技术官任务（筛选候选）：运行中口径复用节点四态判定
-const runningCtoTasks = computed(() => listRunningRoleTasks(
+// 首席技术官今日任务（2026-12-21 用户要求）：与首页首席技术官 agent 卡片展示任务同口径（今日），
+// 不区分是否运行，只按最后运行时间（updated 优先，回退 created）倒序
+const roleTasks = computed(() => listRoleTasks(
   allSessions.value,
   activeMap.value,
   CTO_AGENT_ID,
-  nowTs.value
+  nowTs.value,
+  1
 ))
 
-// 筛选下拉候选：运行中的首席技术官任务 + 当前查看的首席技术官任务（非运行中也保留，避免选中项空白）
+// 任务胶囊候选：今日首席技术官任务按最后运行时间倒序；当前查看的任务不在今日列表时也按活动时间并入，避免选中项空白
 const taskOptions = computed(() => {
-  const options = runningCtoTasks.value.map((t) => ({
+  const options = roleTasks.value.map((t) => ({
     id: t.id,
     title: t.title,
-    running: true,
-    metaText: t.durationMs !== null ? `已运行 ${formatDuration(t.durationMs)}` : '执行中'
+    running: t.status === 'running',
+    activityAt: t.activityAt,
+    metaText: t.status === 'running'
+      ? (t.durationMs !== null ? `执行中 · 已运行 ${formatDuration(t.durationMs)}` : '执行中')
+      : `${t.statusLabel} · ${formatTaskTime(t.activityAt)}`
   }))
   const root = rootNode.value
   const rootId = root && typeof root.id === 'string' ? root.id : ''
   if (root && rootId && root.roleKey === 'cto' && !options.some((o) => o.id === rootId)) {
     const statusLabel = GRAPH_STATUS[root.status]?.label || '等待中'
-    options.unshift({
+    const activityAt = typeof root.updated === 'number' && Number.isFinite(root.updated)
+      ? root.updated
+      : (typeof root.created === 'number' && Number.isFinite(root.created) ? root.created : 0)
+    options.push({
       id: rootId,
       title: root.title,
-      running: false,
+      running: root.status === 'running',
+      activityAt,
       metaText: `当前查看 · ${statusLabel}`
+    })
+    options.sort((a, b) => {
+      if (a.activityAt !== b.activityAt) return b.activityAt - a.activityAt
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     })
   }
   return options
 })
+
+// 最后运行时间展示（MM-DD HH:mm）
+function formatTaskTime(ts) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return ''
+  const d = new Date(ts)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 // 当前选中的任务标识：仅当路由会话命中候选时才回显，否则显示占位提示
 const selectedTaskId = computed(() => {
@@ -354,7 +376,7 @@ async function loadGraph({ initial = false, manual = false } = {}) {
   if (manual) refreshing.value = true
   try {
     const client = await getOpencodeClient()
-    // 全局会话列表供「正在执行的首席技术官任务」筛选使用：失败时保留上一轮结果，不拖垮关系图
+    // 全局会话列表供「首席技术官 · 今日任务」筛选使用：失败时保留上一轮结果，不拖垮关系图
     const sessionsPromise = client.session.list({ limit: SESSION_LIMIT }).catch((e) => {
       console.warn('[SessionGraphPage] 任务筛选会话列表读取失败:', e?.message || e)
       return null
@@ -672,7 +694,7 @@ onBeforeUnmount(() => {
   color: #b91c1c;
 }
 
-/* 岗位任务筛选条（图谱头顶）：选择正在执行的首席技术官任务 */
+/* 岗位任务筛选条（图谱头顶）：直接点击切换首席技术官今日任务 */
 .sg-task-filter {
   display: flex;
   align-items: flex-start;

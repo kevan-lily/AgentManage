@@ -34,7 +34,7 @@ export const ROLE_LABELS = {
   generic: '通用代理'
 }
 
-// 首席技术官 agent id（岗位 key cto）：关系图页「正在执行的首席技术官任务」筛选口径
+// 首席技术官 agent id（岗位 key cto）：关系图页任务筛选与默认任务定位口径
 export const CTO_AGENT_ID = 'lizhengkai_skill'
 
 // 岗位 key → 主色（与 agentRoles.js 的 AGENT_ROLES 配色一致，避免跨模块读取整表）
@@ -270,10 +270,69 @@ export function listRunningRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID
   return tasks
 }
 
+// 某时刻所在本机时区自然日的零点毫秒值（时区感知，防 UTC 跨日错位，与首页员工事项同口径）
+function startOfLocalDay(ts) {
+  const d = new Date(ts)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+/**
+ * 与首页首席技术官 agent 卡片展示任务同口径的任务列表（2026-12-21 用户要求）：
+ * 纳入条件与首页 aggregateByAgent 一致——created 必须是有限数值，且 created 在区间内、
+ * updated 在区间内或 session.active 命中运行中之一；不区分是否运行。
+ * 排序只按「最后运行时间」（updated 优先，回退 created）倒序，相同按 id 升序。
+ * @param {Array} sessions 会话数组（session.list 返回）
+ * @param {object} activeMap session.active() 的运行中映射
+ * @param {string} [agentId] 岗位对应 agent id（默认首席技术官 CTO_AGENT_ID）
+ * @param {number} [now] 当前时间戳（默认 Date.now()）
+ * @param {number} [rangeDays] 时间范围天数：1=今日（首页默认），其余=近 N 天
+ * @returns {Array<{id,title,agent,status,roleLabel,statusLabel,created,updated,activityAt,durationMs}>}
+ */
+export function listRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID, now = Date.now(), rangeDays = 1) {
+  const list = Array.isArray(sessions) ? sessions : []
+  const target = typeof agentId === 'string' && agentId ? agentId : CTO_AGENT_ID
+  const current = isFiniteNumber(now) ? now : Date.now()
+  const days = Number(rangeDays) > 0 ? Math.floor(Number(rangeDays)) : 1
+  const start = startOfLocalDay(current) - (days - 1) * 24 * 3600 * 1000
+  const tasks = []
+  for (const s of list) {
+    if (!s || typeof s !== 'object') continue
+    if (typeof s.id !== 'string' || !s.id) continue
+    if (s.agent !== target) continue
+    const t = s.time && typeof s.time === 'object' ? s.time : {}
+    const created = isFiniteNumber(t.created) ? t.created : null
+    // 与首页 aggregateByAgent 一致：created 缺失/非有限数值不纳入
+    if (created === null) continue
+    const updated = isFiniteNumber(t.updated) ? t.updated : null
+    const running = !!(activeMap && typeof activeMap === 'object' && activeMap[s.id]?.type === 'running')
+    const updatedInRange = updated !== null && updated >= start
+    if (created < start && !updatedInRange && !running) continue
+    const status = sessionStatusOf(s, activeMap)
+    tasks.push({
+      id: s.id,
+      title: typeof s.title === 'string' && s.title.trim() ? s.title : '未命名任务',
+      agent: s.agent,
+      status,
+      roleLabel: roleLabelOfAgent(s.agent),
+      statusLabel: GRAPH_STATUS[status].label,
+      created,
+      updated,
+      activityAt: updated !== null ? updated : created,
+      durationMs: durationOf(s, current, status)
+    })
+  }
+  tasks.sort((a, b) => {
+    if (a.activityAt !== b.activityAt) return b.activityAt - a.activityAt
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+  return tasks
+}
+
 /**
  * 挑选默认查看的岗位任务（用于首页入口不带 sessionId 直接进入关系图）：
- * 优先运行中的该岗位任务（按 listRunningRoleTasks 顺序取第一条）；
- * 无运行中任务时回退到该岗位最近创建的会话；都没有返回空串。
+ * 优先取今日任务列表第一条（listRoleTasks 按最后运行时间倒序，与页面胶囊列表一致）；
+ * 今日无任务时回退到该岗位最近运行（updated 优先，回退 created）的会话；都没有返回空串。
  * @param {Array} sessions 会话数组（session.list 返回）
  * @param {object} activeMap session.active() 的运行中映射
  * @param {string} [agentId] 岗位对应 agent id（默认首席技术官 CTO_AGENT_ID）
@@ -282,8 +341,8 @@ export function listRunningRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID
  */
 export function pickDefaultRoleTask(sessions, activeMap, agentId = CTO_AGENT_ID, now = Date.now()) {
   const target = typeof agentId === 'string' && agentId ? agentId : CTO_AGENT_ID
-  const running = listRunningRoleTasks(sessions, activeMap, target, now)
-  if (running.length > 0) return running[0].id
+  const todayTasks = listRoleTasks(sessions, activeMap, target, now)
+  if (todayTasks.length > 0) return todayTasks[0].id
   const list = Array.isArray(sessions) ? sessions : []
   const fallback = []
   for (const s of list) {
@@ -291,14 +350,14 @@ export function pickDefaultRoleTask(sessions, activeMap, agentId = CTO_AGENT_ID,
     if (typeof s.id !== 'string' || !s.id) continue
     if (s.agent !== target) continue
     const t = s.time && typeof s.time === 'object' ? s.time : {}
-    fallback.push({ id: s.id, created: isFiniteNumber(t.created) ? t.created : null })
+    const updated = isFiniteNumber(t.updated) ? t.updated : null
+    const created = isFiniteNumber(t.created) ? t.created : null
+    const activityAt = updated !== null ? updated : (created !== null ? created : -Infinity)
+    fallback.push({ id: s.id, activityAt })
   }
   if (fallback.length === 0) return ''
   fallback.sort((a, b) => {
-    if (a.created === null && b.created === null) return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-    if (a.created === null) return 1
-    if (b.created === null) return -1
-    if (a.created !== b.created) return b.created - a.created
+    if (a.activityAt !== b.activityAt) return b.activityAt - a.activityAt
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
   return fallback[0].id
