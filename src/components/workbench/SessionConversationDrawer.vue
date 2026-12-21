@@ -1,7 +1,7 @@
 <!--
   SessionConversationDrawer：任务卡会话抽屉（Task 5，平台内闭环；2026-12-16 改版）
-  - 结构：默认 76% 宽 el-drawer（2026-12-18 用户拍板：全屏按钮改为跳转独立关系图页 /session-graph，
-    不再做 76% ↔ 100% 宽度切换）+ #header 信息区（标题 / 队长 / 目录 / 自动刷新状态 / 刷新、全屏按钮）+
+  - 结构：默认 76% 宽 el-drawer（2026-12-18 拍板固定宽度，不再切换 100%）+ #header 信息区
+    （标题 / 队长 / 目录 / 自动刷新状态 / 刷新按钮；关系图入口 2026-12-21 移至首页员工事项头部，抽屉不再提供全屏按钮）+
     消息流 flex 自撑剩余高度内部滚动 + #footer 输入区（附件 chips + textarea + 发送）
   - 数据：抽屉打开（或切换会话）时经 client.message.list({ sessionID, limit: '200', order: 'desc' })
     自拉最新 200 条（倒序取最新一页，再按 time.created 升序排回来——长会话也不会只看到最早那 200 条）；
@@ -36,7 +36,7 @@
     :with-header="true"
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
-    <!-- 头部信息区：标题 + 队长 / 目录 / 发起时间 + 自动刷新状态 + 刷新 / 全屏按钮 -->
+    <!-- 头部信息区：标题 + 队长 / 目录 / 发起时间 + 自动刷新状态 + 刷新按钮（关系图入口已移至首页员工事项头部） -->
     <template #header>
       <div class="drawer-head">
         <div class="drawer-head-info">
@@ -73,7 +73,6 @@
             {{ visibleMessages.length }} 条对话<template v-if="hiddenCount > 0">（已隐藏 {{ hiddenCount }} 条）</template>
           </span>
           <el-button size="small" :loading="loading" :disabled="sending" @click="loadMessages">刷新</el-button>
-          <el-button size="small" title="在新页面查看子会话关系图" @click="openGraphPage">全屏</el-button>
         </div>
       </div>
     </template>
@@ -207,7 +206,6 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { View, Hide } from '@element-plus/icons-vue'
 import { getOpencodeClient } from '../../api/client.js'
@@ -258,7 +256,6 @@ const CTO_AGENT_ID = 'lizhengkai_skill'
 
 const loading = ref(false)
 const sending = ref(false)
-const router = useRouter()
 const messages = ref([]) // 渲染用消息：[{ id, role, created, texts, tools, segments, snapshot, flow, choices }]
 // 默认隐藏思考过程与工具调用行（用户 2026-12-18 确认），开关可随时恢复完整内容
 const hideNoise = ref(true)
@@ -295,7 +292,7 @@ let refreshTimer = null
 // 用户是否停在消息流底部：不在底部时增量刷新不抢滚动位置
 let stickToBottom = true
 
-// 抽屉宽度固定 76%（2026-12-16 拍板；2026-12-18 全屏改为跳独立关系图页，不再切换 100%）
+// 抽屉宽度固定 76%（2026-12-16 拍板；全屏入口 2026-12-21 移至首页员工事项头部）
 const drawerSize = '76%'
 
 // 自动刷新状态提示（鼠标悬停 chip 时看最近一次拉取时间）
@@ -642,11 +639,7 @@ async function onCompact() {
   }
 }
 
-// 全屏按钮（2026-12-18 用户拍板）：跳转独立关系图页展示子会话关系；会话标识缺失不跳转
-function openGraphPage() {
-  if (!props.sessionId) return
-  router.push({ path: '/session-graph', query: { sessionId: props.sessionId } })
-}
+// 关系图入口已移至首页员工事项头部（2026-12-21 用户要求），抽屉内不再提供全屏跳转
 
 // 消息时间展示（毫秒时间戳 →「MM-DD HH:mm」，消息可能跨天故带日期）
 function formatClock(ts) {

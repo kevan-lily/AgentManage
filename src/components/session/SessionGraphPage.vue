@@ -68,12 +68,17 @@
       </div>
     </div>
 
-    <!-- 缺少会话标识 -->
+    <!-- 缺少会话标识：自动定位默认任务（运行中首席技术官任务优先，其次最近创建的首席技术官会话） -->
     <div v-if="!sessionId" class="sg-state-card">
-      <div class="sg-state-icon"><el-icon :size="28"><Connection /></el-icon></div>
-      <div class="sg-state-title">缺少会话标识</div>
-      <div class="sg-state-desc">请从工作台会话抽屉点击「全屏」进入关系图页</div>
-      <el-button size="small" @click="goBack">返回工作台</el-button>
+      <el-icon v-if="resolving" class="is-loading" :size="24"><Loading /></el-icon>
+      <div v-else class="sg-state-icon"><el-icon :size="28"><Connection /></el-icon></div>
+      <div class="sg-state-title">
+        {{ resolving ? '正在定位首席技术官任务…' : (resolveError ? '默认会话加载失败' : '暂无可查看的首席技术官会话') }}
+      </div>
+      <div v-if="resolveError && !resolving" class="sg-state-desc">{{ resolveError }}</div>
+      <div v-else-if="!resolving" class="sg-state-desc">请先在员工事项中发起或查看首席技术官任务</div>
+      <el-button v-if="resolveError && !resolving" size="small" type="primary" @click="resolveDefaultSession">重试</el-button>
+      <el-button v-if="!resolving" size="small" @click="goBack">返回上一页</el-button>
     </div>
 
     <!-- 首屏加载中 -->
@@ -150,6 +155,7 @@ import {
   normalizeFiles,
   toSessionList,
   listRunningRoleTasks,
+  pickDefaultRoleTask,
   formatDuration
 } from '../../utils/sessionGraph.js'
 import SessionGraphCanvas from './SessionGraphCanvas.vue'
@@ -178,6 +184,9 @@ const sessionId = computed(() => {
 
 const loading = ref(false)
 const refreshing = ref(false)
+// 无 sessionId 时自动定位默认任务的加载态与失败信息（首页员工事项入口进入）
+const resolving = ref(false)
+const resolveError = ref('')
 const hasLoaded = ref(false)
 const error = ref('')
 const refreshError = ref('')
@@ -415,6 +424,36 @@ function startPolling() {
   }, POLL_MS)
 }
 
+// 无会话标识时自动定位默认会话：优先运行中的首席技术官任务，其次最近创建的首席技术官会话；
+// 命中后用 router.replace 写入 sessionId（不污染返回历史），由 watch(sessionId) 触发正常加载
+async function resolveDefaultSession() {
+  if (sessionId.value || resolving.value) return
+  resolving.value = true
+  resolveError.value = ''
+  const seq = ++reqSeq
+  try {
+    const client = await getOpencodeClient()
+    const [sessionsRes, activeRes] = await Promise.all([
+      client.session.list({ limit: SESSION_LIMIT }),
+      client.session.active()
+    ])
+    if (seq !== reqSeq || sessionId.value) return
+    const sessions = toSessionList(sessionsRes)
+    const active = activeRes?.data ?? activeRes
+    const map = active && typeof active === 'object' ? active : {}
+    allSessions.value = sessions
+    activeMap.value = map
+    const picked = pickDefaultRoleTask(sessions, map, CTO_AGENT_ID, Date.now())
+    if (seq !== reqSeq || !picked) return
+    router.replace({ path: '/session-graph', query: { sessionId: picked } })
+  } catch (e) {
+    if (seq !== reqSeq) return
+    resolveError.value = '默认会话加载失败：' + (e?.message || e)
+  } finally {
+    if (seq === reqSeq) resolving.value = false
+  }
+}
+
 // 重置页面状态（切会话或离开）
 function resetState() {
   stopPolling()
@@ -422,6 +461,8 @@ function resetState() {
   busy = false
   loading.value = false
   refreshing.value = false
+  resolving.value = false
+  resolveError.value = ''
   hasLoaded.value = false
   error.value = ''
   refreshError.value = ''
@@ -453,7 +494,10 @@ watch(
   sessionId,
   (sid) => {
     resetState()
-    if (!sid) return
+    if (!sid) {
+      resolveDefaultSession()
+      return
+    }
     loadGraph({ initial: true })
     startPolling()
   },

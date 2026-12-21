@@ -1,7 +1,7 @@
 // 会话关系图页 SFC 契约校验（Node 直跑，@vue/compiler-sfc；无服务依赖）
 // 运行方式：node scripts/verify-session-graph-sfc.mjs
 // 覆盖：6 个新组件编译零错误 + 契约断言（岗位动效 / 节点 / 画布 / 两个弹窗 / 页面）；
-//       App.vue 与 router 编译零错误 + 路由与菜单高亮；抽屉全屏按钮跳转契约
+//       App.vue 与 router 编译零错误 + 路由与菜单高亮；无 sessionId 自动定位默认任务；关系图入口迁至首页员工事项头部
 import { readFileSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import { fileURLToPath } from 'node:url'
@@ -421,9 +421,19 @@ assert(
     && /if \(seq !== reqSeq \|\| sessionId\.value !== sid\) return/.test(page.src),
   '轮询请求序号守卫丢弃晚到旧响应'
 )
+// 无 sessionId（首页员工事项入口进入）：自动定位默认任务（运行中首席技术官优先，其次最近创建）
 assert(
-  /route\.query\.sessionId/.test(page.src) && /缺少会话标识/.test(page.tpl),
-  '缺少 sessionId 显示空态「缺少会话标识」'
+  /route\.query\.sessionId/.test(page.src)
+    && /function resolveDefaultSession\(\)[\s\S]{0,1400}pickDefaultRoleTask\([\s\S]{0,200}router\.replace\(\{ path: '\/session-graph', query: \{ sessionId: picked \} \}\)/.test(page.src)
+    && /resolveDefaultSession\(\)/.test(page.src)
+    && /暂无可查看的首席技术官会话/.test(page.tpl)
+    && /正在定位首席技术官任务/.test(page.tpl)
+    && /请先在员工事项中发起或查看首席技术官任务/.test(page.tpl),
+  '无 sessionId 自动定位默认首席技术官任务并 replace 路由，无结果展示空态提示'
+)
+assert(
+  !/请从工作台会话抽屉点击「全屏」进入关系图页/.test(page.tpl),
+  '无 sessionId 空态不再引导点击抽屉全屏按钮'
 )
 assert(
   /会话关系加载失败/.test(page.tpl) && /@click="loadGraph\(\{ initial: true \}\)">重试<\/el-button>/.test(page.tpl),
@@ -547,19 +557,44 @@ assert(
   'App.vue 已导入 Connection 图标'
 )
 
-// ===== 抽屉全屏按钮跳转契约 =====
+// ===== 会话关系图入口：从抽屉全屏按钮迁至首页员工事项头部（2026-12-21 用户要求）=====
 
 assert(
-  /import \{ useRouter \} from 'vue-router'/.test(drawer.src)
-    && /function openGraphPage\(\)[\s\S]{0,180}router\.push\(\{ path: '\/session-graph', query: \{ sessionId: props\.sessionId \} \}\)/.test(drawer.src)
-    && /@click="openGraphPage"/.test(drawer.tpl),
-  '抽屉全屏按钮 openGraphPage 跳转 /session-graph?sessionId='
+  !/openGraphPage/.test(drawer.src)
+    && !/@click="openGraphPage"/.test(drawer.tpl)
+    && !/全屏<\/el-button>/.test(drawer.tpl)
+    && !/useRouter/.test(drawer.src),
+  '会话抽屉不再提供全屏按钮与 /session-graph 跳转'
 )
 assert(
   /const drawerSize = '76%'/.test(drawer.src)
     && !/toggleFullscreen/.test(drawer.src)
     && !/fullscreen\.value/.test(drawer.src),
   '抽屉宽度固定 76%，移除全屏宽度切换状态'
+)
+const mattersSrc = (() => {
+  try {
+    return readFileSync(join(root, 'src/components/dashboard/AgentMatters.vue'), 'utf-8')
+  } catch {
+    return ''
+  }
+})()
+const headerActions = (() => {
+  const start = mattersSrc.indexOf('class="header-actions"')
+  if (start < 0) return ''
+  const end = mattersSrc.indexOf('</div>', start)
+  return end > start ? mattersSrc.slice(start, end) : mattersSrc.slice(start)
+})()
+assert(
+  /function goSessionGraph\(\)[\s\S]{0,120}router\.push\('\/session-graph'\)/.test(mattersSrc)
+    && /@click="goSessionGraph"/.test(headerActions),
+  '员工事项头部会话关系图按钮点击 goSessionGraph 跳转 /session-graph'
+)
+assert(
+  headerActions.indexOf('查看全部') >= 0
+    && headerActions.indexOf('会话关系图') > headerActions.indexOf('查看全部')
+    && headerActions.indexOf('会话关系图') < headerActions.indexOf('刷新'),
+  '会话关系图入口位于「查看全部」与「刷新」之间'
 )
 
 console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)

@@ -271,6 +271,40 @@ export function listRunningRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID
 }
 
 /**
+ * 挑选默认查看的岗位任务（用于首页入口不带 sessionId 直接进入关系图）：
+ * 优先运行中的该岗位任务（按 listRunningRoleTasks 顺序取第一条）；
+ * 无运行中任务时回退到该岗位最近创建的会话；都没有返回空串。
+ * @param {Array} sessions 会话数组（session.list 返回）
+ * @param {object} activeMap session.active() 的运行中映射
+ * @param {string} [agentId] 岗位对应 agent id（默认首席技术官 CTO_AGENT_ID）
+ * @param {number} [now] 当前时间戳（默认 Date.now()）
+ * @returns {string} 会话 id；找不到返回空串
+ */
+export function pickDefaultRoleTask(sessions, activeMap, agentId = CTO_AGENT_ID, now = Date.now()) {
+  const target = typeof agentId === 'string' && agentId ? agentId : CTO_AGENT_ID
+  const running = listRunningRoleTasks(sessions, activeMap, target, now)
+  if (running.length > 0) return running[0].id
+  const list = Array.isArray(sessions) ? sessions : []
+  const fallback = []
+  for (const s of list) {
+    if (!s || typeof s !== 'object') continue
+    if (typeof s.id !== 'string' || !s.id) continue
+    if (s.agent !== target) continue
+    const t = s.time && typeof s.time === 'object' ? s.time : {}
+    fallback.push({ id: s.id, created: isFiniteNumber(t.created) ? t.created : null })
+  }
+  if (fallback.length === 0) return ''
+  fallback.sort((a, b) => {
+    if (a.created === null && b.created === null) return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    if (a.created === null) return 1
+    if (b.created === null) return -1
+    if (a.created !== b.created) return b.created - a.created
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+  return fallback[0].id
+}
+
+/**
  * 把文件差异缓存挂到图上（返回新对象，不修改原图）
  * @param {{root: object|null, children: object[], stats: object}} graph
  * @param {object} filesById { [sessionId]: diff 返回值 }

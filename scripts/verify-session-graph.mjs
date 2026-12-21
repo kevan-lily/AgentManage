@@ -18,7 +18,8 @@ import {
   roleColorOfAgent,
   CTO_AGENT_ID,
   toSessionList,
-  listRunningRoleTasks
+  listRunningRoleTasks,
+  pickDefaultRoleTask
 } from '../src/utils/sessionGraph.js'
 
 let passCount = 0
@@ -235,5 +236,44 @@ const tieTasks = listRunningRoleTasks(
 assert(tieTasks.map((t) => t.id).join(',') === 'cto-1,cto-2', '创建时间相同按 id 升序')
 assert(listRunningRoleTasks(null, null).length === 0 && listRunningRoleTasks(undefined, {}, '', 10000).length === 0, '非法入参不崩溃且返回空数组')
 assert(JSON.stringify(filterSessions.map((s) => s && s.id)) === JSON.stringify(['cto-a', 'cto-d', 'dev-a', 'cto-b', 'cto-c', null, 'bad']), '筛选不修改入参数组')
+
+// ===== 默认岗位任务定位（首页员工事项入口不带 sessionId 进入关系图）=====
+
+assert(
+  pickDefaultRoleTask(filterSessions, filterActive, CTO_AGENT_ID, 10000) === 'cto-b',
+  '有运行中首席技术官任务时优先取最新创建的一条'
+)
+assert(
+  pickDefaultRoleTask(filterSessions, {}, CTO_AGENT_ID, 10000) === 'cto-b',
+  '无运行中任务时回退到最近创建的首席技术官会话（created 倒序）'
+)
+assert(
+  pickDefaultRoleTask([ctoDone, ctoRunningA], {}, CTO_AGENT_ID, 10000) === 'cto-a',
+  '全部非运行中时取 created 更大的首席技术官会话'
+)
+assert(
+  pickDefaultRoleTask([ctoRunningC, ctoRunningA], {}, CTO_AGENT_ID, 10000) === 'cto-a',
+  'created 缺失的首席技术官会话排在有效时间之后'
+)
+assert(
+  pickDefaultRoleTask([{ id: 'cto-2', agent: 'lizhengkai_skill', time: { created: 1 } }, { id: 'cto-1', agent: 'lizhengkai_skill', time: { created: 1 } }], {}, CTO_AGENT_ID, 10000) === 'cto-1',
+  'created 相同时按 id 升序取第一条'
+)
+assert(
+  pickDefaultRoleTask([devRunning, { id: 'other', title: '别的岗位' }], { 'dev-a': { type: 'running' } }, CTO_AGENT_ID, 10000) === '',
+  '没有首席技术官会话时返回空串'
+)
+assert(
+  pickDefaultRoleTask([devRunning], { 'dev-a': { type: 'running' } }, 'frontend_dev', 10000) === 'dev-a',
+  '可指定其他岗位定位默认任务'
+)
+assert(
+  pickDefaultRoleTask(null, null) === '' && pickDefaultRoleTask([null, { agent: 'lizhengkai_skill' }], {}, '', 10000) === '',
+  '非法入参与缺 id 会话不崩溃且返回空串'
+)
+assert(
+  JSON.stringify(filterSessions.map((s) => s && s.id)) === JSON.stringify(['cto-a', 'cto-d', 'dev-a', 'cto-b', 'cto-c', null, 'bad']),
+  '默认任务定位不修改入参数组'
+)
 
 console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)

@@ -864,5 +864,21 @@ if (descriptor.template) {
 // ---------- 8. AGENT_ROLES 联动健全性：岗位徽章文案来自 AGENT_ROLES.name ----------
 assert(AGENT_ROLES.length >= 8, `AGENT_ROLES 岗位数 ≥8（实际 ${AGENT_ROLES.length}）`)
 
+// ---------- 9. 会话关系图入口（2026-12-21 用户要求：放员工事项头部「查看全部」与「刷新」之间）----------
+const actionsStart = templateSrc.indexOf('class="header-actions"')
+const actionsEnd = templateSrc.indexOf('</div>', actionsStart)
+const headerActionsSrc = actionsStart >= 0 && actionsEnd > actionsStart ? templateSrc.slice(actionsStart, actionsEnd) : ''
+assert(
+  /function goSessionGraph\(\)[\s\S]{0,120}router\.push\('\/session-graph'\)/.test(setupSrc),
+  'goSessionGraph 跳转 /session-graph（无会话标识由关系图页自动定位默认任务）'
+)
+assert(/@click="goSessionGraph"/.test(headerActionsSrc), '员工事项头部会话关系图按钮绑定 goSessionGraph')
+assert(
+  headerActionsSrc.indexOf('查看全部') >= 0
+    && headerActionsSrc.indexOf('会话关系图') > headerActionsSrc.indexOf('查看全部')
+    && headerActionsSrc.indexOf('会话关系图') < headerActionsSrc.indexOf('刷新'),
+  '会话关系图入口位于「查看全部」与「刷新」之间'
+)
+
 console.log(failedCount ? `\n${failedCount} 项失败` : '\nAgentMatters 全部契约断言通过')
 process.exit(failedCount ? 1 : 0)

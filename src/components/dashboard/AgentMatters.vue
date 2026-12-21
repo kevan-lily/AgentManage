@@ -279,6 +279,11 @@ function goNewTaskCard() {
   router.push('/workbench')
 }
 
+// 跳会话关系图（2026-12-21 用户要求入口放首页员工事项头部）：无会话标识由关系图页自动定位运行中/最近的首席技术官任务
+function goSessionGraph() {
+  router.push('/session-graph')
+}
+
 
 const loading = ref(false)
 const allSessions = ref([]) // 最近会话原始列表（refresh 时拉取）
@@ -781,6 +786,10 @@ function outcomeTag(s) {
         </el-button>
         <el-button size="small" text @click="showAllSessions = !showAllSessions">
           {{ showAllSessions ? '收起全部' : '查看全部' }}
+        </el-button>
+        <!-- 会话关系图入口（2026-12-21 用户要求）：位于「查看全部」与「刷新」之间，替代原抽屉全屏按钮 -->
+        <el-button size="small" text @click="goSessionGraph">
+          会话关系图
         </el-button>
         <el-button size="small" text @click="refresh" :loading="loading">
           刷新

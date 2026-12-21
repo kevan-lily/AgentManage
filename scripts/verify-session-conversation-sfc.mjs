@@ -454,19 +454,19 @@ assert(
   '共享组件逐行渲染 .seg-tool，抽屉删除「共 N 次工具调用」灰字统计'
 )
 
-// 契约 20（2026-12-18 用户拍板改造）：全屏按钮改为跳转独立关系图页（/session-graph）。
-// 断言：抽屉宽度固定 76%、导入 useRouter + openGraphPage 守卫 sessionId 并 push /session-graph、
-// 模板按钮触发 openGraphPage、不再保留 toggleFullscreen 宽度切换
+// 契约 20（2026-12-18 改造，2026-12-21 用户要求再次调整）：
+// 抽屉宽度固定 76%；原全屏跳转独立关系图页按钮已移除（关系图入口迁至首页员工事项头部），
+// 抽屉不再依赖 useRouter 与 openGraphPage
 assert(
   /const drawerSize = '76%'/.test(drawerSrc)
-    && /import\s*\{[^}]*useRouter[^}]*\}\s*from\s*['"]vue-router['"]/.test(drawerSrc)
-    && /const router = useRouter\(\)/.test(drawerSrc)
-    && /function openGraphPage\(\)/.test(drawerSrc)
-    && /router\.push\(\{\s*path:\s*'\/session-graph',\s*query:\s*\{\s*sessionId:\s*props\.sessionId\s*\}\s*\}\)/.test(drawerSrc)
-    && /@click="openGraphPage"/.test(drawerTpl),
-  '抽屉宽度固定 76%，全屏按钮跳转 /session-graph 关系图页'
+    && !/useRouter/.test(drawerSrc)
+    && !/openGraphPage/.test(drawerSrc)
+    && !/@click="openGraphPage"/.test(drawerTpl)
+    && !/全屏<\/el-button>/.test(drawerTpl)
+    && !/toggleFullscreen/.test(drawerSrc)
+    && !/fullscreen\.value/.test(drawerSrc),
+  '抽屉宽度固定 76%，全屏按钮与跳转已移除（关系图入口移至首页员工事项头部）'
 )
-assert(!/toggleFullscreen/.test(drawerSrc) && !/fullscreen\.value/.test(drawerSrc), '抽屉移除 toggleFullscreen 与 fullscreen 宽度切换状态')
 
 // 契约 21（2026-12-16 用户要求）：助手给出的选项可点击确认。
 // 断言：引用 buildMessageContent 解析选项、模板渲染 choice-btn 按钮、点击走 onPickOption，
