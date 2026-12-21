@@ -1,10 +1,10 @@
 <!--
   SessionGraphPage：会话全屏关系流程图页（路由 /session-graph?sessionId=xxx）
   - 结构：顶部栏（返回 · 标题与根会话信息 · 可点击四态统计 · 刷新状态 · 手动刷新）+
-    岗位泳道时间轴画布（SessionGraphCanvas：根会话行 + 时间刻度轴 + 岗位泳道 +
-    子会话卡 + 「现在」时刻线）+ 状态图例
-  - 状态筛选：顶部四态统计为可点击按钮（2026-12-21 方案二），点击只看该状态子会话，
-    其余卡片与泳道变淡；点击「子会话 N」或再次点击已选状态恢复全部
+    关系图画布（SessionGraphCanvas：根会话行；子会话 ≤ 12 个显示岗位泳道卡片时间轴，
+    超过 12 个自动切换为岗位聚合泳道总览 + 时间桶下钻明细）+ 状态图例
+  - 状态筛选：顶部四态统计为可点击按钮（2026-12-21 方案二 + 方案 A），点击只看该状态子会话，
+    其余卡片/聚合段与泳道变淡；点击「子会话 N」或再次点击已选状态恢复全部
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
     session.get（根会话）/ session.list({ parentID, limit: 100 })（子会话）/
     session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）
@@ -164,7 +164,7 @@
         <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成 · 绿色对勾</span>
         <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 红色告警「需处理」</span>
         <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中 · 虚线占位</span>
-        <span class="sg-legend-item sg-legend-tip">横轴为派发时间，同岗位子会话落在同一泳道；点击顶部状态可筛选</span>
+        <span class="sg-legend-item sg-legend-tip">横轴为派发时间，同岗位子会话落在同一泳道；子会话超过 12 个时自动聚合为时间柱，点击时间柱查看明细</span>
       </div>
     </template>
 

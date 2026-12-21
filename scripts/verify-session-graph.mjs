@@ -12,6 +12,8 @@ import {
   formatDuration,
   parseDiffPatch,
   layoutSessionLanes,
+  layoutAggregatedLanes,
+  LANE_AGGREGATE_THRESHOLD,
   formatAxisTime,
   roleKeyOfAgent,
   roleFxOfAgent,
@@ -239,6 +241,83 @@ const noCreatedLane = layoutSessionLanes([laneNode({ created: null, status: 'com
 assert(noCreatedLane.cards[0].x === noCreatedLane.labelWidth && noCreatedLane.lanes.length === 1, 'created 缺失的卡片落在轨道最左端')
 const badStatus = layoutSessionLanes([laneNode({ status: 'unknown' })], { now: DAY_BASE + 10 * MIN })
 assert(badStatus.cards[0].status === 'waiting', '非法状态按 waiting 兜底参与布局')
+
+// ===== 用例 7B：大数据量聚合泳道布局（方案 A，2026-12-21 用户确认）=====
+
+const aggNode = (over = {}) => ({
+  id: 'agg', title: '聚合任务', status: 'completed', roleKey: 'frontend', roleLabel: '前端工程师',
+  color: '#409EFF', created: DAY_BASE + 5 * MIN, durationMs: 2 * MIN, files: [], ...over
+})
+
+assert(LANE_AGGREGATE_THRESHOLD === 12, '聚合阈值常量固定为 12 个子会话')
+
+const aggEmpty = layoutAggregatedLanes([], { now: DAY_BASE })
+assert(
+  aggEmpty.lanes.length === 0 && aggEmpty.buckets.length === 0 && aggEmpty.ticks.length === 0
+    && aggEmpty.lanesHeight === 0 && aggEmpty.maxCount === 0,
+  '聚合布局空入参返回空泳道/时间桶/刻度'
+)
+assert(
+  layoutAggregatedLanes(null).lanes.length === 0 && layoutAggregatedLanes('x').buckets.length === 0,
+  '聚合布局非法 children 按空集合处理不崩'
+)
+assert(
+  typeof aggEmpty.canvasWidth === 'number' && aggEmpty.canvasWidth >= aggEmpty.trackWidth
+    && aggEmpty.labelWidth > 0,
+  '聚合布局空入参仍返回合法画布尺寸组成'
+)
+
+// 岗位固定顺序、时间桶映射、四态计数与最大单桶数量
+const aggNow = DAY_BASE + 60 * MIN
+const aggItems = [
+  aggNode({ id: 'f1', created: DAY_BASE + 1 * MIN }),
+  aggNode({ id: 'f2', status: 'failed', created: DAY_BASE + 2 * MIN }),
+  aggNode({ id: 'b1', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE + 3 * MIN }),
+  aggNode({ id: 'f3', status: 'running', created: DAY_BASE + 25 * MIN, durationMs: 0 }),
+  aggNode({ id: 'b2', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', status: 'waiting', created: DAY_BASE + 45 * MIN })
+]
+const agg = layoutAggregatedLanes(aggItems, { now: aggNow, containerWidth: 1200 })
+assert(agg.lanes.length === 2 && agg.lanes[0].key === 'frontend' && agg.lanes[1].key === 'backend', '聚合泳道按固定岗位顺序输出（前端在后端前）')
+assert(agg.lanes[0].count === 3 && agg.lanes[1].count === 2, '聚合泳道子会话计数正确')
+assert(agg.bucketCount === 10 && agg.buckets.length === 10 && agg.lanes.every((l) => l.cells.length === 10), '聚合时间轴默认固定 10 个时间桶')
+assert(agg.maxCount === 2, '最大单桶数量统计正确（用于柱高缩放）')
+assert(agg.lanesHeight === agg.lanes.length * 42 && agg.lanes.every((l) => l.height === 42), '聚合泳道固定行高且总高度正确')
+
+const aggFrontCells = agg.lanes[0].cells
+assert(aggFrontCells[0].count === 2 && aggFrontCells[0].completed === 1 && aggFrontCells[0].failed === 1, 'created 映射到时间桶并累加四态计数')
+assert(aggFrontCells[0].items.length === 2 && aggFrontCells[0].items[0] === 1 && aggFrontCells[0].items[1] === 0, '时间桶明细按失败优先于已完成排序')
+assert(aggFrontCells[4].running === 1 && agg.lanes[1].cells[7].waiting === 1, '运行中与等待中按 created 落入对应时间桶')
+assert(aggFrontCells.filter((c) => c.count === 0).length === 8, '空时间桶计数为 0 且保留占位')
+
+// 未知岗位、非法状态、缺失 created 与非法颜色兜底
+const aggFallback = layoutAggregatedLanes([
+  aggNode({ roleKey: 'unknown', roleLabel: '', color: 'bad', status: 'weird', created: null })
+], { now: DAY_BASE + 10 * MIN })
+assert(aggFallback.lanes.length === 1 && aggFallback.lanes[0].key === 'generic', '未知岗位归入 generic 泳道')
+assert(aggFallback.lanes[0].roleLabel === '通用代理' && /^#[0-9a-fA-F]{6}$/.test(aggFallback.lanes[0].color), '未知岗位文案与配色回退通用代理')
+assert(
+  aggFallback.lanes[0].cells[0].count === 1 && aggFallback.lanes[0].cells[0].waiting === 1,
+  '非法状态按 waiting 兜底且缺失 created 落入首个时间桶'
+)
+
+// 时间桶标签与刻度
+assert(/^\d{2}:\d{2}–\d{2}:\d{2}$/.test(agg.buckets[0].label), '非跨天时间桶标签为 HH:mm–HH:mm')
+assert(agg.ticks.length === 6 && agg.ticks[0].align === 'start' && agg.ticks[5].align === 'end' && agg.ticks[2].align === 'middle', '宽容器聚合轴生成 6 个刻度且首尾对齐')
+assert(agg.ticks.every((t, i) => i === 0 || t.offset > agg.ticks[i - 1].offset), '聚合轴刻度从左到右递增')
+const aggCrossA = new Date(2026, 11, 21, 23, 50, 0).getTime()
+const aggCrossB = new Date(2026, 11, 22, 0, 10, 0).getTime()
+const aggCross = layoutAggregatedLanes([aggNode({ created: aggCrossA, durationMs: 20 * MIN })], { now: aggCrossB, containerWidth: 1200 })
+assert(/^\d{2}-\d{2} \d{2}:\d{2}–\d{2}-\d{2} \d{2}:\d{2}$/.test(aggCross.buckets[0].label), '跨天时间桶标签带月-日')
+assert(aggCross.ticks[0].label === '12-21 23:50' && aggCross.ticks[5].label === '12-22 00:10', '跨天聚合轴刻度标签带月-日')
+
+// 最短跨度与窄容器自适应
+const aggShort = layoutAggregatedLanes([aggNode({ created: DAY_BASE, durationMs: MIN })], { now: DAY_BASE + 2 * MIN })
+assert(aggShort.rangeEnd - aggShort.rangeStart === 600000, '聚合时间跨度不足 10 分钟按 10 分钟铺开')
+const aggNarrow = layoutAggregatedLanes(aggItems, { now: aggNow, containerWidth: 360 })
+assert(aggNarrow.labelWidth === 96 && aggNarrow.trackWidth === 248 && aggNarrow.canvasWidth === 360, '窄容器自动收窄岗位列并保持画布不超宽')
+assert(aggNarrow.ticks.length === 3, '窄容器聚合轴自动减少为 3 个刻度')
+const aggTiny = layoutAggregatedLanes(aggItems, { now: aggNow, containerWidth: 100 })
+assert(aggTiny.canvasWidth === 320 && aggTiny.trackWidth === 208, '容器宽度下限 320 且轨道保持最小 200px')
 
 // ===== 用例 8：岗位映射 =====
 

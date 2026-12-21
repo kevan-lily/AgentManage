@@ -243,14 +243,20 @@ assert(
 assert(
   /import SessionGraphNode from '\.\/SessionGraphNode\.vue'/.test(canvas.src)
     && /import SessionGraphLaneCard from '\.\/SessionGraphLaneCard\.vue'/.test(canvas.src)
-    && /import \{ layoutSessionLanes, GRAPH_STATUS \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
-  '画布引入 layoutSessionLanes、SessionGraphNode 与 SessionGraphLaneCard'
+    && /import \{ layoutSessionLanes, layoutAggregatedLanes, LANE_AGGREGATE_THRESHOLD, GRAPH_STATUS, formatDuration \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
+  '画布引入卡片/聚合两种布局、阈值、状态与耗时格式化'
 )
 assert(
   /layoutSessionLanes\(children\.value, \{/.test(canvas.src)
     && /containerWidth: measuredWidth\.value > 0 \? measuredWidth\.value : 1440/.test(canvas.src)
     && /now: nowMs\.value/.test(canvas.src),
-  '画布布局用纯函数 layoutSessionLanes 计算（传入容器宽度与当前时间）'
+  '画布卡片时间轴用纯函数 layoutSessionLanes 计算（传入容器宽度与当前时间）'
+)
+assert(
+  /children\.value\.length > LANE_AGGREGATE_THRESHOLD/.test(canvas.src)
+    && /layoutAggregatedLanes\(children\.value, \{/.test(canvas.src)
+    && /containerWidth: measuredWidth\.value > 0 \? measuredWidth\.value : 1440/.test(canvas.src),
+  '子会话超过阈值时用 layoutAggregatedLanes 计算聚合泳道布局'
 )
 assert(
   /ResizeObserver/.test(canvas.src) && /wrapRef/.test(canvas.src) && /measuredWidth/.test(canvas.src),
@@ -301,8 +307,61 @@ assert(
     && /@keyframes sg-node-in/.test(canvas.src),
   '子会话卡片按时间顺序错峰入场'
 )
+// 方案 A：聚合泳道总览与时间桶下钻（2026-12-21 用户确认）
 assert(
-  /children\.length > 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl),
+  /v-else-if="isAggregated"/.test(canvas.tpl)
+    && /v-for="\(tick, i\) in aggregated\.ticks"/.test(canvas.tpl)
+    && /v-for="lane in aggregated\.lanes"/.test(canvas.tpl)
+    && /class="sg-agg-lanes"/.test(canvas.tpl),
+  '子会话超过阈值时渲染聚合泳道视图与聚合时间刻度轴'
+)
+assert(
+  /v-for="cell in lane\.cells"/.test(canvas.tpl)
+    && /class="sg-agg-cell"/.test(canvas.tpl)
+    && /:disabled="cell\.count === 0"/.test(canvas.tpl)
+    && /@click="selectCell\(lane, cell\)"/.test(canvas.tpl),
+  '每个时间桶渲染为可点击单元格，空桶禁用点击'
+)
+assert(
+  /'is-sel': isSelectedCell\(lane\.key, cell\.bucket\)/.test(canvas.tpl)
+    && /'is-dim': isCellDim\(cell\)/.test(canvas.tpl),
+  '时间桶单元格回显选中态与状态筛选置灰态'
+)
+assert(
+  /class="sg-agg-bar"/.test(canvas.tpl)
+    && /cell\.completed/.test(canvas.tpl) && /cell\.running/.test(canvas.tpl)
+    && /cell\.failed/.test(canvas.tpl) && /cell\.waiting/.test(canvas.tpl)
+    && /isDimStatus\('completed'\)/.test(canvas.tpl),
+  '时间桶堆叠柱按四态数量分段并为不匹配状态段置灰'
+)
+assert(
+  /class="sg-drill"/.test(canvas.tpl)
+    && /v-if="selectedCellData && selectedLane && selectedBucket"/.test(canvas.tpl)
+    && /v-for="it in selectedItems"/.test(canvas.tpl)
+    && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl),
+  '选中时间桶后右侧明细面板列出子会话并可点击触发 open-node'
+)
+assert(
+  /const selectedCell = ref\(null\)/.test(canvas.src)
+    && /function selectCell\(lane, cell\)/.test(canvas.src)
+    && /function isSelectedCell\(laneKey, bucket\)/.test(canvas.src)
+    && /function aggBarHeight\(cell\)/.test(canvas.src)
+    && /function aggCellTitle\(lane, cell\)/.test(canvas.src),
+  '画布提供时间桶选中状态、切换函数与柱高/提示文案计算'
+)
+assert(
+  /function aggLaneDim\(lane\)/.test(canvas.src)
+    && /function isCellDim\(cell\)/.test(canvas.src)
+    && /function itemMeta\(node, status\)/.test(canvas.src),
+  '聚合视图按状态筛选淡化泳道与时间桶，并提供明细耗时文案'
+)
+assert(
+  /\.sg-agg-cell\s*\{/.test(canvas.src) && /\.sg-drill\s*\{/.test(canvas.src)
+    && /prefers-reduced-motion: reduce/.test(canvas.src),
+  '聚合视图时间桶与明细面板样式已补齐并保留动效降级规则'
+)
+assert(
+  /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl),
   '无子会话显示空态提示「当前会话暂未派发子会话」'
 )
 assert(
@@ -537,6 +596,10 @@ assert(
   /运行中 · 延伸至现在并流光/.test(page.tpl) && /失败 · 红色告警「需处理」/.test(page.tpl)
     && /横轴为派发时间，同岗位子会话落在同一泳道/.test(page.tpl),
   '图例文案更新为岗位泳道时间轴四态口径'
+)
+assert(
+  /子会话超过 12 个时自动聚合为时间柱，点击时间柱查看明细/.test(page.tpl),
+  '图例提示大数据量自动聚合为时间柱并可点击查看明细'
 )
 assert(
   /<SubSessionDialog v-model="dialogVisible" :node="dialogNode" \/>/.test(page.tpl)
