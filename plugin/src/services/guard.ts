@@ -83,8 +83,8 @@ export interface DocRootSpec {
  * 默认根清单（需求原文给定，与当前 AI 业务流程对齐）：
  * 1. 全局配置 ~/.config/opencode：AGENTS.md、skills/**、commands/**、agents/**
  * 2. 接口文档 ~/Desktop/HttpFile：递归 *.http 与 *.md
- * 3. Apollo 配置 ~/Documents/Project/apollo_config：递归 *.properties/.yml/.yaml/.sql/.md
- *    （用户复制到此的测试环境 Apollo 配置，含 uat环境/ 子目录）
+ * 3. Apollo 配置 ~/Documents/Project/apollo_config：递归 *.properties/.yml/.yaml/.xml/.sql/.md
+ *    （用户复制到此的测试环境 Apollo 配置，含 uat环境/ 子目录；2026-12-21 支持 xml）
  * 4. 项目文档 ~/Desktop/WorkStation：用户全部开发项目所在目录，递归 *.md
  *    （各项目的 AGENTS.md / README.md / docs 等；剪枝 node_modules/.git/dist/target/.venv/build；
  *    隐藏目录如 .superpowers/.git 由 entry "." 的隐藏段规则自动跳过）
@@ -110,7 +110,7 @@ export const DEFAULT_DOC_ROOTS: readonly DocRootSpec[] = [
     id: "apollo",
     label: "Apollo 配置",
     root: nodePath.join(nodeOs.homedir(), "Documents", "Project", "apollo_config"),
-    includes: [{ entry: ".", extensions: [".properties", ".yml", ".yaml", ".sql", ".md"] }],
+    includes: [{ entry: ".", extensions: [".properties", ".yml", ".yaml", ".xml", ".sql", ".md"] }],
     excludes: ["node_modules", ".git", "dist"],
   },
   {

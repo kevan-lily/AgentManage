@@ -108,6 +108,7 @@
 
           <el-empty
             v-if="displayGroups.length === 0 && !loading"
+            class="tree-empty"
             description="暂无文档"
             :image-size="60"
           >
@@ -168,9 +169,9 @@ import { marked } from 'marked'
 import { ElMessage } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
-// 数据源：插件 docs.tree / docs.read（白名单根：全局配置 ~/.config/opencode、
-// 接口文档 ~/Desktop/HttpFile、Apollo 配置 ~/Documents/Project/apollo_config、
-// 项目文档 ~/Desktop/WorkStation/AgentManangeUI）。
+// 数据源：插件 docs.tree / docs.read（白名单根：接口文档 ~/Desktop/HttpFile、
+// Apollo 配置 ~/Documents/Project/apollo_config，支持 .xml；
+// 全局配置 ~/.config/opencode 分组界面已撤销、项目文档 ~/Desktop/WorkStation 归项目概览卡）。
 // 旧版内置演示数据已退役；符号链接不跟随，白名单外文件不展示
 const store = useOpenCodeStore()
 
@@ -256,7 +257,6 @@ const stats = ref({
 
 // 分组根 id 的路径提示（组头右侧小字）；project 根已移入项目概览卡，不在本树展示
 const rootTitleMap = {
-  global: '~/.config/opencode',
   httpfile: '~/Desktop/HttpFile',
   apollo: '~/Documents/Project/apollo_config',
   projectdoc: '~/Documents/Project/project_doc'
@@ -353,13 +353,18 @@ async function loadDocuments() {
 
   try {
     const res = await store.loadDocs()
-    // 项目文档分组（rootId==='project'）已移入首页项目概览卡下半区展示（用户要求），
-    // 工作文档树不再重复显示该分组；store.docsGroups 保持完整，概览卡从 store 读取
-    treeData.value = res.groups.filter((g) => g.rootId !== 'project')
+    // 撤销「全局配置」分组界面（2026-12-21 用户要求）：仅界面不展示，插件白名单与 store.docsGroups
+    // 保持完整；项目文档分组（rootId==='project'）已移入首页项目概览卡下半区展示，不再重复显示
+    const groups = res.groups.filter((g) => g.rootId !== 'project' && g.rootId !== 'global')
 
-    // 追加「方案文档」组（~/Documents/Project/project_doc，fileAPI 独立数据源；失败降级为无该组）
+    // 「方案文档」组（~/Documents/Project/project_doc，fileAPI 独立数据源；失败降级为无该组）
+    // 插到「接口文档」组之后：两列网格中同处第一行水平对齐（接口文档左 / 方案文档右）
     const pdGroup = await loadProjectDocGroup()
-    if (pdGroup) treeData.value = [...treeData.value, pdGroup]
+    if (pdGroup) {
+      const httpIndex = groups.findIndex((g) => g.rootId === 'httpfile')
+      groups.splice(httpIndex >= 0 ? httpIndex + 1 : 0, 0, pdGroup)
+    }
+    treeData.value = groups
 
     // 真实统计：递归计数目录与文件
     let folders = 0
@@ -423,6 +428,7 @@ function extClass(filename) {
   if (/\.(yml|yaml)$/.test(lower)) return 'ext-yml'
   if (lower.endsWith('.properties')) return 'ext-properties'
   if (lower.endsWith('.sql')) return 'ext-sql'
+  if (lower.endsWith('.xml')) return 'ext-xml'
   if (lower.endsWith('.json')) return 'ext-json'
   if (/\.(py|ts|js|vue|sh)$/.test(lower)) return 'ext-code'
   return 'ext-other'
@@ -614,22 +620,33 @@ onMounted(() => {
   /* 原 max-height:450px 是三列窄卡时代的硬顶，导致卡片加高后滚动区不跟随、下方大片空白——已删 */
 }
 
+/* 两列网格：接口文档与方案文档并排水平对齐（2026-12-21 用户要求），其余分组顺次排后续行 */
 .tree-content {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
   padding: 10px 10px 12px;
+}
+
+.tree-empty {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 720px) {
+  .tree-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ====== 分组卡片 ====== */
 .doc-group {
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  margin-bottom: 10px;
+  min-width: 0;
   overflow: hidden;
   background: #ffffff;
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
-}
-
-.doc-group:last-child {
-  margin-bottom: 0;
 }
 
 .doc-group:hover {
@@ -638,10 +655,9 @@ onMounted(() => {
 }
 
 /* 分组 accent 色：data-root 区色点与组头左侧条 */
-.doc-group[data-root='global']   { --group-accent: #3b82f6; }
 .doc-group[data-root='httpfile'] { --group-accent: #f59e0b; }
 .doc-group[data-root='apollo']   { --group-accent: #14b8a6; }
-.doc-group[data-root='project']  { --group-accent: #8b5cf6; }
+.doc-group[data-root='projectdoc'] { --group-accent: #8b5cf6; }
 
 .group-head {
   display: flex;
@@ -701,6 +717,7 @@ onMounted(() => {
   font-size: 11px;
   color: #94a3b8;
   margin-left: auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -860,6 +877,11 @@ onMounted(() => {
 .file-ext.ext-sql {
   color: #6d28d9;
   background: #ede9fe;
+}
+
+.file-ext.ext-xml {
+  color: #9a3412;
+  background: #ffedd5;
 }
 
 .file-ext.ext-json {

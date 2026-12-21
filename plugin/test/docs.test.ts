@@ -305,6 +305,8 @@ describe("DEFAULT_DOC_ROOTS：默认根清单与生产白名单规则", () => {
     expect(isDocPath(apolloSpec, "rc-server.yml")).toBe(true)
     expect(isDocPath(apolloSpec, "uat环境/rc-server.yml")).toBe(true)
     expect(isDocPath(apolloSpec, "rc-fuse.yaml")).toBe(true)
+    expect(isDocPath(apolloSpec, "bitex-kyc-gateway.xml")).toBe(true)
+    expect(isDocPath(apolloSpec, "uat环境/bitex-kyc-provider.xml")).toBe(true)
     expect(isDocPath(apolloSpec, "uat环境配置.md")).toBe(true)
     expect(isDocPath(apolloSpec, ".DS_Store")).toBe(false)
     expect(isDocPath(apolloSpec, "random-binary.exe")).toBe(false)
