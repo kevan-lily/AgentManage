@@ -22,6 +22,7 @@ import {
   toSessionList,
   listRunningRoleTasks,
   listRoleTasks,
+  listAllRoleTasks,
   pickDefaultRoleTask
 } from '../src/utils/sessionGraph.js'
 
@@ -364,6 +365,36 @@ assert(
 assert(
   JSON.stringify(roleSessions.map((s) => s && s.id)) === JSON.stringify(['cto-t3', 'cto-t2', 'cto-t1', 'cto-t4', 'cto-t5', 'cto-t6', 'dev-t1', null]),
   '今日任务筛选不修改入参数组'
+)
+
+// ===== 首席技术官全部任务（2026-12-22 用户要求：时间线看任务的所有时间轨迹，不只是今日任务）=====
+
+const allRoleResult = listAllRoleTasks(roleSessions, roleActive, CTO_AGENT_ID, dayNoon)
+assert(
+  allRoleResult.map((t) => t.id).join(',') === 'cto-t3,cto-t2,cto-t1,cto-t5,cto-t4',
+  '全部任务不限时间范围：跨日与旧已完成会话纳入，按最后运行时间倒序'
+)
+assert(
+  !allRoleResult.some((t) => t.id === 'cto-t6' || t.id === 'dev-t1'),
+  '全部任务排除 created 缺失与其他岗位会话'
+)
+assert(
+  allRoleResult.every((t) => t.roleLabel === '首席技术官' && t.statusLabel),
+  '全部任务字段口径与今日任务一致（含岗位名与状态文案）'
+)
+assert(
+  listAllRoleTasks([devToday], {}, 'frontend_dev', dayNoon).map((t) => t.id).join(',') === 'dev-t1',
+  '全部任务可指定其他岗位'
+)
+assert(
+  listAllRoleTasks(null, null).length === 0 && listAllRoleTasks(undefined, {}, '', dayNoon).length === 0,
+  '全部任务非法入参不崩溃且返回空数组'
+)
+const allBefore = JSON.stringify(roleSessions.map((s) => s && s.id))
+listAllRoleTasks(roleSessions, roleActive, CTO_AGENT_ID, dayNoon)
+assert(
+  JSON.stringify(roleSessions.map((s) => s && s.id)) === allBefore,
+  '全部任务筛选不修改入参数组'
 )
 
 // ===== 默认岗位任务定位（首页员工事项入口不带 sessionId 进入关系图）=====

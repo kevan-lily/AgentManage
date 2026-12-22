@@ -9,12 +9,13 @@
     session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
-  - 抽屉：点击任一节点或子会话行打开 SubSessionDialog 右侧宽抽屉（只读消息流 + 文件清单）；
-    点文件 chip 弹出 FileDiffDialog；顶部「首席技术官会话」按钮打开 SessionConversationDrawer 续聊抽屉
-    （2026-12-22 用户要求，复用工作台会话抽屉，支持消息流、自动刷新、续聊输入与可点选项）
-  - 筛选：图谱头顶胶囊按钮直接点击切换首席技术官今日任务（2026-12-21 用户要求，不用下拉；
-    口径同首页首席技术官 agent 卡片展示任务：不区分是否运行，按最后运行时间倒序）
-  - 边界：无 sessionId 自动定位默认任务（运行中/今日任务优先），无结果显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
+  - 抽屉：点击子会话节点打开 SubSessionDialog 只读抽屉（消息流 + 文件清单）；
+    点击首席技术官根节点或顶部「首席技术官会话」按钮打开 SessionConversationDrawer 续聊抽屉
+    （2026-12-22 用户要求：与首页卡片会话抽屉保持一致，支持消息流、自动刷新、续聊输入与可点选项）；
+    点文件 chip 弹出 FileDiffDialog
+  - 筛选：图谱头顶胶囊按钮直接点击切换首席技术官全部任务（2026-12-22 用户要求：时间线看的是这个任务的所有时间轨迹，
+    不只是今日任务；不用下拉，不区分是否运行，按最后运行时间倒序）
+  - 边界：无 sessionId 自动定位默认任务（今日任务优先），无结果显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
 -->
 <template>
   <div class="sg-page">
@@ -140,14 +141,14 @@
 
     <!-- 关系流程画布 -->
     <template v-else-if="hasLoaded">
-      <!-- 岗位任务筛选（2026-12-21 用户要求）：图谱头顶直接点击切换首席技术官今日任务（口径同首页首席技术官卡片，按最后运行时间倒序） -->
+      <!-- 岗位任务筛选（2026-12-21 用户要求，2026-12-22 改为全部时间轨迹）：图谱头顶直接点击切换首席技术官全部任务（不区分是否运行，按最后运行时间倒序） -->
       <div class="sg-task-filter">
         <div class="sg-task-filter-head">
           <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
-          <span class="sg-task-filter-title">首席技术官 · 今日任务</span>
+          <span class="sg-task-filter-title">首席技术官 · 全部任务</span>
           <span class="sg-task-filter-count">{{ roleTasks.length }}</span>
         </div>
-        <div v-if="taskOptions.length > 0" class="sg-task-chips" role="group" aria-label="首席技术官今日任务">
+        <div v-if="taskOptions.length > 0" class="sg-task-chips" role="group" aria-label="首席技术官全部任务">
           <button
             v-for="t in taskOptions"
             :key="t.id"
@@ -163,7 +164,7 @@
             <span class="sg-task-chip-meta">{{ t.metaText }}</span>
           </button>
         </div>
-        <span v-else class="sg-task-filter-hint">今日暂无首席技术官任务</span>
+        <span v-else class="sg-task-filter-hint">暂无首席技术官任务</span>
       </div>
 
       <div class="sg-canvas-scroll">
@@ -208,7 +209,7 @@ import {
   attachFiles,
   normalizeFiles,
   toSessionList,
-  listRoleTasks,
+  listAllRoleTasks,
   pickDefaultRoleTask,
   formatDuration
 } from '../../utils/sessionGraph.js'
@@ -224,7 +225,7 @@ const router = useRouter()
 const POLL_MS = 5000
 // 子会话拉取上限
 const CHILD_LIMIT = 100
-// 任务列表拉取上限：与首页员工事项 loadProjectSessions(500) 同口径，覆盖今日全部首席技术官任务
+// 任务列表拉取上限：与首页员工事项 loadProjectSessions(500) 同口径，覆盖首席技术官全部任务的时间轨迹
 const SESSION_LIMIT = 500
 // 子会话 diff 并发受控上限
 const DIFF_CONCURRENCY = 6
@@ -286,17 +287,16 @@ const graph = computed(() => {
 const rootNode = computed(() => graph.value.root)
 const stats = computed(() => graph.value.stats || { total: 0, running: 0, completed: 0, failed: 0, waiting: 0 })
 
-// 首席技术官今日任务（2026-12-21 用户要求）：与首页首席技术官 agent 卡片展示任务同口径（今日），
-// 不区分是否运行，只按最后运行时间（updated 优先，回退 created）倒序
-const roleTasks = computed(() => listRoleTasks(
+// 首席技术官全部任务（2026-12-22 用户要求：时间线看的是这个任务的所有时间轨迹，不只是今日任务）：
+// 不限时间范围，不区分是否运行，只按最后运行时间（updated 优先，回退 created）倒序
+const roleTasks = computed(() => listAllRoleTasks(
   allSessions.value,
   activeMap.value,
   CTO_AGENT_ID,
-  nowTs.value,
-  1
+  nowTs.value
 ))
 
-// 任务胶囊候选：今日首席技术官任务按最后运行时间倒序；当前查看的任务不在今日列表时也按活动时间并入，避免选中项空白
+// 任务胶囊候选：全部首席技术官任务按最后运行时间倒序；当前查看的任务不在列表时也按活动时间并入，避免选中项空白
 const taskOptions = computed(() => {
   const options = roleTasks.value.map((t) => ({
     id: t.id,
@@ -459,7 +459,7 @@ async function loadGraph({ initial = false, manual = false } = {}) {
   if (manual) refreshing.value = true
   try {
     const client = await getOpencodeClient()
-    // 全局会话列表供「首席技术官 · 今日任务」筛选使用：失败时保留上一轮结果，不拖垮关系图
+    // 全局会话列表供「首席技术官 · 全部任务」筛选使用：失败时保留上一轮结果，不拖垮关系图
     const sessionsPromise = client.session.list({ limit: SESSION_LIMIT }).catch((e) => {
       console.warn('[SessionGraphPage] 任务筛选会话列表读取失败:', e?.message || e)
       return null
@@ -587,6 +587,12 @@ function resetState() {
 
 function openNode(node) {
   if (!node) return
+  // 首席技术官根节点：与首页卡片会话抽屉保持一致，打开同款续聊抽屉
+  const root = rootNode.value
+  if (root && node.id && node.id === root.id && ctoChatSessionId.value) {
+    openCtoChat()
+    return
+  }
   dialogNode.value = snapshotNode(node)
   dialogVisible.value = true
 }
@@ -808,7 +814,7 @@ onBeforeUnmount(() => {
   color: #b91c1c;
 }
 
-/* 岗位任务筛选条（图谱头顶）：直接点击切换首席技术官今日任务 */
+/* 岗位任务筛选条（图谱头顶）：直接点击切换首席技术官全部任务 */
 .sg-task-filter {
   display: flex;
   align-items: flex-start;

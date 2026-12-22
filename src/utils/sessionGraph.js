@@ -278,24 +278,9 @@ function startOfLocalDay(ts) {
   return d.getTime()
 }
 
-/**
- * 与首页首席技术官 agent 卡片展示任务同口径的任务列表（2026-12-21 用户要求）：
- * 纳入条件与首页 aggregateByAgent 一致——created 必须是有限数值，且 created 在区间内、
- * updated 在区间内或 session.active 命中运行中之一；不区分是否运行。
- * 排序只按「最后运行时间」（updated 优先，回退 created）倒序，相同按 id 升序。
- * @param {Array} sessions 会话数组（session.list 返回）
- * @param {object} activeMap session.active() 的运行中映射
- * @param {string} [agentId] 岗位对应 agent id（默认首席技术官 CTO_AGENT_ID）
- * @param {number} [now] 当前时间戳（默认 Date.now()）
- * @param {number} [rangeDays] 时间范围天数：1=今日（首页默认），其余=近 N 天
- * @returns {Array<{id,title,agent,status,roleLabel,statusLabel,created,updated,activityAt,durationMs}>}
- */
-export function listRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID, now = Date.now(), rangeDays = 1) {
+// 岗位任务收集（内部共享）：start 为毫秒时间戳时按区间过滤，null 表示不限时间
+function collectRoleTasks(sessions, activeMap, target, current, start) {
   const list = Array.isArray(sessions) ? sessions : []
-  const target = typeof agentId === 'string' && agentId ? agentId : CTO_AGENT_ID
-  const current = isFiniteNumber(now) ? now : Date.now()
-  const days = Number(rangeDays) > 0 ? Math.floor(Number(rangeDays)) : 1
-  const start = startOfLocalDay(current) - (days - 1) * 24 * 3600 * 1000
   const tasks = []
   for (const s of list) {
     if (!s || typeof s !== 'object') continue
@@ -303,12 +288,14 @@ export function listRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID, now =
     if (s.agent !== target) continue
     const t = s.time && typeof s.time === 'object' ? s.time : {}
     const created = isFiniteNumber(t.created) ? t.created : null
-    // 与首页 aggregateByAgent 一致：created 缺失/非有限数值不纳入
+    // created 缺失/非有限数值不纳入（无法按时间排序）
     if (created === null) continue
     const updated = isFiniteNumber(t.updated) ? t.updated : null
-    const running = !!(activeMap && typeof activeMap === 'object' && activeMap[s.id]?.type === 'running')
-    const updatedInRange = updated !== null && updated >= start
-    if (created < start && !updatedInRange && !running) continue
+    if (start !== null) {
+      const running = !!(activeMap && typeof activeMap === 'object' && activeMap[s.id]?.type === 'running')
+      const updatedInRange = updated !== null && updated >= start
+      if (created < start && !updatedInRange && !running) continue
+    }
     const status = sessionStatusOf(s, activeMap)
     tasks.push({
       id: s.id,
@@ -328,6 +315,41 @@ export function listRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID, now =
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
   return tasks
+}
+
+/**
+ * 与首页首席技术官 agent 卡片展示任务同口径的任务列表（2026-12-21 用户要求）：
+ * 纳入条件与首页 aggregateByAgent 一致——created 必须是有限数值，且 created 在区间内、
+ * updated 在区间内或 session.active 命中运行中之一；不区分是否运行。
+ * 排序只按「最后运行时间」（updated 优先，回退 created）倒序，相同按 id 升序。
+ * @param {Array} sessions 会话数组（session.list 返回）
+ * @param {object} activeMap session.active() 的运行中映射
+ * @param {string} [agentId] 岗位对应 agent id（默认首席技术官 CTO_AGENT_ID）
+ * @param {number} [now] 当前时间戳（默认 Date.now()）
+ * @param {number} [rangeDays] 时间范围天数：1=今日（首页默认），其余=近 N 天
+ * @returns {Array<{id,title,agent,status,roleLabel,statusLabel,created,updated,activityAt,durationMs}>}
+ */
+export function listRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID, now = Date.now(), rangeDays = 1) {
+  const target = typeof agentId === 'string' && agentId ? agentId : CTO_AGENT_ID
+  const current = isFiniteNumber(now) ? now : Date.now()
+  const days = Number(rangeDays) > 0 ? Math.floor(Number(rangeDays)) : 1
+  const start = startOfLocalDay(current) - (days - 1) * 24 * 3600 * 1000
+  return collectRoleTasks(sessions, activeMap, target, current, start)
+}
+
+/**
+ * 该岗位的全部历史任务（2026-12-22 用户要求：关系图时间线看任务的所有时间轨迹，不只是今日任务）：
+ * 不限时间范围，纳入与排序口径同 listRoleTasks（created 有限数值、activityAt 倒序、同值 id 升序）。
+ * @param {Array} sessions 会话数组（session.list 返回）
+ * @param {object} activeMap session.active() 的运行中映射
+ * @param {string} [agentId] 岗位对应 agent id（默认首席技术官 CTO_AGENT_ID）
+ * @param {number} [now] 当前时间戳（默认 Date.now()）
+ * @returns {Array<{id,title,agent,status,roleLabel,statusLabel,created,updated,activityAt,durationMs}>}
+ */
+export function listAllRoleTasks(sessions, activeMap, agentId = CTO_AGENT_ID, now = Date.now()) {
+  const target = typeof agentId === 'string' && agentId ? agentId : CTO_AGENT_ID
+  const current = isFiniteNumber(now) ? now : Date.now()
+  return collectRoleTasks(sessions, activeMap, target, current, null)
 }
 
 /**
