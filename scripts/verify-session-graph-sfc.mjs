@@ -274,6 +274,32 @@ assert(
   '任务节点与圆点回显状态、选中态与状态筛选置灰'
 )
 assert(
+  /taskLatestMessages: \{ type: Object, default: \(\) => \(\{\}\) \}/.test(canvas.src)
+    && /function taskLatestOf\(node\)/.test(canvas.src)
+    && /function bubbleStyle\(item\)/.test(canvas.src)
+    && /const hasTaskBubbles = computed\(\(\) =>/.test(canvas.src),
+  '画布声明 taskLatestMessages 属性并派生气泡数据、定位与容器加高标记'
+)
+assert(
+  /v-if="it\.status === 'running' && taskLatestOf\(it\.node\)"/.test(canvas.tpl)
+    && /class="sg-task-bubble"/.test(canvas.tpl)
+    && /:class="it\.side === 'up' \? 'is-up' : 'is-down'"/.test(canvas.tpl)
+    && /:style="bubbleStyle\(it\)"/.test(canvas.tpl)
+    && /\{\{ taskLatestOf\(it\.node\)\.text \}\}/.test(canvas.tpl)
+    && /:class="'is-' \+ taskLatestOf\(it\.node\)\.role"/.test(canvas.tpl)
+    && /class="sg-timeline"[\s\S]{0,60}:class="\{ 'has-bubbles': hasTaskBubbles \}"/.test(canvas.tpl),
+  '运行中任务节点旁渲染会话气泡（角色徽章 + 时间 + 最新正文），上侧气泡在上/下侧气泡在下'
+)
+assert(
+  /\.sg-timeline\.has-bubbles\s*\{[^}]*height: 316px/.test(canvas.src)
+    && /\.sg-task-bubble\s*\{[^}]*position: absolute;[^}]*pointer-events: none;/.test(canvas.src)
+    && /\.sg-task-bubble\.is-up::after\s*\{[^}]*bottom: -5px/.test(canvas.src)
+    && /\.sg-task-bubble\.is-down::after\s*\{[^}]*top: -5px/.test(canvas.src)
+    && /\.sg-bubble-text\s*\{[^}]*-webkit-line-clamp: 3/.test(canvas.src)
+    && /\.sg-bubble-role\.is-assistant\s*\{/.test(canvas.src),
+  '气泡样式：绝对定位不拦截点击、上下尾巴朝向节点、正文三行截断、有气泡时时间线加高 316px'
+)
+assert(
   /v-if="selectedItem"/.test(canvas.tpl) && /class="sg-task-detail"/.test(canvas.tpl)
     && /AvatarIcon[\s\S]{0,260}:size="40"/.test(canvas.tpl)
     && /\{\{ nodeTitle\(selectedItem\.node\) \}\}/.test(canvas.tpl)
@@ -602,6 +628,21 @@ assert(
   '切换会话重置根会话最新消息；续聊发送成功后立即刷新最新会话'
 )
 assert(
+  /sessionStatusOf\(c, active\) === 'running'/.test(page.src)
+    && /function loadRunningTaskMessages\(client, runningChildren, seq\)/.test(page.src)
+    && /client\.message\.list\(\{ sessionID: child\.id, limit: RUNNING_MSG_LIMIT, order: 'desc' \}\)/.test(page.src)
+    && /const RUNNING_MSG_LIMIT = '8'/.test(page.src)
+    && /lastMessageOf\(rows, RUNNING_MSG_MAX_CHARS\)/.test(page.src)
+    && /const taskLatestMessages = ref\(\{\}\)/.test(page.src)
+    && /taskLatestMessages\.value = nextTaskMsgs/.test(page.src),
+  '页面每轮轮询按 sessionStatusOf 找出运行中子会话并拉取最新消息映射传给画布气泡'
+)
+assert(
+  /taskLatestMessages\.value = \{\}/.test(page.src)
+    && /const prev = taskLatestMessages\.value/.test(page.src),
+  '切换会话清空运行中任务气泡消息；单个任务读取失败保留上一轮内容'
+)
+assert(
   /if \(document\.hidden\) return/.test(page.src),
   '页面隐藏时跳过轮询'
 )
@@ -642,8 +683,8 @@ assert(
   '顶部展示每 5 秒自动刷新状态与手动刷新按钮 loading 态'
 )
 assert(
-  /<SessionGraphCanvas[\s\S]{0,260}:graph="graph"[\s\S]{0,80}:status-filter="statusFilter"[\s\S]{0,80}:now="nowTs"[\s\S]{0,120}:root-latest-message="rootLatestMessage"[\s\S]{0,140}@open-node="openNode"[\s\S]{0,80}@open-file="openFile"[\s\S]{0,40}\/>/.test(page.tpl),
-  '画布接收 graph / statusFilter / now / rootLatestMessage 并接住 open-node / open-file'
+  /<SessionGraphCanvas[\s\S]{0,260}:graph="graph"[\s\S]{0,80}:status-filter="statusFilter"[\s\S]{0,80}:now="nowTs"[\s\S]{0,120}:root-latest-message="rootLatestMessage"[\s\S]{0,120}:task-latest-messages="taskLatestMessages"[\s\S]{0,140}@open-node="openNode"[\s\S]{0,80}@open-file="openFile"[\s\S]{0,40}\/>/.test(page.tpl),
+  '画布接收 graph / statusFilter / now / rootLatestMessage / taskLatestMessages 并接住 open-node / open-file'
 )
 assert(
   /class="sg-stat sg-stat-total"/.test(page.tpl) && /@click="setStatusFilter\('all'\)"/.test(page.tpl),

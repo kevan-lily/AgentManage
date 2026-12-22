@@ -7,7 +7,7 @@
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
     session.get（根会话）/ session.list({ parentID, limit: 100 })（子会话）/
     session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）/
-    message.list（根会话最新一条带正文消息，随轮询实时更新根会话行）
+    message.list（根会话最新一条带正文消息，随轮询实时更新根会话行；运行中子会话最新消息，供时间线气泡实时展示）
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
   - 抽屉：点击子会话节点打开 SubSessionDialog 只读抽屉（消息流 + 文件清单）；
@@ -182,6 +182,7 @@
           :status-filter="statusFilter"
           :now="nowTs"
           :root-latest-message="rootLatestMessage"
+          :task-latest-messages="taskLatestMessages"
           @open-node="openNode"
           @open-file="openFile"
         />
@@ -229,6 +230,7 @@ import {
   listAllRoleTasks,
   pickDefaultRoleTask,
   lastMessageOf,
+  sessionStatusOf,
   formatDuration
 } from '../../utils/sessionGraph.js'
 import SessionGraphCanvas from './SessionGraphCanvas.vue'
@@ -246,6 +248,9 @@ const CHILD_LIMIT = 100
 // 根会话最新消息拉取：最近 8 条里取最新带正文的一条（与 LastMessageDialog 同口径）
 const ROOT_MSG_LIMIT = '8'
 const ROOT_MSG_MAX_CHARS = 600
+// 运行中任务气泡最新消息：最近 8 条里取最新带正文一条，正文限 160 字（气泡最多展示 3 行）
+const RUNNING_MSG_LIMIT = '8'
+const RUNNING_MSG_MAX_CHARS = 160
 // 任务列表拉取上限：与首页员工事项 loadProjectSessions(500) 同口径，覆盖首席技术官全部任务的时间轨迹
 const SESSION_LIMIT = 500
 // 子会话 diff 并发受控上限
@@ -273,6 +278,8 @@ const lastRefreshAt = ref(0)
 const rootInfo = ref(null)
 // 根会话（首席技术官）最新一条带正文消息：随每轮轮询更新，展示在根会话行
 const rootLatestMessage = ref(null)
+// 运行中子会话最新一条带正文消息映射：{ [sessionID]: message|null }，随轮询实时更新时间线气泡
+const taskLatestMessages = ref({})
 const childrenRaw = ref([])
 const allSessions = ref([])
 const activeMap = ref({})
@@ -495,6 +502,27 @@ async function loadChildFiles(client, children, seq) {
   return map
 }
 
+// 并发拉取运行中子会话的最新一条会话内容（时间线气泡用）：
+// 每任务拉最近 8 条倒序消息 → lastMessageOf 选最新带正文一条；单任务失败保留上一轮内容，下次轮询重试
+async function loadRunningTaskMessages(client, runningChildren, seq) {
+  const map = {}
+  const targets = runningChildren.filter((c) => c && typeof c.id === 'string' && c.id)
+  if (targets.length === 0) return map
+  await Promise.all(targets.map(async (child) => {
+    try {
+      const r = await client.message.list({ sessionID: child.id, limit: RUNNING_MSG_LIMIT, order: 'desc' })
+      if (seq !== reqSeq) return
+      const rows = Array.isArray(r?.data) ? r.data : (Array.isArray(r) ? r : [])
+      map[child.id] = lastMessageOf(rows, RUNNING_MSG_MAX_CHARS)
+    } catch (e) {
+      console.warn('[SessionGraphPage] 运行中任务最新消息读取失败:', child.id, e?.message || e)
+      const prev = taskLatestMessages.value ? taskLatestMessages.value[child.id] : null
+      if (prev) map[child.id] = prev
+    }
+  }))
+  return map
+}
+
 // 拉取关系图数据（首屏 / 轮询 / 手动刷新共用）：失败时首屏展示错误态，轮询保留旧图
 async function loadGraph({ initial = false, manual = false } = {}) {
   const sid = sessionId.value
@@ -535,7 +563,12 @@ async function loadGraph({ initial = false, manual = false } = {}) {
 
     // 文件差异：并发受控 + 缓存复用（根会话与子会话都挂差异，根节点点击查看时可见文件清单）
     const rootForFiles = root && typeof root === 'object' && typeof root.id === 'string' ? root : { id: sid }
-    const nextFiles = await loadChildFiles(client, [rootForFiles, ...children], seq)
+    // 运行中子会话（与图谱节点状态同一 sessionStatusOf 口径）：拉取最新消息供时间线气泡实时展示
+    const runningChildren = children.filter((c) => c && typeof c.id === 'string' && c.id && sessionStatusOf(c, active) === 'running')
+    const [nextFiles, nextTaskMsgs] = await Promise.all([
+      loadChildFiles(client, [rootForFiles, ...children], seq),
+      loadRunningTaskMessages(client, runningChildren, seq)
+    ])
     if (seq !== reqSeq || sessionId.value !== sid) return
 
     rootInfo.value = root && typeof root === 'object' ? root : null
@@ -550,6 +583,7 @@ async function loadGraph({ initial = false, manual = false } = {}) {
     if (sessionsRes !== null) allSessions.value = toSessionList(sessionsRes)
     activeMap.value = active && typeof active === 'object' ? active : {}
     filesById.value = nextFiles
+    taskLatestMessages.value = nextTaskMsgs
     nowTs.value = Date.now()
     lastRefreshAt.value = nowTs.value
     refreshError.value = ''
@@ -638,6 +672,7 @@ function resetState() {
   statusFilter.value = 'all'
   rootInfo.value = null
   rootLatestMessage.value = null
+  taskLatestMessages.value = {}
   childrenRaw.value = []
   activeMap.value = {}
   filesById.value = {}

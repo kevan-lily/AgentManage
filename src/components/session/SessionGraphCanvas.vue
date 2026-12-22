@@ -10,6 +10,8 @@
     不直接展示在卡片上，点击小眼睛弹窗查看最新一条带正文的消息）
   - 根会话行（首席技术官那一行）：展示根会话最新一条带正文消息（角色 + 时间 + 正文两行截断），
     随页面每 5 秒轮询与续聊发送后刷新实时更新（2026-12-22 用户要求）
+  - 运行中任务气泡（2026-12-22 用户要求）：时间线上状态为运行中的任务节点旁渲染会话气泡，
+    实时展示该 agent 会话最新一条带正文消息（节点上侧气泡在上方、下侧气泡在下方）
   - 顶部四态统计筛选：不匹配状态的任务节点与圆点变淡
   - 根节点（首席技术官会话）支持点击打开详情抽屉与文件差异弹窗
   - 所有持续动画在 prefers-reduced-motion: reduce 下关闭
@@ -69,7 +71,7 @@
 
         <!-- 横向任务时间线（每个任务一个节点，最右为最新时间点） -->
         <div ref="scrollerRef" class="sg-timeline-scroll">
-          <div class="sg-timeline" :style="{ width: view.trackWidth + 'px' }">
+          <div class="sg-timeline" :class="{ 'has-bubbles': hasTaskBubbles }" :style="{ width: view.trackWidth + 'px' }">
             <div class="sg-axis" aria-hidden="true" />
 
             <template v-for="it in view.items" :key="'task-' + it.index">
@@ -104,6 +106,20 @@
                 <span class="sg-task-name">{{ nodeTitle(it.node) }}</span>
                 <span class="sg-task-status" aria-hidden="true" />
               </button>
+              <!-- 运行中任务会话气泡（2026-12-22 用户要求：节点旁实时展示 agent 最新会话内容） -->
+              <div
+                v-if="it.status === 'running' && taskLatestOf(it.node)"
+                class="sg-task-bubble"
+                :class="it.side === 'up' ? 'is-up' : 'is-down'"
+                :style="bubbleStyle(it)"
+                :title="bubbleTitle(it.node)"
+              >
+                <div class="sg-bubble-meta">
+                  <span class="sg-bubble-role" :class="'is-' + taskLatestOf(it.node).role">{{ taskLatestOf(it.node).roleLabel }}</span>
+                  <span v-if="bubbleTime(it)" class="sg-bubble-time">{{ bubbleTime(it) }}</span>
+                </div>
+                <p class="sg-bubble-text">{{ taskLatestOf(it.node).text }}</p>
+              </div>
             </template>
           </div>
         </div>
@@ -206,7 +222,9 @@ const props = defineProps({
   // 页面轮询时间（毫秒时间戳）：用于时间标签与「现在」标记
   now: { type: Number, default: 0 },
   // 根会话（首席技术官）最新一条带正文消息：{ id, role, roleLabel, created, text } 或 null
-  rootLatestMessage: { type: Object, default: null }
+  rootLatestMessage: { type: Object, default: null },
+  // 运行中子会话最新一条带正文消息映射：{ [sessionID]: { id, role, roleLabel, created, text } }（时间线气泡用）
+  taskLatestMessages: { type: Object, default: () => ({}) }
 })
 
 const emit = defineEmits(['open-node', 'open-file'])
@@ -249,6 +267,49 @@ const rootLatestTitle = computed(() => {
   const msg = rootLatest.value
   return msg ? `${msg.roleLabel}：${msg.text}` : ''
 })
+
+// 运行中任务最新一条会话消息（时间线气泡）：按节点 id 从映射中取，非法或空正文返回 null
+function taskLatestOf(node) {
+  const map = props.taskLatestMessages
+  const id = node && typeof node.id === 'string' ? node.id : ''
+  if (!id || !map || typeof map !== 'object') return null
+  const msg = map[id]
+  if (!msg || typeof msg !== 'object') return null
+  if (typeof msg.text !== 'string' || !msg.text.trim()) return null
+  return {
+    role: typeof msg.role === 'string' ? msg.role : '',
+    roleLabel: typeof msg.roleLabel === 'string' && msg.roleLabel ? msg.roleLabel : '会话',
+    created: msg.created,
+    text: msg.text
+  }
+}
+
+// 气泡悬浮全文：角色 + 完整正文
+function bubbleTitle(node) {
+  const msg = taskLatestOf(node)
+  return msg ? `${msg.roleLabel}：${msg.text}` : ''
+}
+
+// 气泡时间：当天只显示时:分，跨天带月-日（与弹窗口径一致）
+function bubbleTime(item) {
+  const msg = taskLatestOf(item?.node)
+  return formatListTime(msg?.created, nowMs.value)
+}
+
+// 时间线上是否有运行中任务气泡：有气泡时时间线容器加高，给下侧气泡留出空间
+const hasTaskBubbles = computed(() =>
+  view.value.items.some((it) => it.status === 'running' && !!taskLatestOf(it.node))
+)
+
+// 气泡相对任务节点的位置：上侧节点气泡贴在卡片上方（底边距 8px），下侧节点气泡贴在卡片下方 8px
+function bubbleStyle(item) {
+  const left = (item.x - CARD_OFFSET_X) + 'px'
+  const top = cardTop(item)
+  if (item.side === 'up') {
+    return { left, top: (top - 8) + 'px', transform: 'translateY(-100%)' }
+  }
+  return { left, top: (top + CARD_H + 8) + 'px' }
+}
 
 // 最后一次会话内容弹窗显隐（2026-12-22 用户要求：详情卡小眼睛按钮点击查看，不直接展示内容）
 const lastDialogVisible = ref(false)
@@ -569,6 +630,10 @@ const selectedFiles = computed(() => {
   height: 238px;
   margin: 0 auto;
 }
+/* 有运行中任务气泡时加高时间线：下侧气泡（卡片下方 8px 起）与时间标签留出空间 */
+.sg-timeline.has-bubbles {
+  height: 316px;
+}
 .sg-axis {
   position: absolute;
   left: 21px;
@@ -692,6 +757,82 @@ const selectedFiles = computed(() => {
 .sg-task-node.st-running .sg-task-status { background: #3b82f6; }
 .sg-task-node.st-failed .sg-task-status { background: #ef4444; }
 .sg-task-node.st-waiting .sg-task-status { background: #94a3b8; }
+
+/* 运行中任务会话气泡（2026-12-22 用户要求：节点旁实时展示 agent 最新会话内容） */
+.sg-task-bubble {
+  position: absolute;
+  z-index: 3;
+  width: 176px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.14);
+  pointer-events: none;
+}
+.sg-task-bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: #fff;
+  border: 1px solid #bfdbfe;
+  transform: rotate(45deg);
+}
+/* 上侧节点：气泡在节点上方，小尾巴朝下指向节点 */
+.sg-task-bubble.is-up::after {
+  bottom: -5px;
+  border-top: none;
+  border-left: none;
+}
+/* 下侧节点：气泡在节点下方，小尾巴朝上指向节点 */
+.sg-task-bubble.is-down::after {
+  top: -5px;
+  border-bottom: none;
+  border-right: none;
+}
+.sg-bubble-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+.sg-bubble-role {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  font-weight: 600;
+}
+.sg-bubble-role.is-assistant {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.sg-bubble-role.is-user {
+  background: #fef3c7;
+  color: #92400e;
+}
+.sg-bubble-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sg-bubble-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 15px;
+  color: #374151;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 
 /* 下方任务详情卡 */
 .sg-task-detail {
