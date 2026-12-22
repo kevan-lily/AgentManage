@@ -192,7 +192,7 @@
         <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成</span>
         <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 节点上下分层排列，头像为执行岗位</span>
         <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中</span>
-        <span class="sg-legend-item sg-legend-tip">点击任务节点或时间点查看下方任务详情；「查看任务会话」打开子会话；顶部状态统计可筛选并置灰</span>
+        <span class="sg-legend-item sg-legend-tip">点击任务节点或时间点查看下方任务详情；点击详情卡小眼睛查看任务会话；顶部状态统计可筛选并置灰</span>
       </div>
     </template>
 
@@ -245,7 +245,7 @@ const router = useRouter()
 const POLL_MS = 5000
 // 子会话拉取上限
 const CHILD_LIMIT = 100
-// 根会话最新消息拉取：最近 8 条里取最新带正文的一条（与 LastMessageDialog 同口径）
+// 根会话最新消息拉取：最近 8 条里取最新带正文的一条（与消息解析口径一致）
 const ROOT_MSG_LIMIT = '8'
 const ROOT_MSG_MAX_CHARS = 600
 // 运行中任务气泡最新消息：最近 8 条里取最新带正文一条，正文限 160 字（气泡最多展示 3 行）

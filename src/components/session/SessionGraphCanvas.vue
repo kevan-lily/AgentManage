@@ -5,9 +5,9 @@
     节点头像复用 AvatarIcon（首页员工卡片同款卡通头像缩小版，运行中带打字动效），圆点颜色表示任务状态；
     时间轴不按小时画网格：任务按派发时刻排序后等距排列，每个任务圆点下方标出自身时间点，总宽度随任务数量伸缩
   - 任务详情卡：点击任务节点或时间点，下方展示任务全名称、岗位、任务状态（失败附失败原因）、
-    执行结果、生成的文件（点击文件 chip 打开差异弹窗）与「查看任务会话」按钮（透传 open-node）；
-    详情卡头部右侧小眼睛按钮打开 LastMessageDialog 查看最后一次会话内容（2026-12-22 用户要求：
-    不直接展示在卡片上，点击小眼睛弹窗查看最新一条带正文的消息）
+    执行结果，右侧展示生成的文件（点击文件 chip 打开差异弹窗）；
+    头部左侧小眼睛按钮点击查看任务会话（2026-12-22 用户要求：去掉底部「查看任务会话」按钮，
+    改为点击小眼睛透传 open-node 打开任务完整会话弹窗）
   - 根会话行（首席技术官那一行）：展示根会话最新一条带正文消息（角色 + 时间 + 正文两行截断），
     随页面每 5 秒轮询与续聊发送后刷新实时更新（2026-12-22 用户要求）
   - 运行中任务气泡（2026-12-22 用户要求）：时间线上状态为运行中的任务节点旁渲染会话气泡，
@@ -128,13 +128,13 @@
         <!-- 下方任务详情卡 -->
         <section v-if="selectedItem" class="sg-task-detail" aria-label="选中任务详情">
           <div class="sg-detail-head">
-            <!-- 最后一次会话入口（2026-12-22 用户要求：放在卡片左侧，小眼睛点击弹窗查看） -->
+            <!-- 查看会话入口（2026-12-22 用户要求：放在卡片左侧，点击小眼睛打开任务完整会话） -->
             <button
               type="button"
               class="sg-last-eye"
-              title="查看最后一次会话内容"
-              aria-label="查看最后一次会话内容"
-              @click="openLastMessage"
+              title="查看任务会话"
+              aria-label="查看任务会话"
+              @click="openTaskSession"
             >
               <el-icon><View /></el-icon>
             </button>
@@ -158,44 +158,37 @@
             </div>
           </div>
 
-          <dl class="sg-detail-grid">
-            <dt>任务状态</dt>
-            <dd>
-              {{ statusText(selectedItem.status) }}
-              <div v-if="selectedFailureReason" class="sg-failure">失败原因：{{ selectedFailureReason }}</div>
-            </dd>
-            <dt>执行结果</dt>
-            <dd>{{ selectedResultText }}</dd>
-            <dt>生成的文件</dt>
-            <dd class="sg-detail-files">
-              <template v-if="selectedFiles.length > 0">
-                <button
-                  v-for="f in selectedFiles"
-                  :key="f.file"
-                  type="button"
-                  class="sg-file-chip"
-                  :title="'查看文件差异：' + f.file"
-                  @click="emit('open-file', f, selectedItem.node)"
-                >{{ f.file }}</button>
-              </template>
-              <span v-else class="sg-detail-empty">暂无生成文件</span>
-            </dd>
-          </dl>
-
-          <div class="sg-detail-foot">
-            <button type="button" class="sg-open-session" @click="emit('open-node', selectedItem.node)">查看任务会话</button>
+          <!-- 详情主体（2026-12-22 用户要求：生成的文件放在右边展示） -->
+          <div class="sg-detail-body">
+            <dl class="sg-detail-grid">
+              <dt>任务状态</dt>
+              <dd>
+                {{ statusText(selectedItem.status) }}
+                <div v-if="selectedFailureReason" class="sg-failure">失败原因：{{ selectedFailureReason }}</div>
+              </dd>
+              <dt>执行结果</dt>
+              <dd>{{ selectedResultText }}</dd>
+            </dl>
+            <div class="sg-detail-files-panel">
+              <div class="sg-detail-files-title">生成的文件</div>
+              <div class="sg-detail-files">
+                <template v-if="selectedFiles.length > 0">
+                  <button
+                    v-for="f in selectedFiles"
+                    :key="f.file"
+                    type="button"
+                    class="sg-file-chip"
+                    :title="'查看文件差异：' + f.file"
+                    @click="emit('open-file', f, selectedItem.node)"
+                  >{{ f.file }}</button>
+                </template>
+                <span v-else class="sg-detail-empty">暂无生成文件</span>
+              </div>
+            </div>
           </div>
         </section>
       </template>
     </div>
-
-    <!-- 最后一次会话内容弹窗：小眼睛按钮打开，按选中任务会话拉取最新消息 -->
-    <LastMessageDialog
-      v-model="lastDialogVisible"
-      :node="selectedItem ? selectedItem.node : null"
-      :now="nowMs"
-      @open-session="(n) => emit('open-node', n)"
-    />
   </div>
 </template>
 
@@ -204,7 +197,6 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { View } from '@element-plus/icons-vue'
 import SessionGraphNode from './SessionGraphNode.vue'
 import AvatarIcon from '../workbench/AvatarIcon.vue'
-import LastMessageDialog from './LastMessageDialog.vue'
 import {
   buildTaskTimeline,
   taskFailureReason,
@@ -312,9 +304,6 @@ function bubbleStyle(item) {
   return { left, top: (top + CARD_H + 8) + 'px' }
 }
 
-// 最后一次会话内容弹窗显隐（2026-12-22 用户要求：详情卡小眼睛按钮点击查看，不直接展示内容）
-const lastDialogVisible = ref(false)
-
 // 横向滚动容器：最右为最新时间节点，进入/切换会话时默认滚到最新节点
 const scrollerRef = ref(null)
 
@@ -377,10 +366,10 @@ function selectTask(index) {
   nextTick(() => scrollToItem(index))
 }
 
-// 点击详情卡小眼睛按钮：打开最后一次会话内容弹窗（弹窗内按选中任务节点拉取最新消息）
-function openLastMessage() {
+// 点击详情卡小眼睛按钮：打开选中任务的完整会话弹窗（透传 open-node，由页面打开 SubSessionDialog）
+function openTaskSession() {
   if (!selectedItem.value) return
-  lastDialogVisible.value = true
+  emit('open-node', selectedItem.value.node)
 }
 
 // 任务卡片纵向位置：上侧 lane 1 近轴、lane 2 远轴；下侧同理
@@ -900,12 +889,34 @@ const selectedFiles = computed(() => {
   font-size: 11px;
   color: #94a3b8;
 }
+/* 详情主体：左侧任务状态与执行结果，右侧生成的文件（2026-12-22 用户要求：文件放在右边展示） */
+.sg-detail-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 10px;
+}
 .sg-detail-grid {
+  flex: 1 1 auto;
+  min-width: 0;
   display: grid;
   grid-template-columns: 88px 1fr;
   gap: 8px 10px;
-  margin: 10px 0 0;
+  margin: 0;
   font-size: 12px;
+}
+.sg-detail-files-panel {
+  flex: 0 0 260px;
+  max-width: 42%;
+  min-width: 0;
+  padding-left: 14px;
+  border-left: 1px solid #f1f5f9;
+}
+.sg-detail-files-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
 }
 .sg-detail-grid dt {
   color: #94a3b8;
@@ -930,6 +941,10 @@ const selectedFiles = computed(() => {
   gap: 5px;
 }
 .sg-file-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 2px 8px;
   border: 1px solid #e2e8f0;
   border-radius: 6px;
@@ -947,7 +962,7 @@ const selectedFiles = computed(() => {
 .sg-detail-empty {
   color: #94a3b8;
 }
-/* 最后一次会话小眼睛按钮（2026-12-22 用户要求：放在详情卡左侧，点击按钮弹窗查看） */
+/* 任务会话小眼睛按钮（2026-12-22 用户要求：放在详情卡左侧，点击按钮打开任务完整会话） */
 .sg-last-eye {
   flex: none;
   align-self: center;
@@ -970,30 +985,6 @@ const selectedFiles = computed(() => {
   border-color: #93c5fd;
   background: #eff6ff;
   color: #1d4ed8;
-}
-.sg-detail-foot {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
-}
-.sg-open-session {
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid #b8860b;
-  border-radius: 8px;
-  background: #b8860b;
-  color: #fff;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.sg-open-session:hover,
-.sg-open-session:focus-visible {
-  background: #a2760a;
-  border-color: #a2760a;
 }
 
 /* 无子会话空态 */
@@ -1028,6 +1019,19 @@ const selectedFiles = computed(() => {
   }
   .sg-detail-grid {
     grid-template-columns: 72px 1fr;
+  }
+  .sg-detail-body {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sg-detail-files-panel {
+    flex: none;
+    width: 100%;
+    max-width: none;
+    padding-left: 0;
+    padding-top: 10px;
+    border-left: none;
+    border-top: 1px solid #f1f5f9;
   }
 }
 
