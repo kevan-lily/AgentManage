@@ -277,6 +277,57 @@ assert(
   '详情卡提供「查看任务会话」按钮，点击透传 open-node'
 )
 assert(
+  /class="sg-last-msg"/.test(canvas.tpl) && /aria-label="最后一次会话内容"/.test(canvas.tpl)
+    && /<span class="sg-last-title">最后一次会话<\/span>/.test(canvas.tpl)
+    && /\{\{ lastMessage\.text \}\}/.test(canvas.tpl)
+    && /:class="'is-' \+ lastMessage\.role"/.test(canvas.tpl)
+    && /\{\{ lastMessage\.roleLabel \}\}/.test(canvas.tpl)
+    && /\{\{ lastMessageTime \}\}/.test(canvas.tpl),
+  '任务详情卡新增「最后一次会话」区块，展示角色、时间与正文'
+)
+assert(
+  /import \{ getOpencodeClient \} from '\.\.\/\.\.\/api\/client\.js'/.test(canvas.src)
+    && /lastMessageOf,/.test(canvas.src)
+    && /const LAST_MSG_LIMIT = '8'/.test(canvas.src)
+    && /client\.message\.list\(\{ sessionID: sid, limit: LAST_MSG_LIMIT, order: 'desc' \}\)/.test(canvas.src)
+    && /lastMessageOf\(rows, LAST_MSG_MAX_CHARS\)/.test(canvas.src),
+  '画布拉取选中任务会话最近消息并复用 lastMessageOf 选最新带正文消息'
+)
+assert(
+  /let lastMsgSeq = 0/.test(canvas.src) && /if \(seq !== lastMsgSeq\) return/.test(canvas.src)
+    && /const lastMsgCache = new Map\(\)/.test(canvas.src)
+    && /cached\.updated === updated/.test(canvas.src)
+    && /lastMsgCache\.set\(sid, \{ updated, message \}\)/.test(canvas.src),
+  '最后一次会话拉取带请求序号守卫与按 updated 复用的缓存'
+)
+assert(
+  /最新会话读取失败：/.test(canvas.src) && /function retryLastMessage\(\)/.test(canvas.src)
+    && /@click="retryLastMessage"/.test(canvas.tpl)
+    && /正在读取最新会话内容…/.test(canvas.tpl) && /暂无会话消息/.test(canvas.tpl),
+  '最后一次会话处理加载中、空态与读取失败重试'
+)
+assert(
+  /const LAST_MSG_CLAMP_CHARS = 160/.test(canvas.src)
+    && /const lastMessageClamped = computed/.test(canvas.src)
+    && /'is-clamped': !lastExpanded && lastMessageClamped/.test(canvas.tpl)
+    && /@click="lastExpanded = !lastExpanded"/.test(canvas.tpl)
+    && /展开全文/.test(canvas.tpl) && /收起/.test(canvas.tpl),
+  '最后一次会话正文超阈值折叠 3 行，可展开与收起'
+)
+assert(
+  /watch\(\s*\[selectedSessionId, selectedSessionUpdated\],/.test(canvas.src)
+    && /if \(sid !== prevSid\) lastExpanded\.value = false/.test(canvas.src)
+    && /loadLastMessage\(sid, updated\)/.test(canvas.src)
+    && /\{ immediate: true \}/.test(canvas.src),
+  '选中任务或轮询 updated 变化时同步最后一次会话内容，切节点收起展开态'
+)
+assert(
+  /\.sg-last-msg\s*\{/.test(canvas.src) && /\.sg-last-text\s*\{/.test(canvas.src)
+    && /\.sg-last-text\.is-clamped\s*\{/.test(canvas.src) && /-webkit-line-clamp: 3/.test(canvas.src)
+    && /\.sg-last-toggle[\s\S]{0,30}\{/.test(canvas.src) && /\.sg-last-role\s*\{/.test(canvas.src),
+  '最后一次会话区块样式齐备（折叠 3 行、展开按钮、角色徽章）'
+)
+assert(
   /const selectedIndex = ref\(null\)/.test(canvas.src) && /const activeIndex = computed\(/.test(canvas.src)
     && /view\.value\.defaultIndex/.test(canvas.src) && /function selectTask\(index\)/.test(canvas.src)
     && /selectedIndex\.value = null/.test(canvas.src),

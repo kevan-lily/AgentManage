@@ -623,3 +623,59 @@ export function taskResultText(node) {
   const base = dur ? `已完成，耗时 ${dur}` : '已完成'
   return files.length > 0 ? `${base}，生成 ${files.length} 个文件` : `${base}，无文件变更`
 }
+
+// 最后一次会话角色文案：assistant → 助手，user → 用户，其它兜底「会话」
+const LAST_MESSAGE_ROLE_LABELS = { assistant: '助手', user: '用户' }
+
+// 单条原始消息的正文文本：仅拼接 text 段（跳过 reasoning 思考与 tool 工具段），无正文返回空串
+function messageTextOf(message) {
+  const content = Array.isArray(message?.content) ? message.content : []
+  const parts = []
+  for (const seg of content) {
+    if (seg && seg.type === 'text' && typeof seg.text === 'string' && seg.text.trim()) {
+      parts.push(seg.text.trim())
+    }
+  }
+  return parts.join('\n').trim()
+}
+
+/**
+ * 最后一次会话内容（2026-12-22 用户要求）：从 message.list 原始消息中取最新一条带正文文本的消息。
+ * 口径：按 time.created 倒序选第一条有 text 段的消息（仅思考/工具调用的消息跳过）；
+ * 时间缺失排最后，同时间按输入顺序稳定；正文超过 maxChars 截断并附省略号。
+ * @param {Array} rows message.list 返回的原始消息数组（通常 order=desc）
+ * @param {number} [maxChars] 正文最大字符数（默认 600，非法值不截断）
+ * @returns {{ id: string, role: string, roleLabel: string, created: number|null, text: string }|null}
+ *   无有效消息或无正文时返回 null
+ */
+export function lastMessageOf(rows, maxChars = 600) {
+  const list = Array.isArray(rows) ? rows : []
+  const candidates = list
+    .map((message, index) => ({ message, index }))
+    .filter((it) => it.message && typeof it.message === 'object')
+    .map((it) => ({
+      ...it,
+      created: isFiniteNumber(it.message?.time?.created) ? it.message.time.created : null,
+      text: messageTextOf(it.message)
+    }))
+    .filter((it) => it.text)
+    .sort((a, b) => {
+      if (a.created === null && b.created === null) return a.index - b.index
+      if (a.created === null) return 1
+      if (b.created === null) return -1
+      if (a.created !== b.created) return b.created - a.created
+      return a.index - b.index
+    })
+  if (candidates.length === 0) return null
+  const hit = candidates[0]
+  const role = typeof hit.message.type === 'string' ? hit.message.type : ''
+  const limit = isFiniteNumber(maxChars) && maxChars > 0 ? Math.floor(maxChars) : 0
+  const text = limit > 0 && hit.text.length > limit ? `${hit.text.slice(0, limit)}…` : hit.text
+  return {
+    id: typeof hit.message.id === 'string' ? hit.message.id : '',
+    role,
+    roleLabel: LAST_MESSAGE_ROLE_LABELS[role] || '会话',
+    created: hit.created,
+    text
+  }
+}

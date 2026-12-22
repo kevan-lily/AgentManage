@@ -19,6 +19,7 @@ import {
   TIMELINE_DAY_GAP,
   taskFailureReason,
   taskResultText,
+  lastMessageOf,
   formatListTime,
   roleKeyOfAgent,
   roleFxOfAgent,
@@ -537,6 +538,79 @@ assert(
 assert(
   JSON.stringify(filterSessions.map((s) => s && s.id)) === JSON.stringify(['cto-a', 'cto-d', 'dev-a', 'cto-b', 'cto-c', null, 'bad']),
   '默认任务定位不修改入参数组'
+)
+
+// ===== 最后一次会话内容（2026-12-22 用户要求）=====
+
+const msgOld = { id: 'm1', type: 'assistant', time: { created: 1000 }, content: [{ type: 'text', text: '旧回复' }] }
+const msgTool = { id: 'm2', type: 'assistant', time: { created: 2000 }, content: [{ type: 'tool', id: 't1', name: 'bash' }] }
+const msgNew = {
+  id: 'm3',
+  type: 'assistant',
+  time: { created: 3000 },
+  content: [
+    { type: 'reasoning', text: '先想一想' },
+    { type: 'text', text: '第一段' },
+    { type: 'tool', id: 't2', name: 'read' },
+    { type: 'text', text: '第二段' }
+  ]
+}
+const lastRows = [msgOld, msgTool, msgNew]
+const lastRowsBefore = JSON.stringify(lastRows)
+const lastHit = lastMessageOf(lastRows)
+assert(
+  lastHit?.id === 'm3' && lastHit?.text === '第一段\n第二段',
+  '最后一次会话取时间最新的带正文消息并拼接 text 段（跳过思考与工具段）'
+)
+assert(
+  lastHit?.role === 'assistant' && lastHit?.roleLabel === '助手' && lastHit?.created === 3000,
+  '最后一次会话返回角色、角色文案与时间'
+)
+assert(
+  lastMessageOf([msgNew, msgOld])?.id === 'm3',
+  '输入乱序时按 time.created 取最新消息'
+)
+assert(
+  lastMessageOf([msgTool]) === null && lastMessageOf([]) === null && lastMessageOf(null) === null
+    && lastMessageOf('bad') === null,
+  '仅工具调用、空数组与非法入参返回 null'
+)
+assert(
+  lastMessageOf([{ id: 'blank', type: 'assistant', time: { created: 1 }, content: [{ type: 'text', text: '   ' }] }]) === null,
+  '空白文本消息不视为最后一次会话内容'
+)
+const lastUser = lastMessageOf([{ id: 'u1', type: 'user', time: { created: 10 }, content: [{ type: 'text', text: '  请处理  ' }] }])
+assert(
+  lastUser?.roleLabel === '用户' && lastUser?.text === '请处理',
+  '用户消息角色文案为「用户」且正文去首尾空白'
+)
+const lastUnknownRole = lastMessageOf([{ id: 'x1', time: { created: 10 }, content: [{ type: 'text', text: '系统通知' }] }])
+assert(
+  lastUnknownRole?.role === '' && lastUnknownRole?.roleLabel === '会话',
+  '未知角色文案兜底「会话」'
+)
+assert(
+  lastMessageOf([{ id: 'n1', type: 'assistant', content: [{ type: 'text', text: '无时间' }] }])?.created === null,
+  '时间缺失消息 created 归一为 null'
+)
+assert(
+  lastMessageOf([
+    { id: 'no-time', type: 'assistant', content: [{ type: 'text', text: '无时间' }] },
+    msgOld
+  ])?.id === 'm1',
+  '时间缺失消息排在有效时间之后，不抢占最新'
+)
+assert(
+  lastMessageOf([{ id: 'long', type: 'assistant', time: { created: 1 }, content: [{ type: 'text', text: '1234567890' }] }], 4)?.text === '1234…',
+  '正文超过 maxChars 截断并附省略号'
+)
+assert(
+  lastMessageOf([{ id: 'full', type: 'assistant', time: { created: 1 }, content: [{ type: 'text', text: '1234' }] }], 0)?.text === '1234',
+  'maxChars 非法时不截断正文'
+)
+assert(
+  JSON.stringify(lastRows) === lastRowsBefore,
+  '最后一次会话内容选择不修改入参数组'
 )
 
 console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)

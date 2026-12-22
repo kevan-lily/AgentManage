@@ -5,7 +5,9 @@
     节点头像复用 AvatarIcon（首页员工卡片同款卡通头像缩小版，运行中带打字动效），圆点颜色表示任务状态；
     时间轴不按小时画网格：任务按派发时刻排序后等距排列，每个任务圆点下方标出自身时间点，总宽度随任务数量伸缩
   - 任务详情卡：点击任务节点或时间点，下方展示任务全名称、岗位、任务状态（失败附失败原因）、
-    执行结果、生成的文件（点击文件 chip 打开差异弹窗）与「查看任务会话」按钮（透传 open-node）
+    执行结果、生成的文件（点击文件 chip 打开差异弹窗）、最后一次会话内容（2026-12-22 用户要求：
+    拉取该任务会话最新一条带正文的消息，展示角色/时间/正文，超过阈值折叠可展开，失败可重试）
+    与「查看任务会话」按钮（透传 open-node）
   - 顶部四态统计筛选：不匹配状态的任务节点与圆点变淡
   - 根节点（首席技术官会话）支持点击打开详情抽屉与文件差异弹窗
   - 所有持续动画在 prefers-reduced-motion: reduce 下关闭
@@ -142,6 +144,33 @@
             </dd>
           </dl>
 
+          <!-- 最后一次会话内容（2026-12-22 用户要求）：该任务会话最新一条带正文的消息 -->
+          <div class="sg-last-msg" aria-label="最后一次会话内容">
+            <div class="sg-last-head">
+              <span class="sg-last-title">最后一次会话</span>
+              <span v-if="lastMessage" class="sg-last-meta">
+                <span class="sg-last-role" :class="'is-' + lastMessage.role">{{ lastMessage.roleLabel }}</span>
+                <span v-if="lastMessageTime" class="sg-last-time">{{ lastMessageTime }}</span>
+              </span>
+            </div>
+            <template v-if="lastMessage">
+              <p class="sg-last-text" :class="{ 'is-clamped': !lastExpanded && lastMessageClamped }">{{ lastMessage.text }}</p>
+              <button
+                v-if="lastMessageClamped"
+                type="button"
+                class="sg-last-toggle"
+                :aria-expanded="lastExpanded"
+                @click="lastExpanded = !lastExpanded"
+              >{{ lastExpanded ? '收起' : '展开全文' }}</button>
+            </template>
+            <div v-else-if="lastMsgError" class="sg-last-hint is-error">
+              <span>{{ lastMsgError }}</span>
+              <button type="button" class="sg-last-retry" @click="retryLastMessage">重试</button>
+            </div>
+            <div v-else-if="lastMsgLoading" class="sg-last-hint">正在读取最新会话内容…</div>
+            <div v-else class="sg-last-hint">暂无会话消息</div>
+          </div>
+
           <div class="sg-detail-foot">
             <button type="button" class="sg-open-session" @click="emit('open-node', selectedItem.node)">查看任务会话</button>
           </div>
@@ -155,13 +184,16 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import SessionGraphNode from './SessionGraphNode.vue'
 import AvatarIcon from '../workbench/AvatarIcon.vue'
+import { getOpencodeClient } from '../../api/client.js'
 import {
   buildTaskTimeline,
   taskFailureReason,
   taskResultText,
+  lastMessageOf,
   GRAPH_STATUS,
   ROLE_LABELS,
-  formatDuration
+  formatDuration,
+  formatListTime
 } from '../../utils/sessionGraph.js'
 
 const props = defineProps({
@@ -181,6 +213,10 @@ const CARD_H = 40
 const LANE_STEP = 46
 const STEM_GAP = 12
 const CARD_OFFSET_X = 15
+// 最后一次会话内容：拉取最近消息条数与正文折叠阈值（超出才显示「展开全文」）
+const LAST_MSG_LIMIT = '8'
+const LAST_MSG_MAX_CHARS = 600
+const LAST_MSG_CLAMP_CHARS = 160
 
 const children = computed(() => (Array.isArray(props.graph?.children) ? props.graph.children : []))
 const rootNode = computed(() => props.graph?.root || null)
@@ -191,6 +227,19 @@ const view = computed(() => buildTaskTimeline(children.value, { now: nowMs.value
 
 // 用户选中的任务索引：切换根会话时清空，轮询刷新时若仍存在则保持
 const selectedIndex = ref(null)
+
+// 最后一次会话内容（2026-12-22 用户要求）：展示选中任务会话最新一条带正文的消息
+const lastMessage = ref(null)
+const lastMsgLoading = ref(false)
+const lastMsgError = ref('')
+// 当前展示内容所属会话 id：切节点时清空旧内容，避免短暂串到上一个任务
+const lastMsgSid = ref('')
+// 正文是否展开（超出阈值默认折叠 3 行）
+const lastExpanded = ref(false)
+// 已拉取消息缓存：sessionID -> { updated, message }（节点 updated 未变时复用，减少轮询请求）
+const lastMsgCache = new Map()
+// 请求序号守卫：切换节点后丢弃晚到的旧响应
+let lastMsgSeq = 0
 
 // 横向滚动容器：最右为最新时间节点，进入/切换会话时默认滚到最新节点
 const scrollerRef = ref(null)
@@ -253,6 +302,91 @@ function selectTask(index) {
   selectedIndex.value = index
   nextTick(() => scrollToItem(index))
 }
+
+// 当前选中任务会话 id 与 updated：驱动最后一次会话内容拉取
+const selectedSessionId = computed(() => {
+  const id = selectedItem.value?.node?.id
+  return typeof id === 'string' ? id : ''
+})
+const selectedSessionUpdated = computed(() => {
+  const updated = selectedItem.value?.node?.updated
+  return typeof updated === 'number' && Number.isFinite(updated) ? updated : null
+})
+
+const lastMessageTime = computed(() => {
+  const ts = lastMessage.value?.created
+  return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? formatListTime(ts, nowMs.value) : ''
+})
+
+// 正文超过阈值时默认折叠，提供展开/收起
+const lastMessageClamped = computed(() => {
+  const text = lastMessage.value?.text
+  return typeof text === 'string' && text.length > LAST_MSG_CLAMP_CHARS
+})
+
+// 拉取选中任务会话最新消息（message.list 倒序取最近几条 → lastMessageOf 选最新带正文的消息）：
+// 同会话 updated 未变时复用缓存；切换节点后旧响应按请求序号丢弃；失败保留已有内容并给重试
+async function loadLastMessage(sid, updated) {
+  const seq = ++lastMsgSeq
+  if (!sid) {
+    lastMsgSid.value = ''
+    lastMessage.value = null
+    lastMsgLoading.value = false
+    lastMsgError.value = ''
+    return
+  }
+  const cached = lastMsgCache.get(sid)
+  if (cached && cached.updated === updated) {
+    lastMsgSid.value = sid
+    lastMessage.value = cached.message
+    lastMsgLoading.value = false
+    lastMsgError.value = ''
+    return
+  }
+  // 同一会话刷新时保留旧内容避免闪烁；切到别的会话先清空，避免串内容
+  const sameSession = lastMsgSid.value === sid
+  const keep = sameSession ? lastMessage.value : null
+  lastMsgSid.value = sid
+  if (!sameSession) lastMessage.value = null
+  lastMsgLoading.value = true
+  lastMsgError.value = ''
+  try {
+    const client = await getOpencodeClient()
+    const r = await client.message.list({ sessionID: sid, limit: LAST_MSG_LIMIT, order: 'desc' })
+    if (seq !== lastMsgSeq) return
+    const rows = Array.isArray(r?.data) ? r.data : []
+    const message = lastMessageOf(rows, LAST_MSG_MAX_CHARS)
+    lastMsgCache.set(sid, { updated, message })
+    lastMessage.value = message
+    lastMsgLoading.value = false
+  } catch (e) {
+    if (seq !== lastMsgSeq) return
+    lastMessage.value = keep
+    lastMsgError.value = '最新会话读取失败：' + (e?.message || e)
+    lastMsgLoading.value = false
+  }
+}
+
+// 读取失败重试：清当前会话缓存后重新拉取
+function retryLastMessage() {
+  const sid = selectedSessionId.value
+  if (!sid) return
+  lastMsgCache.delete(sid)
+  loadLastMessage(sid, selectedSessionUpdated.value)
+}
+
+// 选中任务变化（含轮询 updated 变化）时同步最后一次会话内容；切换节点时收起展开态
+watch(
+  [selectedSessionId, selectedSessionUpdated],
+  (next, prev) => {
+    const sid = next[0]
+    const updated = next[1]
+    const prevSid = Array.isArray(prev) ? prev[0] : ''
+    if (sid !== prevSid) lastExpanded.value = false
+    loadLastMessage(sid, updated)
+  },
+  { immediate: true }
+)
 
 // 任务卡片纵向位置：上侧 lane 1 近轴、lane 2 远轴；下侧同理
 function cardTop(item) {
@@ -682,6 +816,97 @@ const selectedFiles = computed(() => {
 }
 .sg-detail-empty {
   color: #94a3b8;
+}
+/* 最后一次会话内容（2026-12-22 用户要求）：独立区块，最新一条带正文的消息 */
+.sg-last-msg {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid #eef2f7;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.sg-last-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.sg-last-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+.sg-last-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+.sg-last-role {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  font-weight: 600;
+}
+.sg-last-role.is-assistant {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.sg-last-role.is-user {
+  background: #fef3c7;
+  color: #92400e;
+}
+.sg-last-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #1f2937;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.sg-last-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.sg-last-toggle,
+.sg-last-retry {
+  margin-top: 5px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #2563eb;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.sg-last-toggle:hover,
+.sg-last-toggle:focus-visible,
+.sg-last-retry:hover,
+.sg-last-retry:focus-visible {
+  text-decoration: underline;
+}
+.sg-last-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #94a3b8;
+}
+.sg-last-hint.is-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #b91c1c;
+}
+.sg-last-hint.is-error .sg-last-retry {
+  margin-top: 0;
+  color: #b91c1c;
 }
 .sg-detail-foot {
   display: flex;
