@@ -1,7 +1,7 @@
 <!--
   SessionGraphPage：会话全屏关系流程图页（路由 /session-graph?sessionId=xxx）
   - 结构：顶部栏（返回 · 标题与根会话信息 · 首席技术官会话按钮 · 可点击四态统计 · 刷新状态 · 手动刷新）+
-    关系图画布（SessionGraphCanvas 方案 K：根会话行 + 横向时间站点 + 下方明细面板）+ 状态图例
+    关系图画布（SessionGraphCanvas 任务级时间线：根会话行 + 每个任务一个时间节点 + 下方任务详情卡）+ 状态图例
   - 状态筛选：顶部四态统计为可点击按钮，点击只看该状态子会话，其余时间站点/明细卡变淡；
     点击「子会话 N」或再次点击已选状态恢复全部
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
@@ -181,9 +181,9 @@
       <div class="sg-legend">
         <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中</span>
         <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成</span>
-        <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 站点圆点标记该时刻最需关注状态</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 节点上下分层排列，头像为执行岗位</span>
         <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中</span>
-        <span class="sg-legend-item sg-legend-tip">点击时间站点切换下方明细，或用上一站/下一站切换；点击明细卡打开详情；顶部状态统计可筛选并置灰</span>
+        <span class="sg-legend-item sg-legend-tip">点击任务节点或时间点查看下方任务详情；「查看任务会话」打开子会话；顶部状态统计可筛选并置灰</span>
       </div>
     </template>
 

@@ -187,6 +187,7 @@ function nodeOf(session, activeMap, now) {
     fx: roleFxOfAgent(agent),
     roleLabel: roleLabelOfAgent(agent),
     color: roleColorOfAgent(agent),
+    outcome: typeof s.outcome === 'string' ? s.outcome : '',
     created: isFiniteNumber(t.created) ? t.created : null,
     updated: isFiniteNumber(t.updated) ? t.updated : null,
     durationMs: durationOf(s, now, status),
@@ -445,11 +446,14 @@ export function parseDiffPatch(patch, maxLines = 600) {
   return { lines, truncated, additions, deletions }
 }
 
-// 时间站点桶宽：按自然小时作为节点（毫秒）
-export const STATION_BUCKET_MS = 60 * 60 * 1000
+// 任务时间线布局常量（2026-12-22 用户确认：时间线精确到每个任务）
+export const TIMELINE_PX_PER_HOUR = 120
+export const TIMELINE_CARD_WIDTH = 188
 
-// 子会话行排序优先级：失败→运行中→等待中→已完成
-const STATUS_SORT_PRIORITY = { failed: 0, running: 1, waiting: 2, completed: 3 }
+const TIMELINE_HOUR_MS = 3600 * 1000
+const TIMELINE_PAD_X = 36
+const TIMELINE_MAX_LANE = 2
+const TIMELINE_NOW_GRACE_MS = 3600 * 1000
 
 // 节点最近活动时间：updated 与 created 取最大，均非法返回 null
 function activityAtOf(node) {
@@ -479,63 +483,68 @@ export function formatListTime(ts, now = Date.now()) {
   return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
 }
 
-// 站点内子会话排序：失败→运行中→等待中→已完成；同状态最近活动优先；缺失时间排后；再按原下标升序
-function compareStationItems(a, b) {
-  const pa = STATUS_SORT_PRIORITY[a.status]
-  const pb = STATUS_SORT_PRIORITY[b.status]
-  if (pa !== pb) return pa - pb
-  if (a.activityAt !== b.activityAt) {
-    if (a.activityAt === null) return 1
-    if (b.activityAt === null) return -1
-    return b.activityAt - a.activityAt
-  }
-  return a.index - b.index
-}
-
-// 站点最需关注状态：失败 > 运行中 > 等待中 > 已完成
-function statusOfDistribution(distribution) {
-  if (distribution.failed > 0) return 'failed'
-  if (distribution.running > 0) return 'running'
-  if (distribution.waiting > 0) return 'waiting'
-  return 'completed'
-}
-
-// 站点范围结束时间：与开始同一自然日只显示 HH:mm，跨自然日带 MM-DD
-function formatRangeEnd(start, end) {
-  const s = new Date(start)
-  const e = new Date(end)
-  const pad = (n) => String(n).padStart(2, '0')
-  const hm = `${pad(e.getHours())}:${pad(e.getMinutes())}`
-  const sameDay = s.getFullYear() === e.getFullYear()
-    && s.getMonth() === e.getMonth()
-    && s.getDate() === e.getDate()
-  return sameDay ? hm : `${pad(e.getMonth() + 1)}-${pad(e.getDate())} ${hm}`
-}
-
-// 时间戳所在本地自然小时的起点毫秒值（时间站点按小时切分）
-function startOfLocalHour(ts) {
+// 本地自然小时向下取整的时间戳
+function floorLocalHour(ts) {
   const d = new Date(ts)
   d.setMinutes(0, 0, 0)
   return d.getTime()
 }
 
+// 本地自然小时向上取整的时间戳（已是整点则不变）
+function ceilLocalHour(ts) {
+  const d = new Date(ts)
+  if (d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0) {
+    d.setMinutes(0, 0, 0)
+    d.setHours(d.getHours() + 1)
+  }
+  return d.getTime()
+}
+
+// 默认选中任务：失败 > 运行中 > 等待中 > 已完成；同状态创建时间最近优先；再按下标升序
+function pickDefaultTimelineIndex(items) {
+  const priority = { failed: 0, running: 1, waiting: 2, completed: 3 }
+  let best = null
+  for (const it of items) {
+    if (best === null) { best = it; continue }
+    const pa = priority[it.status] ?? 9
+    const pb = priority[best.status] ?? 9
+    if (pa !== pb) { if (pa < pb) best = it; continue }
+    const ca = it.created === null ? -Infinity : it.created
+    const cb = best.created === null ? -Infinity : best.created
+    if (ca !== cb) { if (ca > cb) best = it; continue }
+    if (it.index < best.index) best = it
+  }
+  return best ? best.index : -1
+}
+
 /**
- * 横向时间站点数据（方案 K，2026-12-22 用户确认；2026-12-22 追加：时间线按小时作为节点）：
- * 按子会话 created 所在自然小时分桶（每个小时一个站点，未记录时间站点排最前），
- * 每个站点输出最需关注状态、四态分布与已排序的明细；默认选中最后一个站点。
+ * 任务级时间线布局（2026-12-22 用户确认：时间线精确到每个任务）：
+ * 每个子会话按派发时间 created 定位在时间轴（像素 x），时间轴上下各两层轨道交替排布，
+ * 同一轨道内尽量不重叠；缺失 created 的节点排在最左「未记录时间」。
+ * 同时输出整点刻度与「现在」标记（仅当现在落在任务时间范围内或末次活动 1 小时内）。
  * 不修改入参数组。
  * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
- * @param {{ now?: number }} opts
- * @returns {{ stations: Array, bucketMs: number, defaultKey: string }}
+ * @param {{ now?: number, pxPerHour?: number }} opts
+ * @returns {{ items: Array, ticks: Array, nowMarker: object|null, trackWidth: number, pxPerHour: number, startHour: number, endHour: number, defaultIndex: number }}
  */
-export function buildTimeStations(children, opts = {}) {
+export function buildTaskTimeline(children, opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const now = isFiniteNumber(o.now) ? o.now : Date.now()
+  const pxPerHour = isFiniteNumber(o.pxPerHour) && o.pxPerHour > 0 ? o.pxPerHour : TIMELINE_PX_PER_HOUR
   const list = Array.isArray(children)
     ? children.map((node, index) => ({ node, index })).filter((it) => it.node && typeof it.node === 'object')
     : []
   if (list.length === 0) {
-    return { stations: [], bucketMs: STATION_BUCKET_MS, defaultKey: '' }
+    return {
+      items: [],
+      ticks: [],
+      nowMarker: null,
+      trackWidth: 0,
+      pxPerHour,
+      startHour: 0,
+      endHour: 0,
+      defaultIndex: -1
+    }
   }
 
   const entries = list.map(({ node, index }) => ({
@@ -548,49 +557,127 @@ export function buildTimeStations(children, opts = {}) {
   const timed = entries.filter((e) => e.created !== null)
   const untimed = entries.filter((e) => e.created === null)
 
-  // 按本地自然小时分桶，桶 key 为小时起点时间戳
-  const bucketMap = new Map()
-  for (const e of timed) {
-    const hourStart = startOfLocalHour(e.created)
-    if (!bucketMap.has(hourStart)) bucketMap.set(hourStart, [])
-    bucketMap.get(hourStart).push(e)
+  let startHour = floorLocalHour(now)
+  let endHour = startHour + TIMELINE_HOUR_MS
+  let nowMarker = null
+  if (timed.length > 0) {
+    let minCreated = Infinity
+    let maxActivity = -Infinity
+    for (const e of timed) {
+      if (e.created < minCreated) minCreated = e.created
+      const act = e.activityAt !== null ? e.activityAt : e.created
+      if (act > maxActivity) maxActivity = act
+    }
+    startHour = floorLocalHour(minCreated)
+    const showNow = now >= minCreated && now <= maxActivity + TIMELINE_NOW_GRACE_MS
+    const endTs = Math.max(maxActivity, showNow ? now : maxActivity)
+    endHour = ceilLocalHour(endTs)
+    if (endHour <= startHour) endHour = startHour + TIMELINE_HOUR_MS
+    if (showNow) {
+      nowMarker = {
+        ts: now,
+        left: Math.round(TIMELINE_PAD_X + ((now - startHour) / TIMELINE_HOUR_MS) * pxPerHour),
+        label: `现在 ${formatListTime(now, now)}`
+      }
+    }
   }
 
-  const stations = []
-  const pushStation = (key, start, end, rawItems) => {
-    const sorted = rawItems.slice().sort(compareStationItems)
-    const distribution = { completed: 0, running: 0, failed: 0, waiting: 0 }
-    for (const it of sorted) distribution[it.status] += 1
-    const label = start === null ? '未记录时间' : formatListTime(start, now)
-    const rangeLabel = start === null
-      ? '未记录时间'
-      : `${formatListTime(start, now)}–${formatRangeEnd(start, end)}`
-    stations.push({
-      key,
-      index: stations.length,
-      start,
-      end,
-      label,
-      rangeLabel,
-      count: sorted.length,
-      distribution,
-      status: statusOfDistribution(distribution),
-      items: sorted.map(({ index, node, status, activityAt }) => ({ index, node, status, activityAt }))
+  const ticks = []
+  for (let h = startHour; h <= endHour; h += TIMELINE_HOUR_MS) {
+    ticks.push({
+      ts: h,
+      left: Math.round(TIMELINE_PAD_X + ((h - startHour) / TIMELINE_HOUR_MS) * pxPerHour),
+      label: formatListTime(h, now)
     })
   }
 
-  // 未记录时间站点排最前；其余按本地自然小时升序
-  if (untimed.length > 0) {
-    pushStation('unknown', null, null, untimed)
-  }
-  const hourStarts = Array.from(bucketMap.keys()).sort((a, b) => a - b)
-  for (const start of hourStarts) {
-    pushStation(`t-${start}`, start, start + STATION_BUCKET_MS, bucketMap.get(start))
-  }
+  // 轨道排布：按创建时间升序（未记录时间在前，同一时刻保持原下标），上下两侧各两层
+  const orderedTimed = timed.slice().sort((a, b) => (a.created - b.created) || (a.index - b.index))
+  const ordered = untimed.concat(orderedTimed)
+  const laneFreeX = { up: [-Infinity, -Infinity], down: [-Infinity, -Infinity] }
+  const items = []
+  ordered.forEach((e, seq) => {
+    const x = e.created === null
+      ? TIMELINE_PAD_X
+      : Math.round(TIMELINE_PAD_X + ((e.created - startHour) / TIMELINE_HOUR_MS) * pxPerHour)
+    const cardLeft = x - 15
+    const preferred = seq % 2 === 0 ? 'up' : 'down'
+    const other = preferred === 'up' ? 'down' : 'up'
+    let side = preferred
+    let lane = 1
+    let placed = false
+    for (const sd of [preferred, other]) {
+      for (let ln = 1; ln <= TIMELINE_MAX_LANE; ln += 1) {
+        if (cardLeft >= laneFreeX[sd][ln - 1]) {
+          side = sd
+          lane = ln
+          placed = true
+          break
+        }
+      }
+      if (placed) break
+    }
+    if (!placed) {
+      side = preferred
+      lane = laneFreeX[side][0] <= laneFreeX[side][1] ? 1 : 2
+    }
+    laneFreeX[side][lane - 1] = cardLeft + TIMELINE_CARD_WIDTH
+    items.push({
+      index: e.index,
+      node: e.node,
+      status: e.status,
+      activityAt: e.activityAt,
+      created: e.created,
+      x,
+      side,
+      lane,
+      timeLabel: e.created !== null ? formatListTime(e.created, now) : '未记录时间'
+    })
+  })
+  // 输出顺序恢复为传入子会话顺序，便于与图谱/状态筛选一致
+  items.sort((a, b) => a.index - b.index)
 
+  const contentWidth = TIMELINE_PAD_X * 2 + ((endHour - startHour) / TIMELINE_HOUR_MS) * pxPerHour
   return {
-    stations,
-    bucketMs: STATION_BUCKET_MS,
-    defaultKey: stations.length > 0 ? stations[stations.length - 1].key : ''
+    items,
+    ticks,
+    nowMarker,
+    trackWidth: Math.max(720, Math.round(contentWidth)),
+    pxPerHour,
+    startHour,
+    endHour,
+    defaultIndex: pickDefaultTimelineIndex(items)
   }
+}
+
+/**
+ * 失败原因文案（2026-12-22 用户要求：失败要有失败原因）：
+ * 优先取节点自带 error 文案，其次按 outcome 给出可读原因；非失败状态返回空串。
+ */
+export function taskFailureReason(node) {
+  if (!node || typeof node !== 'object') return ''
+  if (node.status !== 'failed') return ''
+  const raw = typeof node.error === 'string' ? node.error.trim() : ''
+  if (raw) return raw
+  if (node.outcome === 'interrupted') return '会话被中断，任务未完成'
+  if (node.outcome === 'failed') return '会话执行失败（outcome：failed）'
+  return '任务执行失败，会话未返回具体原因'
+}
+
+/**
+ * 执行结果文案：按状态、耗时与生成文件数生成可读摘要（无接口字段时如实描述）
+ */
+export function taskResultText(node) {
+  if (!node || typeof node !== 'object') return '暂无执行结果'
+  const files = Array.isArray(node.files) ? node.files : []
+  const status = GRAPH_STATUS[node.status] ? node.status : 'waiting'
+  const dur = formatDuration(node.durationMs)
+  if (status === 'running') return dur ? `正在执行，已运行 ${dur}` : '正在执行中'
+  if (status === 'waiting') return '尚未开始执行，等待执行'
+  if (status === 'failed') {
+    const base = dur ? `执行失败，耗时 ${dur}` : '执行失败'
+    return files.length > 0 ? `${base}，生成 ${files.length} 个文件` : base
+  }
+  const base = dur ? `已完成，耗时 ${dur}` : '已完成'
+  return files.length > 0 ? `${base}，生成 ${files.length} 个文件` : `${base}，无文件变更`
 }

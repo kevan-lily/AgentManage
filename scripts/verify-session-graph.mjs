@@ -11,8 +11,11 @@ import {
   durationOf,
   formatDuration,
   parseDiffPatch,
-  buildTimeStations,
-  STATION_BUCKET_MS,
+  buildTaskTimeline,
+  TIMELINE_PX_PER_HOUR,
+  TIMELINE_CARD_WIDTH,
+  taskFailureReason,
+  taskResultText,
   formatListTime,
   roleKeyOfAgent,
   roleFxOfAgent,
@@ -162,109 +165,140 @@ const emptyPatch = parseDiffPatch('')
 assert(emptyPatch.lines.length === 0 && !emptyPatch.truncated && emptyPatch.additions === 0 && emptyPatch.deletions === 0, '空补丁返回空结果')
 assert(parseDiffPatch(null).lines.length === 0 && parseDiffPatch(undefined).lines.length === 0, '非法补丁不崩')
 
-// ===== 用例 7：横向时间站点（方案 K，2026-12-22 用户确认）=====
+// ===== 用例 7：任务级时间线（2026-12-22 用户确认设计稿）=====
 
 const DAY_BASE = new Date(2026, 11, 21, 14, 0, 0).getTime()
 const MIN = 60 * 1000
 const HOUR = 60 * MIN
 
-const stationNode = (over = {}) => ({
+const timelineNode = (over = {}) => ({
   id: 'x', title: '任务', status: 'completed', roleKey: 'frontend', roleLabel: '前端工程师', color: '#409EFF',
-  created: DAY_BASE, updated: DAY_BASE + 2 * MIN, durationMs: 5 * MIN, files: [],
-  ...over
+  outcome: '', agent: 'frontend_dev', created: DAY_BASE + 8 * MIN, updated: DAY_BASE + 12 * MIN,
+  durationMs: 5 * MIN, files: [], ...over
 })
 
-assert(STATION_BUCKET_MS === 3600000, '时间站点桶宽常量固定为 1 小时')
+assert(TIMELINE_PX_PER_HOUR === 120 && TIMELINE_CARD_WIDTH === 188, '时间线布局常量固定为每小时 120px、卡片宽 188px')
 
-const stEmpty = buildTimeStations([], { now: DAY_BASE })
-assert(stEmpty.stations.length === 0 && stEmpty.bucketMs === STATION_BUCKET_MS && stEmpty.defaultKey === '',
-  '空子会话返回空站点、默认桶宽 1 小时与空默认 key')
-assert(buildTimeStations(null).stations.length === 0 && buildTimeStations('x').stations.length === 0
-  && buildTimeStations(undefined).bucketMs === STATION_BUCKET_MS, '非法 children 按空集合处理不崩')
-assert(buildTimeStations([null, 'x', 1]).stations.length === 0, '数组内非对象元素被跳过')
+const tlEmpty = buildTaskTimeline([], { now: DAY_BASE })
+assert(tlEmpty.items.length === 0 && tlEmpty.ticks.length === 0 && tlEmpty.nowMarker === null
+  && tlEmpty.trackWidth === 0 && tlEmpty.defaultIndex === -1 && tlEmpty.pxPerHour === TIMELINE_PX_PER_HOUR,
+  '空子会话返回空时间线、空刻度、无现在标记且默认选中 -1')
+assert(buildTaskTimeline(null).items.length === 0 && buildTaskTimeline('x').items.length === 0
+  && buildTaskTimeline(undefined).trackWidth === 0, '非法 children 按空集合处理不崩')
+assert(buildTaskTimeline([null, 'x', 1]).items.length === 0, '数组内非对象元素被跳过')
 
-// 同一小时聚合、未知时间站点排最前、站点内排序与四态分布
-const stationInput = [
-  stationNode({ id: 'a1', status: 'completed', created: DAY_BASE, updated: DAY_BASE + 1 * MIN }),
-  stationNode({ id: 'a2', status: 'failed', created: DAY_BASE, updated: DAY_BASE + 8 * MIN }),
-  stationNode({ id: 'a3', status: 'running', created: DAY_BASE, updated: DAY_BASE + 12 * MIN }),
-  stationNode({ id: 'a4', status: 'waiting', created: DAY_BASE, updated: DAY_BASE + 9 * MIN }),
-  stationNode({ id: 'a5', status: 'weird', created: DAY_BASE + 59 * MIN, updated: DAY_BASE + 10 * MIN }),
-  stationNode({ id: 'a6', status: 'completed', created: null, updated: null })
+// 每个任务按派发时刻定位、上下分层、刻度与现在标记
+const tlInput = [
+  timelineNode({ id: 'a1', status: 'completed', created: DAY_BASE + 8 * MIN, updated: DAY_BASE + 12 * MIN }),
+  timelineNode({ id: 'a2', status: 'failed', created: DAY_BASE + 12 * MIN, updated: DAY_BASE + 20 * MIN, outcome: 'failed' }),
+  timelineNode({ id: 'a3', status: 'running', created: DAY_BASE + 15 * MIN, updated: DAY_BASE + 30 * MIN }),
+  timelineNode({ id: 'a4', status: 'waiting', created: DAY_BASE + 40 * MIN, updated: DAY_BASE + 40 * MIN }),
+  timelineNode({ id: 'a5', status: 'weird', created: null, updated: null })
 ]
-const stationBefore = JSON.stringify(stationInput)
-const stationView = buildTimeStations(stationInput, { now: DAY_BASE + 30 * MIN })
-assert(JSON.stringify(stationInput) === stationBefore, 'buildTimeStations 不修改入参数组')
-assert(stationView.stations.length === 2 && stationView.stations[0].key === 'unknown'
-  && stationView.stations[1].key === 't-' + DAY_BASE, '未知时间站点排最前，小时站点按时间升序输出')
-const unknownStation = stationView.stations[0]
-const timedStation = stationView.stations[1]
-assert(unknownStation.start === null && unknownStation.end === null
-  && unknownStation.label === '未记录时间' && unknownStation.rangeLabel === '未记录时间',
-  '未记录时间站点起止为 null，标签与范围文案为「未记录时间」')
-assert(timedStation.count === 5 && timedStation.distribution.completed === 1
-  && timedStation.distribution.failed === 1 && timedStation.distribution.running === 1
-  && timedStation.distribution.waiting === 2, '同一小时聚合 5 条且四态分布正确（非法状态按 waiting 兜底）')
-assert(timedStation.start === DAY_BASE && timedStation.end === DAY_BASE + HOUR, '小时站点起止跨度为整点起 1 小时')
-assert(timedStation.status === 'failed', '站点最需关注状态优先取失败')
-assert(timedStation.items.map((it) => it.index).join(',') === '1,2,4,3,0',
-  '站点内明细按失败→运行中→等待中→已完成排序，同状态最近活动优先，缺失时间排后')
-assert(timedStation.items.every((it) => 'index' in it && 'node' in it && 'status' in it && 'activityAt' in it),
-  '站点明细字段为 index/node/status/activityAt')
-assert(timedStation.label === '14:00' && timedStation.rangeLabel === '14:00–15:00', '同日小时站点标签 14:00，范围标签 14:00–15:00')
-assert(stationView.defaultKey === 't-' + DAY_BASE, '默认选中最后一个站点')
-assert(stationView.stations.every((st, i) => st.index === i), '站点 index 按输出顺序 0 起编号')
+const tlBefore = JSON.stringify(tlInput)
+const tlView = buildTaskTimeline(tlInput, { now: DAY_BASE + 50 * MIN })
+assert(JSON.stringify(tlInput) === tlBefore, 'buildTaskTimeline 不修改入参数组')
+assert(tlView.items.length === 5 && tlView.items.every((it, i) => it.index === i),
+  '时间线每个任务一个节点，输出按传入下标升序')
+assert(tlView.items[0].x === 36 + 8 * 2 && tlView.items[1].x === 36 + 12 * 2
+  && tlView.items[2].x === 36 + 15 * 2 && tlView.items[3].x === 36 + 40 * 2,
+  '任务按派发时刻换算像素坐标（起始 36px，每小时 120px）')
+assert(tlView.items[4].x === 36 && tlView.items[4].timeLabel === '未记录时间',
+  '缺创建时间任务排在最左并标记未记录时间')
+assert(tlView.items.every((it) => it.side === 'up' || it.side === 'down')
+  && tlView.items.every((it) => it.lane === 1 || it.lane === 2),
+  '每个任务节点落在时间轴上侧或下侧的第 1/2 层')
+assert(tlView.items[0].timeLabel === '14:08' && tlView.items[3].timeLabel === '14:40',
+  '任务时间标签按自然时间格式化 HH:mm')
+assert(tlView.startHour === DAY_BASE && tlView.endHour === DAY_BASE + HOUR,
+  '时间范围向下/向上取整到自然小时')
+assert(tlView.ticks.map((tk) => tk.label).join(',') === '14:00,15:00',
+  '整点刻度覆盖开始小时到结束小时')
+assert(tlView.ticks[0].left === 36 && tlView.ticks[1].left === 156, '刻度与任务共用同一像素坐标基准')
+assert(tlView.nowMarker && tlView.nowMarker.left === 36 + 50 * 2 && /^现在 /.test(tlView.nowMarker.label),
+  '现在落在任务时间附近时输出「现在」标记与像素位置')
+assert(tlView.trackWidth === 720, '短时间范围时间线宽度保底 720px')
 
-// 站点最需关注状态优先级：失败 > 运行中 > 等待中 > 已完成
-const stOf = (list) => buildTimeStations(list, { now: DAY_BASE }).stations[0].status
-assert(stOf([stationNode({ status: 'completed' })]) === 'completed', '仅已完成时站点状态为 completed')
-assert(stOf([stationNode({ status: 'completed' }), stationNode({ status: 'waiting' })]) === 'waiting', '含等待中（无失败/运行中）站点状态为 waiting')
-assert(stOf([stationNode({ status: 'waiting' }), stationNode({ status: 'running' })]) === 'running', '含运行中（无失败）站点状态为 running')
-assert(stOf([stationNode({ status: 'running' }), stationNode({ status: 'failed' })]) === 'failed', '含失败时站点状态为 failed')
+// 轨道避让：同一时刻附近 4 个任务占满上下各两层
+const dense = [
+  timelineNode({ id: 'd1', created: DAY_BASE }),
+  timelineNode({ id: 'd2', created: DAY_BASE + 1 * MIN }),
+  timelineNode({ id: 'd3', created: DAY_BASE + 2 * MIN }),
+  timelineNode({ id: 'd4', created: DAY_BASE + 3 * MIN })
+]
+const denseView = buildTaskTimeline(dense, { now: DAY_BASE + 10 * MIN })
+const laneKeys = denseView.items.map((it) => `${it.side}-${it.lane}`)
+assert(new Set(laneKeys).size === 4, '紧密任务自动分配到上下两层共 4 条轨道，不重叠')
+assert(denseView.items.filter((it) => it.side === 'up').length === 2
+  && denseView.items.filter((it) => it.side === 'down').length === 2,
+  '上下两侧节点数量均衡（优先交替占层）')
 
-// 按小时分站（2026-12-22 用户要求）：不同小时各自成站，站点数不设上限，不合并
-const hourSpread = []
-for (let i = 0; i < 25; i += 1) {
-  hourSpread.push(stationNode({ id: 'hs' + i, created: DAY_BASE + i * HOUR + 20 * MIN, updated: DAY_BASE + i * HOUR + 20 * MIN }))
+// 默认选中：失败 > 运行中 > 等待中 > 已完成；同状态取创建时间最近
+const defaultPick = buildTaskTimeline([
+  timelineNode({ id: 'p1', status: 'completed', created: DAY_BASE + 5 * MIN }),
+  timelineNode({ id: 'p2', status: 'waiting', created: DAY_BASE + 6 * MIN }),
+  timelineNode({ id: 'p3', status: 'failed', created: DAY_BASE + 7 * MIN, outcome: 'failed' }),
+  timelineNode({ id: 'p4', status: 'failed', created: DAY_BASE + 9 * MIN, outcome: 'failed' })
+], { now: DAY_BASE + 20 * MIN })
+assert(defaultPick.defaultIndex === 3, '默认选中失败任务中创建时间最近的一条')
+const defaultRun = buildTaskTimeline([
+  timelineNode({ id: 'r1', status: 'completed', created: DAY_BASE + 5 * MIN }),
+  timelineNode({ id: 'r2', status: 'running', created: DAY_BASE + 6 * MIN }),
+  timelineNode({ id: 'r3', status: 'waiting', created: DAY_BASE + 7 * MIN })
+], { now: DAY_BASE + 20 * MIN })
+assert(defaultRun.defaultIndex === 1, '无失败任务时默认选中运行中任务')
+
+// 现在已经远离任务时间范围时隐藏现在标记；长时间跨度按小时刻度展开并横向滚动
+const farNow = buildTaskTimeline([timelineNode({ created: DAY_BASE, updated: DAY_BASE + 5 * MIN })], { now: DAY_BASE + 3 * HOUR })
+assert(farNow.nowMarker === null && farNow.endHour === DAY_BASE + HOUR, '现在超出末次活动 1 小时后不显示现在标记')
+const longSpan = []
+for (let i = 0; i < 10; i += 1) {
+  longSpan.push(timelineNode({ id: 'l' + i, created: DAY_BASE + i * HOUR + 5 * MIN, updated: DAY_BASE + i * HOUR + 10 * MIN }))
 }
-const hoursNow = new Date(2026, 11, 21, 23, 59, 0).getTime()
-const hoursView = buildTimeStations(hourSpread, { now: hoursNow })
-assert(hoursView.stations.length === 25, '跨 25 个小时生成 25 个时间站点（不再有 8 个上限）')
-assert(hoursView.bucketMs === HOUR && hoursView.stations.every((st) => st.end - st.start === HOUR),
-  '每个站点起止跨度固定为 1 小时')
-assert(hoursView.stations.every((st, i, arr) => i === 0 || st.start > arr[i - 1].start), '小时站点按开始时间严格升序')
-assert(hoursView.stations.reduce((sum, st) => sum + st.count, 0) === 25, '分站后子会话总数不丢')
-assert(hoursView.stations[0].label === '14:00' && hoursView.stations[1].label === '15:00', '小时站点标签取整点 HH:00')
-assert(hoursView.stations[24].rangeLabel === '12-22 14:00–15:00', '跨天小时站点标签带月-日')
-assert(hoursView.defaultKey === hoursView.stations[hoursView.stations.length - 1].key, '默认站点为最后一个小时站点')
+const longView = buildTaskTimeline(longSpan, { now: DAY_BASE + 9 * HOUR + 20 * MIN })
+assert(longView.ticks.length === 11 && longView.trackWidth > 720, '跨 10 小时任务生成 11 个整点刻度并超出保底宽度')
+assert(longView.items.length === 10 && longView.items.every((it) => Number.isFinite(it.x)), '长跨度任务坐标均为有限数值')
 
-// 整点边界：14:59 属 14 点站，15:00 属 15 点站
-const edgeBoundary = buildTimeStations([
-  stationNode({ id: 'b1', created: new Date(2026, 11, 21, 14, 59, 59).getTime(), updated: DAY_BASE }),
-  stationNode({ id: 'b2', created: new Date(2026, 11, 21, 15, 0, 0).getTime(), updated: DAY_BASE })
-], { now: DAY_BASE })
-assert(edgeBoundary.stations.length === 2 && edgeBoundary.stations[0].label === '14:00'
-  && edgeBoundary.stations[1].label === '15:00', '整点边界按自然小时切分（14:59 归 14 点站，15:00 归 15 点站）')
-assert(edgeBoundary.stations[0].items[0].node.id === 'b1' && edgeBoundary.stations[1].items[0].node.id === 'b2',
-  '边界子会话落入正确小时站点')
+// 跨天刻度标签带月-日；非法参数兜底
+const crossTick = buildTaskTimeline([
+  timelineNode({ created: new Date(2026, 11, 21, 23, 30, 0).getTime(), updated: new Date(2026, 11, 22, 0, 10, 0).getTime() })
+], { now: new Date(2026, 11, 22, 0, 20, 0).getTime() })
+assert(crossTick.ticks[0].label === '12-21 23:00' && crossTick.ticks[1].label === '00:00',
+  '跨天刻度：起始日带月-日，当日小时仅 HH:00')
+const badTimeline = buildTaskTimeline([timelineNode({})], { now: NaN, pxPerHour: 'x' })
+assert(badTimeline.items.length === 1 && badTimeline.pxPerHour === TIMELINE_PX_PER_HOUR
+  && badTimeline.trackWidth >= 720, '非法 now / pxPerHour 回退默认值不崩溃')
 
-// 同日多个小时站点聚合与非法 now 容错
-const sameDayHours = buildTimeStations([
-  stationNode({ id: 'c1', created: new Date(2026, 11, 21, 9, 5, 0).getTime(), updated: DAY_BASE }),
-  stationNode({ id: 'c2', created: new Date(2026, 11, 21, 9, 55, 0).getTime(), updated: DAY_BASE }),
-  stationNode({ id: 'c3', created: new Date(2026, 11, 21, 11, 10, 0).getTime(), updated: DAY_BASE })
-], { now: DAY_BASE })
-assert(sameDayHours.stations.length === 2 && sameDayHours.stations[0].count === 2
-  && sameDayHours.stations[0].label === '09:00' && sameDayHours.stations[1].label === '11:00',
-  '同一小时多条聚合、空小时不生成站点')
-const badNow = buildTimeStations(hourSpread, { now: NaN })
-assert(badNow.stations.length === 25 && badNow.bucketMs === HOUR, '非法 now 不崩溃且仍按小时分站')
+// 全部缺失时间：仅按当前小时出一组刻度，不显示现在标记
+const allUntimed = buildTaskTimeline([timelineNode({ created: null, updated: null })], { now: DAY_BASE + 10 * MIN })
+assert(allUntimed.items.length === 1 && allUntimed.ticks.length === 2
+  && allUntimed.nowMarker === null && allUntimed.items[0].timeLabel === '未记录时间',
+  '全部缺失时间时仅按当前小时生成刻度且不显示现在标记')
 
-// 全部缺失时间时只有未记录时间站点
-const onlyUnknown = buildTimeStations([stationNode({ id: 'u1', created: null, updated: null })], { now: DAY_BASE })
-assert(onlyUnknown.stations.length === 1 && onlyUnknown.stations[0].key === 'unknown'
-  && onlyUnknown.bucketMs === HOUR && onlyUnknown.defaultKey === 'unknown',
-  '全部时间缺失时仅生成未记录时间站点，桶宽保持 1 小时')
+// 失败原因文案
+assert(taskFailureReason({ status: 'completed' }) === '' && taskFailureReason({ status: 'running' }) === '',
+  '非失败状态无失败原因')
+assert(taskFailureReason({ status: 'failed', outcome: 'interrupted' }) === '会话被中断，任务未完成',
+  '失败原因为会话中断时给出中断文案')
+assert(taskFailureReason({ status: 'failed', outcome: 'failed' }).includes('会话执行失败'),
+  '失败原因为 outcome=failed 时给出执行失败文案')
+assert(taskFailureReason({ status: 'failed', outcome: '', error: '  断言失败：金额为负  ' }) === '断言失败：金额为负',
+  '节点带 error 文案时优先使用并去首尾空格')
+assert(taskFailureReason({ status: 'failed' }) === '任务执行失败，会话未返回具体原因'
+  && taskFailureReason(null) === '' && taskFailureReason('x') === '',
+  '失败原因缺失或非法入参有兜底文案且不崩溃')
+
+// 执行结果文案
+assert(taskResultText({ status: 'running', durationMs: 5 * MIN }) === '正在执行，已运行 5 分', '运行中任务执行结果带已运行耗时')
+assert(taskResultText({ status: 'waiting' }) === '尚未开始执行，等待执行', '等待中任务执行结果说明等待')
+const failedRes = taskResultText({ status: 'failed', durationMs: 3 * MIN, files: [{ file: 'a' }] })
+assert(failedRes.includes('执行失败') && failedRes.includes('耗时 3 分') && failedRes.includes('生成 1 个文件'),
+  '失败任务执行结果包含失败、耗时与文件数')
+assert(taskResultText({ status: 'completed', durationMs: 2 * MIN, files: [] }).includes('无文件变更'),
+  '已完成且无文件的任务执行结果标注无文件变更')
+assert(taskResultText({ status: 'completed', durationMs: 2 * MIN, files: [{ file: 'a' }, { file: 'b' }] }).includes('生成 2 个文件'),
+  '已完成任务执行结果包含生成文件数')
+assert(taskResultText(null) === '暂无执行结果' && taskResultText('x') === '暂无执行结果', '非法节点执行结果返回兜底文案')
 
 // 列表时间格式化
 assert(formatListTime(DAY_BASE + 12 * MIN, DAY_BASE + 30 * MIN) === '14:12', '同自然日格式化为 HH:mm')
@@ -272,9 +306,6 @@ const nextDay = new Date(2026, 11, 22, 0, 10, 0).getTime()
 const prevLate = new Date(2026, 11, 21, 23, 50, 0).getTime()
 assert(formatListTime(prevLate, nextDay) === '12-21 23:50', '跨自然日格式化为 MM-DD HH:mm')
 assert(formatListTime(NaN) === '' && formatListTime(null, nextDay) === '', '非法时间返回空串')
-const crossStation = buildTimeStations([stationNode({ created: prevLate, updated: prevLate })], { now: nextDay })
-assert(crossStation.stations[0].label === '12-21 23:00'
-  && crossStation.stations[0].rangeLabel === '12-21 23:00–12-22 00:00', '跨天小时站点标签与范围均带月-日')
 
 // ===== 用例 8：岗位映射 =====
 

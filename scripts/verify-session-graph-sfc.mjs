@@ -193,18 +193,18 @@ assert(
   '节点标题行展示创建时间（时间线顺序依据）'
 )
 
-// ===== SessionGraphCanvas：横向时间站点 + 下方明细面板（方案 K，2026-12-22） =====
+// ===== SessionGraphCanvas：任务级时间线 + 任务详情卡（2026-12-22 用户确认设计稿） =====
 
 assert(
   /import SessionGraphNode from '\.\/SessionGraphNode\.vue'/.test(canvas.src)
-    && !/SessionGraphLaneCard/.test(canvas.src)
-    && !/buildRoleGroups/.test(canvas.src)
-    && /import \{ buildTimeStations, GRAPH_STATUS, formatDuration \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
-  '画布引入 SessionGraphNode 与 buildTimeStations/GRAPH_STATUS/formatDuration，移除岗位分组与旧泳道依赖'
+    && /import AvatarIcon from '\.\.\/workbench\/AvatarIcon\.vue'/.test(canvas.src)
+    && /import \{[\s\S]{0,200}buildTaskTimeline,[\s\S]{0,160}taskFailureReason,[\s\S]{0,160}taskResultText,[\s\S]{0,160}GRAPH_STATUS,[\s\S]{0,160}ROLE_LABELS,[\s\S]{0,160}formatDuration[\s\S]{0,80}from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src)
+    && !/buildTimeStations/.test(canvas.src),
+  '画布引入 SessionGraphNode、AvatarIcon 与任务时间线纯函数，移除旧时间站点依赖'
 )
 assert(
-  /const view = computed\(\(\) => buildTimeStations\(children\.value, \{ now: nowMs\.value \}\)\)/.test(canvas.src),
-  '画布用纯函数 buildTimeStations 计算时间站点与默认站点'
+  /const view = computed\(\(\) => buildTaskTimeline\(children\.value, \{ now: nowMs\.value \}\)\)/.test(canvas.src),
+  '画布用纯函数 buildTaskTimeline 计算每个任务的位置、轨道与默认选中任务'
 )
 assert(
   /<SessionGraphNode\s+v-if="rootNode"\s+:node="rootNode"\s+:is-root="true"/.test(canvas.tpl)
@@ -218,69 +218,89 @@ assert(
 )
 assert(
   /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl)
-    && /按派发时间所在小时排列到时间站点上/.test(canvas.tpl),
-  '无子会话显示空态提示（按派发时间所在小时排列到时间站点）'
+    && /每个任务会按派发时刻显示在时间线上/.test(canvas.tpl),
+  '无子会话显示空态提示（按派发时刻显示在时间线上）'
 )
 assert(
-  /派发时间站点（按小时）/.test(canvas.tpl) && /点击站点查看该小时明细/.test(canvas.tpl)
-    && /按子会话派发时间所在自然小时分站/.test(canvas.src),
-  '时间站点标题与注释注明按小时分站（2026-12-22 用户要求）'
+  /任务时间线/.test(canvas.tpl) && /\{\{ view\.items\.length \}\} 个任务/.test(canvas.tpl)
+    && /按派发时刻定位，上下分层/.test(canvas.tpl),
+  '时间线标题说明每个任务按派发时刻定位并上下分层'
 )
 assert(
-  /class="sg-stations-track"/.test(canvas.tpl) && /role="tablist"/.test(canvas.tpl)
-    && /v-for="st in view\.stations"/.test(canvas.tpl) && /class="sg-station"/.test(canvas.tpl)
-    && /:class="\['st-' \+ st\.status, \{ 'is-active': st\.key === activeKey, 'is-dim': isStationDim\(st\) \}\]"/.test(canvas.tpl)
-    && /role="tab"/.test(canvas.tpl) && /:aria-selected="st\.key === activeKey"/.test(canvas.tpl)
-    && /@click="selectStation\(st\.key\)"/.test(canvas.tpl),
-  '横向时间站点轨道按 view.stations 渲染站点按钮并回显选中态与状态筛选置灰态'
+  /v-for="tk in view\.ticks"/.test(canvas.tpl) && /class="sg-gridline"/.test(canvas.tpl)
+    && /\{\{ tk\.label \}\}/.test(canvas.tpl) && /class="sg-axis"/.test(canvas.tpl)
+    && /v-if="view\.nowMarker"/.test(canvas.tpl) && /class="sg-nowline"/.test(canvas.tpl)
+    && /class="sg-nowtag"/.test(canvas.tpl) && /\{\{ view\.nowMarker\.label \}\}/.test(canvas.tpl),
+  '时间线渲染整点刻度、网格线、轴与「现在」标记'
 )
 assert(
-  /class="sg-station-dot"/.test(canvas.tpl) && /\{\{ st\.label \}\}/.test(canvas.tpl)
-    && /\{\{ st\.count \}\}/.test(canvas.tpl) && /:title="stationLabel\(st\)"/.test(canvas.tpl),
-  '站点展示状态圆点、时间标签、子会话数量与悬浮说明'
+  /v-for="it in view\.items"/.test(canvas.tpl) && /class="sg-task-node"/.test(canvas.tpl)
+    && /class="sg-stem"/.test(canvas.tpl) && /class="sg-dot"/.test(canvas.tpl)
+    && /@click="selectTask\(it\.index\)"/.test(canvas.tpl)
+    && /:aria-pressed="it\.index === activeIndex"/.test(canvas.tpl),
+  '每个任务渲染节点卡片、连接线与时间轴圆点，点击走 selectTask 切换选中'
 )
 assert(
-  /class="sg-station-now"/.test(canvas.tpl) && /现在/.test(canvas.tpl),
-  '时间轴末端固定展示「现在」标记'
+  /AvatarIcon[\s\S]{0,160}:role-key="it\.node\.roleKey"[\s\S]{0,80}:agent-name="it\.node\.agent"[\s\S]{0,80}:size="26"[\s\S]{0,80}:working="it\.status === 'running'"/.test(canvas.tpl),
+  '任务节点复用 AvatarIcon 缩小版岗位头像（运行中带打字动效）'
 )
 assert(
-  /v-if="selectedStation"/.test(canvas.tpl) && /class="sg-detail"/.test(canvas.tpl)
-    && /selectedStation\.rangeLabel/.test(canvas.tpl) && /selectedStation\.count \}\} 个子会话/.test(canvas.tpl)
-    && /stationDistText\(selectedStation\)/.test(canvas.tpl),
-  '下方明细面板展示选中站点范围、数量与四态分布'
+  /:class="\['st-' \+ it\.status, \{ 'is-active': it\.index === activeIndex, 'is-dim': isDimStatus\(it\.status\) \}\]"/.test(canvas.tpl),
+  '任务节点与圆点回显状态、选中态与状态筛选置灰'
 )
 assert(
-  /class="sg-detail-step"/.test(canvas.tpl) && /:disabled="!hasPrev"/.test(canvas.tpl)
-    && /@click="goStation\(-1\)"/.test(canvas.tpl) && /‹ 上一站/.test(canvas.tpl)
-    && /:disabled="!hasNext"/.test(canvas.tpl) && /@click="goStation\(1\)"/.test(canvas.tpl)
-    && /下一站 ›/.test(canvas.tpl),
-  '明细面板右上提供上一站/下一站按钮并在边界禁用'
+  /v-if="selectedItem"/.test(canvas.tpl) && /class="sg-task-detail"/.test(canvas.tpl)
+    && /AvatarIcon[\s\S]{0,260}:size="40"/.test(canvas.tpl)
+    && /\{\{ nodeTitle\(selectedItem\.node\) \}\}/.test(canvas.tpl)
+    && /roleLabelOf\(selectedItem\.node\)/.test(canvas.tpl)
+    && /派发 \{\{ selectedItem\.timeLabel \}\}/.test(canvas.tpl),
+  '下方任务详情卡展示任务全名称、岗位头像、岗位、状态与派发时间'
 )
 assert(
-  /v-for="it in selectedStation\.items"/.test(canvas.tpl) && /class="sg-detail-card"/.test(canvas.tpl)
-    && /'status-' \+ it\.status/.test(canvas.tpl) && /'is-dim': isDimStatus\(it\.status\)/.test(canvas.tpl)
-    && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl) && /cardMeta\(it\)/.test(canvas.tpl),
-  '明细卡片网格展示选中站点子会话，按状态筛选置灰，点击透传 open-node'
+  /<dt>任务状态<\/dt>/.test(canvas.tpl) && /<dt>执行结果<\/dt>/.test(canvas.tpl)
+    && /<dt>生成的文件<\/dt>/.test(canvas.tpl)
+    && /v-if="selectedFailureReason"/.test(canvas.tpl) && /\{\{ selectedFailureReason \}\}/.test(canvas.tpl)
+    && /\{\{ selectedResultText \}\}/.test(canvas.tpl)
+    && /v-for="f in selectedFiles"/.test(canvas.tpl) && /class="sg-file-chip"/.test(canvas.tpl)
+    && /@click="emit\('open-file', f, selectedItem\.node\)"/.test(canvas.tpl)
+    && /暂无生成文件/.test(canvas.tpl),
+  '详情卡展示任务状态（失败附失败原因）、执行结果与生成文件（文件 chip 打开差异弹窗）'
 )
 assert(
-  /const selectedKey = ref\(''\)/.test(canvas.src) && /const activeKey = computed\(/.test(canvas.src)
-    && /function selectStation\(key\)/.test(canvas.src) && /function goStation\(step\)/.test(canvas.src)
-    && /watch\(\s*\(\) => rootNode\.value\?\.id \|\| ''/.test(canvas.src)
-    && /selectedKey\.value = view\.value\.defaultKey/.test(canvas.src),
-  '画布维护选中站点 key，根会话切换时清空，站点失效回退默认站点，支持站点与上下站切换'
+  /查看任务会话/.test(canvas.tpl) && /class="sg-open-session"/.test(canvas.tpl)
+    && /@click="emit\('open-node', selectedItem\.node\)"/.test(canvas.tpl),
+  '详情卡提供「查看任务会话」按钮，点击透传 open-node'
+)
+assert(
+  /const selectedIndex = ref\(null\)/.test(canvas.src) && /const activeIndex = computed\(/.test(canvas.src)
+    && /view\.value\.defaultIndex/.test(canvas.src) && /function selectTask\(index\)/.test(canvas.src)
+    && /selectedIndex\.value = null/.test(canvas.src),
+  '画布维护选中任务索引，根会话切换时清空，失效回退默认选中任务'
+)
+assert(
+  /function cardTop\(item\)/.test(canvas.src) && /function cardStyle\(item\)/.test(canvas.src)
+    && /function stemStyle\(item\)/.test(canvas.src)
+    && /item\.side === 'up'/.test(canvas.src) && /AXIS_Y/.test(canvas.src),
+  '画布按任务 side/lane 计算卡片上下位置与连接线'
 )
 assert(
   /function isDimStatus\(status\)/.test(canvas.src)
     && /if \(filter === 'all' \|\| !GRAPH_STATUS\[filter\]\) return false/.test(canvas.src)
-    && /return status !== filter/.test(canvas.src)
-    && /function isStationDim\(station\)/.test(canvas.src)
-    && /distribution\[filter\] > 0/.test(canvas.src),
-  '画布按 statusFilter 置灰不匹配站点与明细卡片'
+    && /return status !== filter/.test(canvas.src),
+  '画布按 statusFilter 置灰不匹配状态的任务节点'
 )
 assert(
-  /function stationLabel\(station\)/.test(canvas.src) && /function stationDistText\(station\)/.test(canvas.src)
-    && /function cardMeta\(it\)/.test(canvas.src) && /需处理/.test(canvas.src),
-  '画布提供站点读屏文案、四态分布文案与明细卡片副文案计算'
+  /function statusText\(status\)/.test(canvas.src) && /function nodeTitle\(node\)/.test(canvas.src)
+    && /function roleLabelOf\(node\)/.test(canvas.src) && /function nodeLabel\(item\)/.test(canvas.src)
+    && /需处理/.test(canvas.src),
+  '画布提供状态文案、标题兜底、岗位名与节点读屏文案计算'
+)
+assert(
+  /const selectedFailureReason = computed\(/.test(canvas.src)
+    && /const selectedResultText = computed\(/.test(canvas.src)
+    && /const selectedFiles = computed\(/.test(canvas.src)
+    && /const selectedDuration = computed\(/.test(canvas.src),
+  '详情卡派生字段（耗时、失败原因、执行结果、生成文件）均由纯函数与节点数据计算'
 )
 assert(
   /const emit = defineEmits\(\['open-node', 'open-file'\]\)/.test(canvas.src)
@@ -288,10 +308,11 @@ assert(
   '画布 defineProps / defineEmits 契约保持不变'
 )
 assert(
-  /\.sg-stations-track\s*\{/.test(canvas.src) && /\.sg-station\s*\{/.test(canvas.src)
-    && /\.sg-station-dot\s*\{/.test(canvas.src) && /\.sg-detail\s*\{/.test(canvas.src)
-    && /\.sg-detail-card\s*\{/.test(canvas.src) && /\.sg-detail-step\s*\{/.test(canvas.src),
-  '时间站点轨道、站点圆点、明细面板与卡片样式已补齐'
+  /\.sg-timeline\s*\{/.test(canvas.src) && /\.sg-task-node\s*\{/.test(canvas.src)
+    && /\.sg-task-avatar\s*\{/.test(canvas.src) && /\.sg-task-detail\s*\{/.test(canvas.src)
+    && /\.sg-failure\s*\{/.test(canvas.src) && /\.sg-file-chip\s*\{/.test(canvas.src)
+    && /\.sg-open-session\s*\{/.test(canvas.src),
+  '任务时间线、节点卡片、岗位头像容器、详情卡与失败原因样式已补齐'
 )
 assert(
   /prefers-reduced-motion: reduce/.test(canvas.src) && /animation: none !important/.test(canvas.src),
@@ -299,7 +320,7 @@ assert(
 )
 assert(
   !/ResizeObserver/.test(canvas.src) && !/layoutSessionLanes|layoutAggregatedLanes/.test(canvas.src),
-  '画布移除旧泳道布局与容器宽度测量'
+  '画布不使用旧泳道布局与容器宽度测量'
 )
 assert(
   /v-html/.test(canvas.tpl) === false,
@@ -518,10 +539,11 @@ assert(
   '切换会话或离开时重置状态筛选为全部'
 )
 assert(
-  /站点圆点标记该时刻最需关注状态/.test(page.tpl)
-    && /点击时间站点切换下方明细，或用上一站\/下一站切换/.test(page.tpl)
+  /节点上下分层排列，头像为执行岗位/.test(page.tpl)
+    && /点击任务节点或时间点查看下方任务详情/.test(page.tpl)
+    && /查看任务会话/.test(page.tpl)
     && !/异常置顶区/.test(page.tpl),
-  '图例文案更新为横向时间站点口径'
+  '图例文案更新为任务级时间线口径'
 )
 assert(
   /<SubSessionDialog v-model="dialogVisible" :node="dialogNode" \/>/.test(page.tpl)
