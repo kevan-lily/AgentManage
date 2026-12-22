@@ -204,7 +204,7 @@ assert(
 )
 assert(
   /const view = computed\(\(\) => buildTaskTimeline\(children\.value, \{ now: nowMs\.value \}\)\)/.test(canvas.src),
-  '画布用纯函数 buildTaskTimeline 计算每个任务的位置、轨道与默认选中任务'
+  '画布用纯函数 buildTaskTimeline 计算每个任务的等距位置、上下侧与默认选中任务'
 )
 assert(
   /<SessionGraphNode\s+v-if="rootNode"\s+:node="rootNode"\s+:is-root="true"/.test(canvas.tpl)
@@ -223,15 +223,20 @@ assert(
 )
 assert(
   /任务时间线/.test(canvas.tpl) && /\{\{ view\.items\.length \}\} 个任务/.test(canvas.tpl)
-    && /按派发时刻定位，上下分层/.test(canvas.tpl),
+    && /按派发时间排序等距排列，上下交错/.test(canvas.tpl),
   '时间线标题说明每个任务按派发时刻定位并上下分层'
 )
 assert(
-  /v-for="tk in view\.ticks"/.test(canvas.tpl) && /class="sg-gridline"/.test(canvas.tpl)
-    && /\{\{ tk\.label \}\}/.test(canvas.tpl) && /class="sg-axis"/.test(canvas.tpl)
-    && /v-if="view\.nowMarker"/.test(canvas.tpl) && /class="sg-nowline"/.test(canvas.tpl)
-    && /class="sg-nowtag"/.test(canvas.tpl) && /\{\{ view\.nowMarker\.label \}\}/.test(canvas.tpl),
-  '时间线渲染整点刻度、网格线、轴与「现在」标记'
+  /class="sg-axis"/.test(canvas.tpl)
+    && !/view\.ticks/.test(canvas.tpl) && !/sg-gridline/.test(canvas.tpl)
+    && !/view\.nowMarker/.test(canvas.tpl) && !/sg-nowline/.test(canvas.tpl)
+    && !/sg-nowtag/.test(canvas.tpl),
+  '时间线不再按小时画刻度网格与现在标记，只保留时间轴'
+)
+assert(
+  /class="sg-dot-time"/.test(canvas.tpl) && /\{\{ it\.timeLabel \}\}/.test(canvas.tpl)
+    && /v-for="it in view\.items"/.test(canvas.tpl),
+  '每个任务圆点下方展示自身时间标签（按任务时间点排列）'
 )
 assert(
   /v-for="it in view\.items"/.test(canvas.tpl) && /class="sg-task-node"/.test(canvas.tpl)

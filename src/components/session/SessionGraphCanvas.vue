@@ -3,7 +3,7 @@
   - 根会话行：SessionGraphNode 根节点 + 子会话完成进度分段条
   - 任务时间线：每个子会话任务按派发时刻 created 定位在时间轴上，节点在时间轴上下各两层交错排列，
     节点头像复用 AvatarIcon（首页员工卡片同款卡通头像缩小版，运行中带打字动效），圆点颜色表示任务状态；
-    时间轴带整点刻度与「现在」标记，任务密集时横向滚动
+    时间轴不按小时画网格：任务按派发时刻排序后等距排列，每个任务圆点下方标出自身时间点，总宽度随任务数量伸缩
   - 任务详情卡：点击任务节点或时间点，下方展示任务全名称、岗位、任务状态（失败附失败原因）、
     执行结果、生成的文件（点击文件 chip 打开差异弹窗）与「查看任务会话」按钮（透传 open-node）
   - 顶部四态统计筛选：不匹配状态的任务节点与圆点变淡
@@ -51,25 +51,17 @@
         <!-- 任务时间线标题 -->
         <div class="sg-timeline-hd">
           <span class="sg-timeline-title">任务时间线</span>
-          <span class="sg-timeline-sub">{{ view.items.length }} 个任务 · 按派发时刻定位，上下分层 · 点击任务或时间点查看详情</span>
+          <span class="sg-timeline-sub">{{ view.items.length }} 个任务 · 按派发时间排序等距排列，上下交错 · 点击任务或时间点查看详情</span>
         </div>
 
         <!-- 横向任务时间线（每个任务一个节点） -->
         <div class="sg-timeline-scroll">
           <div class="sg-timeline" :style="{ width: view.trackWidth + 'px' }">
-            <template v-for="tk in view.ticks" :key="'tick-' + tk.ts">
-              <div class="sg-gridline" :style="{ left: tk.left + 'px' }" aria-hidden="true" />
-              <div class="sg-tick" :style="{ left: tk.left + 'px' }">{{ tk.label }}</div>
-            </template>
-
             <div class="sg-axis" aria-hidden="true" />
-            <template v-if="view.nowMarker">
-              <div class="sg-nowline" :style="{ left: view.nowMarker.left + 'px' }" aria-hidden="true" />
-              <div class="sg-nowtag" :style="{ left: view.nowMarker.left + 'px' }">{{ view.nowMarker.label }}</div>
-            </template>
 
             <template v-for="it in view.items" :key="'task-' + it.index">
               <div class="sg-stem" :style="stemStyle(it)" aria-hidden="true" />
+              <div class="sg-dot-time" :style="{ left: it.x + 'px' }">{{ it.timeLabel }}</div>
               <button
                 type="button"
                 class="sg-dot"
@@ -424,53 +416,18 @@ const selectedFiles = computed(() => {
 }
 .sg-timeline {
   position: relative;
-  height: 276px;
+  height: 238px;
   margin: 0 auto;
 }
-.sg-gridline {
-  position: absolute;
-  top: 0;
-  bottom: 26px;
-  width: 1px;
-  background: #eef2f7;
-}
-.sg-tick {
+.sg-dot-time {
   position: absolute;
   bottom: 4px;
   transform: translateX(-50%);
   font-size: 11px;
-  color: #94a3b8;
+  line-height: 14px;
+  color: #64748b;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-.sg-axis {
-  position: absolute;
-  left: 20px;
-  right: 20px;
-  top: 150px;
-  height: 2px;
-  border-radius: 2px;
-  background: #e2e8f0;
-}
-.sg-nowline {
-  position: absolute;
-  top: 4px;
-  bottom: 26px;
-  width: 0;
-  border-left: 2px dashed #f59e0b;
-  pointer-events: none;
-}
-.sg-nowtag {
-  position: absolute;
-  top: 0;
-  transform: translateX(-50%);
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
   pointer-events: none;
 }
 .sg-stem {

@@ -1,6 +1,6 @@
 > 需求编号：REQ-2026-12-22-SG-06
 > 规格编号：SPEC-2026-12-22-SG-06
-> 版本：v1.0
+> 版本：v1.1
 > 日期：2026-12-22
 > covers：会话关系图任务级时间线（每个任务一个节点）、上下分层排布、Agent 缩小头像样式、任务详情卡
 
@@ -72,3 +72,17 @@
 - `node scripts/verify-session-graph-sfc.mjs` 全 PASS：画布引用任务时间线纯函数、引入 `AvatarIcon`、时间刻度与现在标记、任务节点/圆点/连接线、缩小头像与 working、任务详情卡字段（全名称、岗位、状态、失败原因、执行结果、生成文件、查看任务会话）、选中态与置灰、样式与动效约束断言通过。
 - `node scripts/verify-session-conversation-sfc.mjs` 全 PASS（无回归）。
 - `npm run build` 通过；5173 端口 `/session-graph`、画布组件、`AvatarIcon`、`sessionGraph.js` 返回 200。
+
+## v1.1 变更（2026-12-22 用户要求：时间线不按每小时画网格）
+
+原 v1.0 按 `pxPerHour = 120` 把任务定位到小时坐标并生成整点刻度，任务少时右侧大片留白、跨时长时被拉得很宽。v1.1 改为按任务数量与任务时间点实时排列：
+
+- 取消 `TIMELINE_PX_PER_HOUR`、整点刻度 `ticks`、网格线 `sg-gridline` 与「现在」标记 `nowMarker`。
+- 布局常量：`TIMELINE_CARD_WIDTH = 188`、`TIMELINE_CARD_GAP = 16`、`TIMELINE_SLOT_WIDTH = 204`、`TIMELINE_PAD_X = 36`。
+- 排序：缺失 `created` 的任务排最前（`timeLabel = '未记录时间'`），其余按 `created` 升序，同值按原下标升序。
+- 定位：`x = round(36 + seq × slotWidth)`，`seq` 为排序后序号；`slotWidth` 可由 `opts.slotWidth` 覆盖（必须大于卡片宽 188，否则回退 204）。
+- 上下排列：`seq % 2 === 0` 在下侧（`side = 'down'`）、奇数在上侧（`side = 'up'`），`lane` 固定 1，同侧任务不相邻。
+- 时间标签：每个任务圆点下方渲染 `it.timeLabel`（同日 `HH:mm`，跨日 `MM-DD HH:mm`），替代原来的整点刻度。
+- 宽度：`trackWidth = round(lastX + 15 + 188 + 36)`，只随任务数量增长，由 `sg-timeline-scroll` 横向滚动。
+- 返回值：`{ items, trackWidth, slotWidth, defaultIndex }`；`items` 仍按传入下标升序输出，每项含 `seq`。
+- 校验：`verify-session-graph.mjs` 130 项、`verify-session-graph-sfc.mjs` 144 项、`verify-session-conversation-sfc.mjs` 119 项全部通过。

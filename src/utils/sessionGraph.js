@@ -446,14 +446,12 @@ export function parseDiffPatch(patch, maxLines = 600) {
   return { lines, truncated, additions, deletions }
 }
 
-// 任务时间线布局常量（2026-12-22 用户确认：时间线精确到每个任务）
-export const TIMELINE_PX_PER_HOUR = 120
+// 任务时间线布局常量（2026-12-22 用户要求：不按小时画网格，按任务数量与任务时间点实时排列）
 export const TIMELINE_CARD_WIDTH = 188
+export const TIMELINE_CARD_GAP = 16
+export const TIMELINE_SLOT_WIDTH = TIMELINE_CARD_WIDTH + TIMELINE_CARD_GAP
 
-const TIMELINE_HOUR_MS = 3600 * 1000
 const TIMELINE_PAD_X = 36
-const TIMELINE_MAX_LANE = 2
-const TIMELINE_NOW_GRACE_MS = 3600 * 1000
 
 // 节点最近活动时间：updated 与 created 取最大，均非法返回 null
 function activityAtOf(node) {
@@ -483,23 +481,6 @@ export function formatListTime(ts, now = Date.now()) {
   return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
 }
 
-// 本地自然小时向下取整的时间戳
-function floorLocalHour(ts) {
-  const d = new Date(ts)
-  d.setMinutes(0, 0, 0)
-  return d.getTime()
-}
-
-// 本地自然小时向上取整的时间戳（已是整点则不变）
-function ceilLocalHour(ts) {
-  const d = new Date(ts)
-  if (d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0) {
-    d.setMinutes(0, 0, 0)
-    d.setHours(d.getHours() + 1)
-  }
-  return d.getTime()
-}
-
 // 默认选中任务：失败 > 运行中 > 等待中 > 已完成；同状态创建时间最近优先；再按下标升序
 function pickDefaultTimelineIndex(items) {
   const priority = { failed: 0, running: 1, waiting: 2, completed: 3 }
@@ -518,33 +499,25 @@ function pickDefaultTimelineIndex(items) {
 }
 
 /**
- * 任务级时间线布局（2026-12-22 用户确认：时间线精确到每个任务）：
- * 每个子会话按派发时间 created 定位在时间轴（像素 x），时间轴上下各两层轨道交替排布，
- * 同一轨道内尽量不重叠；缺失 created 的节点排在最左「未记录时间」。
- * 同时输出整点刻度与「现在」标记（仅当现在落在任务时间范围内或末次活动 1 小时内）。
- * 不修改入参数组。
+ * 任务级时间线布局（2026-12-22 用户要求：不按每小时画网格，按任务数量与任务时间点实时排列）：
+ * 任务按派发时间 created 升序（缺失时间的排最前「未记录时间」，同值按原下标）排成一列，
+ * 相邻任务等距（TIMELINE_SLOT_WIDTH），第 1 个在时间轴下侧、第 2 个在上侧交替排布，永不同侧相邻重叠；
+ * 时间轴刻度改为每个任务自己的时间标签，总宽度只随任务数量增长。不修改入参数组。
  * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
- * @param {{ now?: number, pxPerHour?: number }} opts
- * @returns {{ items: Array, ticks: Array, nowMarker: object|null, trackWidth: number, pxPerHour: number, startHour: number, endHour: number, defaultIndex: number }}
+ * @param {{ now?: number, slotWidth?: number }} opts
+ * @returns {{ items: Array, trackWidth: number, slotWidth: number, defaultIndex: number }}
  */
 export function buildTaskTimeline(children, opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const now = isFiniteNumber(o.now) ? o.now : Date.now()
-  const pxPerHour = isFiniteNumber(o.pxPerHour) && o.pxPerHour > 0 ? o.pxPerHour : TIMELINE_PX_PER_HOUR
+  const slotWidth = isFiniteNumber(o.slotWidth) && o.slotWidth > TIMELINE_CARD_WIDTH
+    ? o.slotWidth
+    : TIMELINE_SLOT_WIDTH
   const list = Array.isArray(children)
     ? children.map((node, index) => ({ node, index })).filter((it) => it.node && typeof it.node === 'object')
     : []
   if (list.length === 0) {
-    return {
-      items: [],
-      ticks: [],
-      nowMarker: null,
-      trackWidth: 0,
-      pxPerHour,
-      startHour: 0,
-      endHour: 0,
-      defaultIndex: -1
-    }
+    return { items: [], trackWidth: 0, slotWidth, defaultIndex: -1 }
   }
 
   const entries = list.map(({ node, index }) => ({
@@ -554,98 +527,35 @@ export function buildTaskTimeline(children, opts = {}) {
     created: isFiniteNumber(node.created) ? node.created : null,
     activityAt: activityAtOf(node)
   }))
-  const timed = entries.filter((e) => e.created !== null)
   const untimed = entries.filter((e) => e.created === null)
+  const timed = entries.filter((e) => e.created !== null)
+    .sort((a, b) => (a.created - b.created) || (a.index - b.index))
+  const ordered = untimed.concat(timed)
 
-  let startHour = floorLocalHour(now)
-  let endHour = startHour + TIMELINE_HOUR_MS
-  let nowMarker = null
-  if (timed.length > 0) {
-    let minCreated = Infinity
-    let maxActivity = -Infinity
-    for (const e of timed) {
-      if (e.created < minCreated) minCreated = e.created
-      const act = e.activityAt !== null ? e.activityAt : e.created
-      if (act > maxActivity) maxActivity = act
-    }
-    startHour = floorLocalHour(minCreated)
-    const showNow = now >= minCreated && now <= maxActivity + TIMELINE_NOW_GRACE_MS
-    const endTs = Math.max(maxActivity, showNow ? now : maxActivity)
-    endHour = ceilLocalHour(endTs)
-    if (endHour <= startHour) endHour = startHour + TIMELINE_HOUR_MS
-    if (showNow) {
-      nowMarker = {
-        ts: now,
-        left: Math.round(TIMELINE_PAD_X + ((now - startHour) / TIMELINE_HOUR_MS) * pxPerHour),
-        label: `现在 ${formatListTime(now, now)}`
-      }
-    }
-  }
-
-  const ticks = []
-  for (let h = startHour; h <= endHour; h += TIMELINE_HOUR_MS) {
-    ticks.push({
-      ts: h,
-      left: Math.round(TIMELINE_PAD_X + ((h - startHour) / TIMELINE_HOUR_MS) * pxPerHour),
-      label: formatListTime(h, now)
-    })
-  }
-
-  // 轨道排布：按创建时间升序（未记录时间在前，同一时刻保持原下标），上下两侧各两层
-  const orderedTimed = timed.slice().sort((a, b) => (a.created - b.created) || (a.index - b.index))
-  const ordered = untimed.concat(orderedTimed)
-  const laneFreeX = { up: [-Infinity, -Infinity], down: [-Infinity, -Infinity] }
-  const items = []
-  ordered.forEach((e, seq) => {
-    const x = e.created === null
-      ? TIMELINE_PAD_X
-      : Math.round(TIMELINE_PAD_X + ((e.created - startHour) / TIMELINE_HOUR_MS) * pxPerHour)
-    const cardLeft = x - 15
-    const preferred = seq % 2 === 0 ? 'up' : 'down'
-    const other = preferred === 'up' ? 'down' : 'up'
-    let side = preferred
-    let lane = 1
-    let placed = false
-    for (const sd of [preferred, other]) {
-      for (let ln = 1; ln <= TIMELINE_MAX_LANE; ln += 1) {
-        if (cardLeft >= laneFreeX[sd][ln - 1]) {
-          side = sd
-          lane = ln
-          placed = true
-          break
-        }
-      }
-      if (placed) break
-    }
-    if (!placed) {
-      side = preferred
-      lane = laneFreeX[side][0] <= laneFreeX[side][1] ? 1 : 2
-    }
-    laneFreeX[side][lane - 1] = cardLeft + TIMELINE_CARD_WIDTH
-    items.push({
+  const items = ordered.map((e, seq) => {
+    const x = Math.round(TIMELINE_PAD_X + seq * slotWidth)
+    return {
       index: e.index,
       node: e.node,
       status: e.status,
       activityAt: e.activityAt,
       created: e.created,
+      seq,
       x,
-      side,
-      lane,
+      side: seq % 2 === 0 ? 'down' : 'up',
+      lane: 1,
       timeLabel: e.created !== null ? formatListTime(e.created, now) : '未记录时间'
-    })
+    }
   })
   // 输出顺序恢复为传入子会话顺序，便于与图谱/状态筛选一致
   items.sort((a, b) => a.index - b.index)
 
-  const contentWidth = TIMELINE_PAD_X * 2 + ((endHour - startHour) / TIMELINE_HOUR_MS) * pxPerHour
+  const lastX = TIMELINE_PAD_X + (ordered.length - 1) * slotWidth
+  const trackWidth = Math.round(lastX + 15 + TIMELINE_CARD_WIDTH + TIMELINE_PAD_X)
   return {
     items,
-    ticks,
-    nowMarker,
-    trackWidth: Math.max(720, Math.round(contentWidth)),
-    pxPerHour,
-    startHour,
-    endHour,
+    trackWidth,
+    slotWidth,
     defaultIndex: pickDefaultTimelineIndex(items)
   }
 }

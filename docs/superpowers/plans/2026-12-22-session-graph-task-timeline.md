@@ -30,3 +30,9 @@
 
 - 会话列表只返回 `outcome`，不含具体错误文本；失败原因先取节点 `error`，否则按 `outcome` 映射可读文案。
 - 无后端接口与数据库变更。
+
+## v1.1 追加（2026-12-22）
+
+- `src/utils/sessionGraph.js`：`buildTaskTimeline` 改为按任务数量与任务时间点等距排列（槽位 204px，上下交错），删除小时刻度、现在标记与 `TIMELINE_PX_PER_HOUR`。
+- `src/components/session/SessionGraphCanvas.vue`：删除整点刻度、网格线与现在标记，改为每个任务圆点下方展示自身时间标签；时间线高度 238px。
+- `scripts/verify-session-graph.mjs`、`scripts/verify-session-graph-sfc.mjs`：断言同步为任务数量驱动宽度与逐任务时间标签。

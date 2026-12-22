@@ -1,7 +1,7 @@
 // 会话关系图纯函数断言（Node 直跑，无测试框架，与项目 verify-*.mjs 同风格）
 // 运行方式：node scripts/verify-session-graph.mjs
 // 覆盖：状态判定四态与优先级、字段归一容错、耗时与格式化、图谱构建与排序统计、
-//       文件挂载、补丁解析（行分类/截断/空）、时间站点聚合与排序、岗位映射与兜底
+//       文件挂载、补丁解析（行分类/截断/空）、任务级时间线排列与排序、岗位映射与兜底
 import {
   GRAPH_STATUS,
   sessionStatusOf,
@@ -12,8 +12,9 @@ import {
   formatDuration,
   parseDiffPatch,
   buildTaskTimeline,
-  TIMELINE_PX_PER_HOUR,
+  TIMELINE_CARD_GAP,
   TIMELINE_CARD_WIDTH,
+  TIMELINE_SLOT_WIDTH,
   taskFailureReason,
   taskResultText,
   formatListTime,
@@ -165,7 +166,7 @@ const emptyPatch = parseDiffPatch('')
 assert(emptyPatch.lines.length === 0 && !emptyPatch.truncated && emptyPatch.additions === 0 && emptyPatch.deletions === 0, '空补丁返回空结果')
 assert(parseDiffPatch(null).lines.length === 0 && parseDiffPatch(undefined).lines.length === 0, '非法补丁不崩')
 
-// ===== 用例 7：任务级时间线（2026-12-22 用户确认设计稿）=====
+// ===== 用例 7：任务级时间线（2026-12-22 用户要求：不按小时画网格，按任务数量与任务时间点实时排列）=====
 
 const DAY_BASE = new Date(2026, 11, 21, 14, 0, 0).getTime()
 const MIN = 60 * 1000
@@ -177,17 +178,18 @@ const timelineNode = (over = {}) => ({
   durationMs: 5 * MIN, files: [], ...over
 })
 
-assert(TIMELINE_PX_PER_HOUR === 120 && TIMELINE_CARD_WIDTH === 188, '时间线布局常量固定为每小时 120px、卡片宽 188px')
+assert(TIMELINE_CARD_WIDTH === 188 && TIMELINE_CARD_GAP === 16 && TIMELINE_SLOT_WIDTH === 204,
+  '时间线布局常量：卡片宽 188px、间距 16px、任务槽位 204px（不再有每小时像素常量）')
 
 const tlEmpty = buildTaskTimeline([], { now: DAY_BASE })
-assert(tlEmpty.items.length === 0 && tlEmpty.ticks.length === 0 && tlEmpty.nowMarker === null
-  && tlEmpty.trackWidth === 0 && tlEmpty.defaultIndex === -1 && tlEmpty.pxPerHour === TIMELINE_PX_PER_HOUR,
-  '空子会话返回空时间线、空刻度、无现在标记且默认选中 -1')
+assert(tlEmpty.items.length === 0 && tlEmpty.trackWidth === 0 && tlEmpty.defaultIndex === -1
+  && tlEmpty.slotWidth === TIMELINE_SLOT_WIDTH && !('ticks' in tlEmpty) && !('nowMarker' in tlEmpty),
+  '空子会话返回空时间线、无刻度无现在标记且默认选中 -1')
 assert(buildTaskTimeline(null).items.length === 0 && buildTaskTimeline('x').items.length === 0
   && buildTaskTimeline(undefined).trackWidth === 0, '非法 children 按空集合处理不崩')
 assert(buildTaskTimeline([null, 'x', 1]).items.length === 0, '数组内非对象元素被跳过')
 
-// 每个任务按派发时刻定位、上下分层、刻度与现在标记
+// 任务按时间点排序后等距排列、上下交错，不按小时换算像素
 const tlInput = [
   timelineNode({ id: 'a1', status: 'completed', created: DAY_BASE + 8 * MIN, updated: DAY_BASE + 12 * MIN }),
   timelineNode({ id: 'a2', status: 'failed', created: DAY_BASE + 12 * MIN, updated: DAY_BASE + 20 * MIN, outcome: 'failed' }),
@@ -200,38 +202,48 @@ const tlView = buildTaskTimeline(tlInput, { now: DAY_BASE + 50 * MIN })
 assert(JSON.stringify(tlInput) === tlBefore, 'buildTaskTimeline 不修改入参数组')
 assert(tlView.items.length === 5 && tlView.items.every((it, i) => it.index === i),
   '时间线每个任务一个节点，输出按传入下标升序')
-assert(tlView.items[0].x === 36 + 8 * 2 && tlView.items[1].x === 36 + 12 * 2
-  && tlView.items[2].x === 36 + 15 * 2 && tlView.items[3].x === 36 + 40 * 2,
-  '任务按派发时刻换算像素坐标（起始 36px，每小时 120px）')
-assert(tlView.items[4].x === 36 && tlView.items[4].timeLabel === '未记录时间',
+assert(tlView.items[0].x === 36 + 204 && tlView.items[1].x === 36 + 2 * 204
+  && tlView.items[2].x === 36 + 3 * 204 && tlView.items[3].x === 36 + 4 * 204,
+  '有时间的任务按派发时刻排序后等距排列（起点 36px，槽位 204px，与小时跨度无关）')
+assert(tlView.items[4].x === 36 && tlView.items[4].timeLabel === '未记录时间' && tlView.items[4].seq === 0,
   '缺创建时间任务排在最左并标记未记录时间')
-assert(tlView.items.every((it) => it.side === 'up' || it.side === 'down')
-  && tlView.items.every((it) => it.lane === 1 || it.lane === 2),
-  '每个任务节点落在时间轴上侧或下侧的第 1/2 层')
+const tlBySeq = tlView.items.slice().sort((a, b) => a.seq - b.seq)
+assert(tlBySeq.map((it) => it.side).join(',') === 'down,up,down,up,down'
+  && tlView.items.every((it) => it.lane === 1),
+  '任务节点按排列顺序上下交错（第 1 条在下侧、第 2 条在上侧），同侧不相邻')
 assert(tlView.items[0].timeLabel === '14:08' && tlView.items[3].timeLabel === '14:40',
-  '任务时间标签按自然时间格式化 HH:mm')
-assert(tlView.startHour === DAY_BASE && tlView.endHour === DAY_BASE + HOUR,
-  '时间范围向下/向上取整到自然小时')
-assert(tlView.ticks.map((tk) => tk.label).join(',') === '14:00,15:00',
-  '整点刻度覆盖开始小时到结束小时')
-assert(tlView.ticks[0].left === 36 && tlView.ticks[1].left === 156, '刻度与任务共用同一像素坐标基准')
-assert(tlView.nowMarker && tlView.nowMarker.left === 36 + 50 * 2 && /^现在 /.test(tlView.nowMarker.label),
-  '现在落在任务时间附近时输出「现在」标记与像素位置')
-assert(tlView.trackWidth === 720, '短时间范围时间线宽度保底 720px')
+  '任务时间标签按自然时间格式化 HH:mm 并跟随各自任务')
+assert(tlView.trackWidth === 36 + 4 * 204 + 15 + TIMELINE_CARD_WIDTH + 36,
+  '时间线总宽度只随任务数量增长，首尾预留卡片半宽与内边距')
 
-// 轨道避让：同一时刻附近 4 个任务占满上下各两层
+// 任务数量驱动宽度：1 条与 3 条、10 条宽度依次增大且不留小时网格空白
+const oneWidth = buildTaskTimeline([timelineNode({ created: DAY_BASE })], { now: DAY_BASE }).trackWidth
+const threeWidth = buildTaskTimeline([timelineNode({ created: DAY_BASE }), timelineNode({ created: DAY_BASE + 1 * HOUR }), timelineNode({ created: DAY_BASE + 30 * HOUR })], { now: DAY_BASE }).trackWidth
+assert(oneWidth === 36 + 15 + TIMELINE_CARD_WIDTH + 36 && oneWidth < threeWidth,
+  '单任务时间线宽度只容纳一张卡片，任务增加才变宽（跨 30 小时也不按小时拉伸）')
+const tenInput = []
+for (let i = 0; i < 10; i += 1) {
+  tenInput.push(timelineNode({ id: 't' + i, created: DAY_BASE + i * HOUR + 5 * MIN, updated: DAY_BASE + i * HOUR + 10 * MIN }))
+}
+const tenView = buildTaskTimeline(tenInput, { now: DAY_BASE + 9 * HOUR + 20 * MIN })
+assert(tenView.items.length === 10 && tenView.trackWidth === 36 + 9 * 204 + 15 + TIMELINE_CARD_WIDTH + 36,
+  '10 个任务等距排成一列，总宽度按 9 个槽位计算并横向滚动')
+assert(tenView.items.filter((it) => it.side === 'up').length === 5
+  && tenView.items.filter((it) => it.side === 'down').length === 5,
+  '10 个任务上下两侧各 5 个，交替均衡')
+
+// 同一时刻的多个任务同样按原下标排序等距排列，不重叠
 const dense = [
   timelineNode({ id: 'd1', created: DAY_BASE }),
-  timelineNode({ id: 'd2', created: DAY_BASE + 1 * MIN }),
-  timelineNode({ id: 'd3', created: DAY_BASE + 2 * MIN }),
-  timelineNode({ id: 'd4', created: DAY_BASE + 3 * MIN })
+  timelineNode({ id: 'd2', created: DAY_BASE }),
+  timelineNode({ id: 'd3', created: DAY_BASE }),
+  timelineNode({ id: 'd4', created: DAY_BASE })
 ]
 const denseView = buildTaskTimeline(dense, { now: DAY_BASE + 10 * MIN })
-const laneKeys = denseView.items.map((it) => `${it.side}-${it.lane}`)
-assert(new Set(laneKeys).size === 4, '紧密任务自动分配到上下两层共 4 条轨道，不重叠')
-assert(denseView.items.filter((it) => it.side === 'up').length === 2
-  && denseView.items.filter((it) => it.side === 'down').length === 2,
-  '上下两侧节点数量均衡（优先交替占层）')
+assert(new Set(denseView.items.map((it) => it.x)).size === 4
+  && denseView.items.map((it) => it.seq).join(',') === '0,1,2,3',
+  '同一派发时刻的任务按原下标依次排开且坐标互不相同')
+assert(denseView.items.every((it) => it.timeLabel === '14:00'), '同一时刻任务时间标签一致')
 
 // 默认选中：失败 > 运行中 > 等待中 > 已完成；同状态取创建时间最近
 const defaultPick = buildTaskTimeline([
@@ -248,32 +260,28 @@ const defaultRun = buildTaskTimeline([
 ], { now: DAY_BASE + 20 * MIN })
 assert(defaultRun.defaultIndex === 1, '无失败任务时默认选中运行中任务')
 
-// 现在已经远离任务时间范围时隐藏现在标记；长时间跨度按小时刻度展开并横向滚动
-const farNow = buildTaskTimeline([timelineNode({ created: DAY_BASE, updated: DAY_BASE + 5 * MIN })], { now: DAY_BASE + 3 * HOUR })
-assert(farNow.nowMarker === null && farNow.endHour === DAY_BASE + HOUR, '现在超出末次活动 1 小时后不显示现在标记')
-const longSpan = []
-for (let i = 0; i < 10; i += 1) {
-  longSpan.push(timelineNode({ id: 'l' + i, created: DAY_BASE + i * HOUR + 5 * MIN, updated: DAY_BASE + i * HOUR + 10 * MIN }))
-}
-const longView = buildTaskTimeline(longSpan, { now: DAY_BASE + 9 * HOUR + 20 * MIN })
-assert(longView.ticks.length === 11 && longView.trackWidth > 720, '跨 10 小时任务生成 11 个整点刻度并超出保底宽度')
-assert(longView.items.length === 10 && longView.items.every((it) => Number.isFinite(it.x)), '长跨度任务坐标均为有限数值')
-
-// 跨天刻度标签带月-日；非法参数兜底
-const crossTick = buildTaskTimeline([
-  timelineNode({ created: new Date(2026, 11, 21, 23, 30, 0).getTime(), updated: new Date(2026, 11, 22, 0, 10, 0).getTime() })
+// 跨天任务时间标签带月-日；非法参数兜底
+const crossDay = buildTaskTimeline([
+  timelineNode({ created: new Date(2026, 11, 21, 23, 30, 0).getTime(), updated: new Date(2026, 11, 22, 0, 10, 0).getTime() }),
+  timelineNode({ created: new Date(2026, 11, 22, 0, 10, 0).getTime(), updated: new Date(2026, 11, 22, 0, 20, 0).getTime() })
 ], { now: new Date(2026, 11, 22, 0, 20, 0).getTime() })
-assert(crossTick.ticks[0].label === '12-21 23:00' && crossTick.ticks[1].label === '00:00',
-  '跨天刻度：起始日带月-日，当日小时仅 HH:00')
-const badTimeline = buildTaskTimeline([timelineNode({})], { now: NaN, pxPerHour: 'x' })
-assert(badTimeline.items.length === 1 && badTimeline.pxPerHour === TIMELINE_PX_PER_HOUR
-  && badTimeline.trackWidth >= 720, '非法 now / pxPerHour 回退默认值不崩溃')
+assert(crossDay.items[0].timeLabel === '12-21 23:30' && crossDay.items[1].timeLabel === '00:10',
+  '跨天任务时间标签：非当日带月-日，当日仅 HH:mm')
+const badTimeline = buildTaskTimeline([timelineNode({})], { now: NaN, slotWidth: 'x' })
+assert(badTimeline.items.length === 1 && badTimeline.slotWidth === TIMELINE_SLOT_WIDTH,
+  '非法 now / slotWidth 回退默认值不崩溃')
+const wideSlot = buildTaskTimeline([timelineNode({}), timelineNode({})], { now: DAY_BASE, slotWidth: 260 })
+assert(wideSlot.slotWidth === 260 && wideSlot.items[0].x === 36 && wideSlot.items[1].x === 36 + 260,
+  '自定义槽位间距按入参计算相邻任务坐标')
 
-// 全部缺失时间：仅按当前小时出一组刻度，不显示现在标记
-const allUntimed = buildTaskTimeline([timelineNode({ created: null, updated: null })], { now: DAY_BASE + 10 * MIN })
-assert(allUntimed.items.length === 1 && allUntimed.ticks.length === 2
-  && allUntimed.nowMarker === null && allUntimed.items[0].timeLabel === '未记录时间',
-  '全部缺失时间时仅按当前小时生成刻度且不显示现在标记')
+// 全部缺失时间：按原下标等距排列，标签均为未记录时间
+const allUntimed = buildTaskTimeline([
+  timelineNode({ created: null, updated: null }),
+  timelineNode({ created: null, updated: null })
+], { now: DAY_BASE + 10 * MIN })
+assert(allUntimed.items.length === 2 && allUntimed.items[0].x === 36 && allUntimed.items[1].x === 240
+  && allUntimed.items.every((it) => it.timeLabel === '未记录时间'),
+  '全部缺失时间时按原下标等距排列并标记未记录时间')
 
 // 失败原因文案
 assert(taskFailureReason({ status: 'completed' }) === '' && taskFailureReason({ status: 'running' }) === '',
