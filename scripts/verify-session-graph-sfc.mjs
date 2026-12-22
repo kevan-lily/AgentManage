@@ -218,8 +218,13 @@ assert(
 )
 assert(
   /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl)
-    && /按派发时间排列到时间站点上/.test(canvas.tpl),
-  '无子会话显示空态提示（按派发时间排列到时间站点）'
+    && /按派发时间所在小时排列到时间站点上/.test(canvas.tpl),
+  '无子会话显示空态提示（按派发时间所在小时排列到时间站点）'
+)
+assert(
+  /派发时间站点（按小时）/.test(canvas.tpl) && /点击站点查看该小时明细/.test(canvas.tpl)
+    && /按子会话派发时间所在自然小时分站/.test(canvas.src),
+  '时间站点标题与注释注明按小时分站（2026-12-22 用户要求）'
 )
 assert(
   /class="sg-stations-track"/.test(canvas.tpl) && /role="tablist"/.test(canvas.tpl)
@@ -598,8 +603,25 @@ assert(
 )
 assert(
   /class="sg-task-chips"/.test(page.tpl) && /class="sg-task-chip"/.test(page.tpl)
-    && /v-for="t in taskOptions"[\s\S]{0,520}@click="onPickTask\(t\.id\)"/.test(page.tpl),
+    && /v-for="t in visibleTaskOptions"[\s\S]{0,520}@click="onPickTask\(t\.id\)"/.test(page.tpl),
   '候选取任务渲染为可直接点击的按钮胶囊，点击走 onPickTask'
+)
+assert(
+  /const TASK_VISIBLE_LIMIT = 10/.test(page.src)
+    && /const visibleTaskOptions = computed\([\s\S]{0,420}list\.slice\(0, TASK_VISIBLE_LIMIT\)/.test(page.src)
+    && /function toggleTaskMore\(\)/.test(page.src)
+    && /taskExpanded\.value = !taskExpanded\.value/.test(page.src),
+  '任务默认只展示最近更新的 10 条，其余通过 visibleTaskOptions 折叠并支持 toggleTaskMore 切换'
+)
+assert(
+  /v-if="taskOptions\.length > TASK_VISIBLE_LIMIT"[\s\S]{0,520}@click="toggleTaskMore"[\s\S]{0,200}点击更多/.test(page.tpl)
+    && /taskExpanded \? '收起'/.test(page.tpl) && /:aria-expanded="taskExpanded"/.test(page.tpl),
+  '超过 10 条时展示「点击更多」按钮（展开后显示收起，带 aria-expanded）'
+)
+assert(
+  /function resetState\(\)[\s\S]{0,1600}taskExpanded\.value = false/.test(page.src)
+    && /\.sg-task-more\s*\{/.test(page.src),
+  '切换会话时重置展开状态，点击更多按钮样式已补齐'
 )
 assert(
   /'is-active': t\.id === selectedTaskId/.test(page.tpl) && /:aria-pressed="t\.id === selectedTaskId"/.test(page.tpl),

@@ -12,7 +12,7 @@ import {
   formatDuration,
   parseDiffPatch,
   buildTimeStations,
-  MAX_TIME_STATIONS,
+  STATION_BUCKET_MS,
   formatListTime,
   roleKeyOfAgent,
   roleFxOfAgent,
@@ -166,6 +166,7 @@ assert(parseDiffPatch(null).lines.length === 0 && parseDiffPatch(undefined).line
 
 const DAY_BASE = new Date(2026, 11, 21, 14, 0, 0).getTime()
 const MIN = 60 * 1000
+const HOUR = 60 * MIN
 
 const stationNode = (over = {}) => ({
   id: 'x', title: '任务', status: 'completed', roleKey: 'frontend', roleLabel: '前端工程师', color: '#409EFF',
@@ -173,29 +174,29 @@ const stationNode = (over = {}) => ({
   ...over
 })
 
-assert(MAX_TIME_STATIONS === 8, '时间站点数量上限常量固定为 8')
+assert(STATION_BUCKET_MS === 3600000, '时间站点桶宽常量固定为 1 小时')
 
 const stEmpty = buildTimeStations([], { now: DAY_BASE })
-assert(stEmpty.stations.length === 0 && stEmpty.bucketMs === 60000 && stEmpty.defaultKey === ''
-  && stEmpty.maxStations === MAX_TIME_STATIONS, '空子会话返回空站点、默认桶宽、空默认 key 与上限 8')
+assert(stEmpty.stations.length === 0 && stEmpty.bucketMs === STATION_BUCKET_MS && stEmpty.defaultKey === '',
+  '空子会话返回空站点、默认桶宽 1 小时与空默认 key')
 assert(buildTimeStations(null).stations.length === 0 && buildTimeStations('x').stations.length === 0
-  && buildTimeStations(undefined).maxStations === MAX_TIME_STATIONS, '非法 children 按空集合处理不崩')
+  && buildTimeStations(undefined).bucketMs === STATION_BUCKET_MS, '非法 children 按空集合处理不崩')
 assert(buildTimeStations([null, 'x', 1]).stations.length === 0, '数组内非对象元素被跳过')
 
-// 同一时间桶聚合、未知时间站点排最前、站点内排序与四态分布
+// 同一小时聚合、未知时间站点排最前、站点内排序与四态分布
 const stationInput = [
   stationNode({ id: 'a1', status: 'completed', created: DAY_BASE, updated: DAY_BASE + 1 * MIN }),
   stationNode({ id: 'a2', status: 'failed', created: DAY_BASE, updated: DAY_BASE + 8 * MIN }),
   stationNode({ id: 'a3', status: 'running', created: DAY_BASE, updated: DAY_BASE + 12 * MIN }),
   stationNode({ id: 'a4', status: 'waiting', created: DAY_BASE, updated: DAY_BASE + 9 * MIN }),
-  stationNode({ id: 'a5', status: 'weird', created: DAY_BASE, updated: DAY_BASE + 10 * MIN }),
+  stationNode({ id: 'a5', status: 'weird', created: DAY_BASE + 59 * MIN, updated: DAY_BASE + 10 * MIN }),
   stationNode({ id: 'a6', status: 'completed', created: null, updated: null })
 ]
 const stationBefore = JSON.stringify(stationInput)
 const stationView = buildTimeStations(stationInput, { now: DAY_BASE + 30 * MIN })
 assert(JSON.stringify(stationInput) === stationBefore, 'buildTimeStations 不修改入参数组')
 assert(stationView.stations.length === 2 && stationView.stations[0].key === 'unknown'
-  && stationView.stations[1].key === 't-' + DAY_BASE, '未知时间站点排最前，时间桶站点按时间升序输出')
+  && stationView.stations[1].key === 't-' + DAY_BASE, '未知时间站点排最前，小时站点按时间升序输出')
 const unknownStation = stationView.stations[0]
 const timedStation = stationView.stations[1]
 assert(unknownStation.start === null && unknownStation.end === null
@@ -203,13 +204,14 @@ assert(unknownStation.start === null && unknownStation.end === null
   '未记录时间站点起止为 null，标签与范围文案为「未记录时间」')
 assert(timedStation.count === 5 && timedStation.distribution.completed === 1
   && timedStation.distribution.failed === 1 && timedStation.distribution.running === 1
-  && timedStation.distribution.waiting === 2, '时间桶聚合 5 条且四态分布正确（非法状态按 waiting 兜底）')
+  && timedStation.distribution.waiting === 2, '同一小时聚合 5 条且四态分布正确（非法状态按 waiting 兜底）')
+assert(timedStation.start === DAY_BASE && timedStation.end === DAY_BASE + HOUR, '小时站点起止跨度为整点起 1 小时')
 assert(timedStation.status === 'failed', '站点最需关注状态优先取失败')
 assert(timedStation.items.map((it) => it.index).join(',') === '1,2,4,3,0',
   '站点内明细按失败→运行中→等待中→已完成排序，同状态最近活动优先，缺失时间排后')
 assert(timedStation.items.every((it) => 'index' in it && 'node' in it && 'status' in it && 'activityAt' in it),
   '站点明细字段为 index/node/status/activityAt')
-assert(timedStation.label === '14:00' && timedStation.rangeLabel === '14:00–14:01', '同日站点标签 HH:mm，范围标签 HH:mm–HH:mm')
+assert(timedStation.label === '14:00' && timedStation.rangeLabel === '14:00–15:00', '同日小时站点标签 14:00，范围标签 14:00–15:00')
 assert(stationView.defaultKey === 't-' + DAY_BASE, '默认选中最后一个站点')
 assert(stationView.stations.every((st, i) => st.index === i), '站点 index 按输出顺序 0 起编号')
 
@@ -220,35 +222,49 @@ assert(stOf([stationNode({ status: 'completed' }), stationNode({ status: 'waitin
 assert(stOf([stationNode({ status: 'waiting' }), stationNode({ status: 'running' })]) === 'running', '含运行中（无失败）站点状态为 running')
 assert(stOf([stationNode({ status: 'running' }), stationNode({ status: 'failed' })]) === 'failed', '含失败时站点状态为 failed')
 
-// 时间桶合并与上限：跨 30 分钟 30 条、上限 4 时合并为不超过 4 个站点且桶宽大于 1 分钟
-const spread = []
-for (let i = 0; i < 30; i += 1) {
-  spread.push(stationNode({ id: 'sp' + i, created: DAY_BASE + i * MIN, updated: DAY_BASE + i * MIN }))
+// 按小时分站（2026-12-22 用户要求）：不同小时各自成站，站点数不设上限，不合并
+const hourSpread = []
+for (let i = 0; i < 25; i += 1) {
+  hourSpread.push(stationNode({ id: 'hs' + i, created: DAY_BASE + i * HOUR + 20 * MIN, updated: DAY_BASE + i * HOUR + 20 * MIN }))
 }
-const capped = buildTimeStations(spread, { now: DAY_BASE + 30 * MIN, maxStations: 4 })
-assert(capped.maxStations === 4 && capped.stations.length <= 4 && capped.bucketMs > MIN,
-  '站点超过 maxStations 时按分钟向上合并时间桶，站点数不超过上限')
-assert(capped.stations.reduce((sum, st) => sum + st.count, 0) === 30, '合并后子会话总数不丢')
-assert(capped.stations.every((st) => st.end - st.start === capped.bucketMs), '每个站点起止跨度等于桶宽')
-assert(capped.stations.every((st, i, arr) => i === 0 || st.start > arr[i - 1].start), '站点按开始时间严格升序')
-assert(capped.defaultKey === capped.stations[capped.stations.length - 1].key, '默认站点为最后一个时间站点')
+const hoursNow = new Date(2026, 11, 21, 23, 59, 0).getTime()
+const hoursView = buildTimeStations(hourSpread, { now: hoursNow })
+assert(hoursView.stations.length === 25, '跨 25 个小时生成 25 个时间站点（不再有 8 个上限）')
+assert(hoursView.bucketMs === HOUR && hoursView.stations.every((st) => st.end - st.start === HOUR),
+  '每个站点起止跨度固定为 1 小时')
+assert(hoursView.stations.every((st, i, arr) => i === 0 || st.start > arr[i - 1].start), '小时站点按开始时间严格升序')
+assert(hoursView.stations.reduce((sum, st) => sum + st.count, 0) === 25, '分站后子会话总数不丢')
+assert(hoursView.stations[0].label === '14:00' && hoursView.stations[1].label === '15:00', '小时站点标签取整点 HH:00')
+assert(hoursView.stations[24].rangeLabel === '12-22 14:00–15:00', '跨天小时站点标签带月-日')
+assert(hoursView.defaultKey === hoursView.stations[hoursView.stations.length - 1].key, '默认站点为最后一个小时站点')
 
-// 上限参数解析：小数向下取整、小于 1 或非有限数值回退默认 8
-const oneStation = buildTimeStations(spread, { maxStations: 1.9 })
-assert(oneStation.maxStations === 1 && oneStation.stations.length <= 1, 'maxStations 小数向下取整且站点数受约束')
-assert(buildTimeStations(spread, { maxStations: 0 }).maxStations === MAX_TIME_STATIONS
-  && buildTimeStations(spread, { maxStations: -3 }).maxStations === MAX_TIME_STATIONS
-  && buildTimeStations(spread, { maxStations: NaN }).maxStations === MAX_TIME_STATIONS
-  && buildTimeStations(spread, { maxStations: Infinity }).maxStations === MAX_TIME_STATIONS,
-  '非法 maxStations 回退默认 8')
-const badOpts = buildTimeStations(spread, { now: NaN, maxStations: 'x' })
-assert(badOpts.stations.length > 0 && badOpts.maxStations === MAX_TIME_STATIONS, '非法 now/maxStations 不崩溃')
+// 整点边界：14:59 属 14 点站，15:00 属 15 点站
+const edgeBoundary = buildTimeStations([
+  stationNode({ id: 'b1', created: new Date(2026, 11, 21, 14, 59, 59).getTime(), updated: DAY_BASE }),
+  stationNode({ id: 'b2', created: new Date(2026, 11, 21, 15, 0, 0).getTime(), updated: DAY_BASE })
+], { now: DAY_BASE })
+assert(edgeBoundary.stations.length === 2 && edgeBoundary.stations[0].label === '14:00'
+  && edgeBoundary.stations[1].label === '15:00', '整点边界按自然小时切分（14:59 归 14 点站，15:00 归 15 点站）')
+assert(edgeBoundary.stations[0].items[0].node.id === 'b1' && edgeBoundary.stations[1].items[0].node.id === 'b2',
+  '边界子会话落入正确小时站点')
+
+// 同日多个小时站点聚合与非法 now 容错
+const sameDayHours = buildTimeStations([
+  stationNode({ id: 'c1', created: new Date(2026, 11, 21, 9, 5, 0).getTime(), updated: DAY_BASE }),
+  stationNode({ id: 'c2', created: new Date(2026, 11, 21, 9, 55, 0).getTime(), updated: DAY_BASE }),
+  stationNode({ id: 'c3', created: new Date(2026, 11, 21, 11, 10, 0).getTime(), updated: DAY_BASE })
+], { now: DAY_BASE })
+assert(sameDayHours.stations.length === 2 && sameDayHours.stations[0].count === 2
+  && sameDayHours.stations[0].label === '09:00' && sameDayHours.stations[1].label === '11:00',
+  '同一小时多条聚合、空小时不生成站点')
+const badNow = buildTimeStations(hourSpread, { now: NaN })
+assert(badNow.stations.length === 25 && badNow.bucketMs === HOUR, '非法 now 不崩溃且仍按小时分站')
 
 // 全部缺失时间时只有未记录时间站点
 const onlyUnknown = buildTimeStations([stationNode({ id: 'u1', created: null, updated: null })], { now: DAY_BASE })
 assert(onlyUnknown.stations.length === 1 && onlyUnknown.stations[0].key === 'unknown'
-  && onlyUnknown.bucketMs === 60000 && onlyUnknown.defaultKey === 'unknown',
-  '全部时间缺失时仅生成未记录时间站点，桶宽保持 60000')
+  && onlyUnknown.bucketMs === HOUR && onlyUnknown.defaultKey === 'unknown',
+  '全部时间缺失时仅生成未记录时间站点，桶宽保持 1 小时')
 
 // 列表时间格式化
 assert(formatListTime(DAY_BASE + 12 * MIN, DAY_BASE + 30 * MIN) === '14:12', '同自然日格式化为 HH:mm')
@@ -257,8 +273,8 @@ const prevLate = new Date(2026, 11, 21, 23, 50, 0).getTime()
 assert(formatListTime(prevLate, nextDay) === '12-21 23:50', '跨自然日格式化为 MM-DD HH:mm')
 assert(formatListTime(NaN) === '' && formatListTime(null, nextDay) === '', '非法时间返回空串')
 const crossStation = buildTimeStations([stationNode({ created: prevLate, updated: prevLate })], { now: nextDay })
-assert(crossStation.stations[0].label === '12-21 23:50'
-  && crossStation.stations[0].rangeLabel === '12-21 23:50–12-21 23:51', '跨天站点标签与范围均带月-日')
+assert(crossStation.stations[0].label === '12-21 23:00'
+  && crossStation.stations[0].rangeLabel === '12-21 23:00–12-22 00:00', '跨天小时站点标签与范围均带月-日')
 
 // ===== 用例 8：岗位映射 =====
 
@@ -316,7 +332,6 @@ assert(JSON.stringify(filterSessions.map((s) => s && s.id)) === JSON.stringify([
 
 const dayNoon = new Date(2026, 11, 21, 12, 0, 0).getTime()
 const dayStart = new Date(2026, 11, 21, 0, 0, 0).getTime()
-const HOUR = 3600_000
 const DAY = 24 * HOUR
 const todayRun = { id: 'cto-t3', title: '今日运行中', agent: 'lizhengkai_skill', time: { created: dayStart + 3 * HOUR, updated: dayStart + 4 * HOUR } }
 const todayFail = { id: 'cto-t2', title: '今日失败任务', agent: 'lizhengkai_skill', outcome: 'failed', time: { created: dayStart + HOUR, updated: dayStart + 2 * HOUR } }

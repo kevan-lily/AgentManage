@@ -445,8 +445,8 @@ export function parseDiffPatch(patch, maxLines = 600) {
   return { lines, truncated, additions, deletions }
 }
 
-// 时间站点数量上限默认值：超出时按分钟向上合并时间桶
-export const MAX_TIME_STATIONS = 8
+// 时间站点桶宽：按自然小时作为节点（毫秒）
+export const STATION_BUCKET_MS = 60 * 60 * 1000
 
 // 子会话行排序优先级：失败→运行中→等待中→已完成
 const STATUS_SORT_PRIORITY = { failed: 0, running: 1, waiting: 2, completed: 3 }
@@ -500,25 +500,42 @@ function statusOfDistribution(distribution) {
   return 'completed'
 }
 
+// 站点范围结束时间：与开始同一自然日只显示 HH:mm，跨自然日带 MM-DD
+function formatRangeEnd(start, end) {
+  const s = new Date(start)
+  const e = new Date(end)
+  const pad = (n) => String(n).padStart(2, '0')
+  const hm = `${pad(e.getHours())}:${pad(e.getMinutes())}`
+  const sameDay = s.getFullYear() === e.getFullYear()
+    && s.getMonth() === e.getMonth()
+    && s.getDate() === e.getDate()
+  return sameDay ? hm : `${pad(e.getMonth() + 1)}-${pad(e.getDate())} ${hm}`
+}
+
+// 时间戳所在本地自然小时的起点毫秒值（时间站点按小时切分）
+function startOfLocalHour(ts) {
+  const d = new Date(ts)
+  d.setMinutes(0, 0, 0)
+  return d.getTime()
+}
+
 /**
- * 横向时间站点数据（方案 K，2026-12-22 用户确认）：
- * 按子会话 created 分桶为最多 maxStations 个时间站点（未记录时间站点排最前），
+ * 横向时间站点数据（方案 K，2026-12-22 用户确认；2026-12-22 追加：时间线按小时作为节点）：
+ * 按子会话 created 所在自然小时分桶（每个小时一个站点，未记录时间站点排最前），
  * 每个站点输出最需关注状态、四态分布与已排序的明细；默认选中最后一个站点。
  * 不修改入参数组。
  * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
- * @param {{ now?: number, maxStations?: number }} opts
- * @returns {{ stations: Array, bucketMs: number, maxStations: number, defaultKey: string }}
+ * @param {{ now?: number }} opts
+ * @returns {{ stations: Array, bucketMs: number, defaultKey: string }}
  */
 export function buildTimeStations(children, opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const now = isFiniteNumber(o.now) ? o.now : Date.now()
-  const parsedMax = isFiniteNumber(o.maxStations) ? Math.floor(o.maxStations) : 0
-  const maxStations = parsedMax >= 1 ? parsedMax : MAX_TIME_STATIONS
   const list = Array.isArray(children)
     ? children.map((node, index) => ({ node, index })).filter((it) => it.node && typeof it.node === 'object')
     : []
   if (list.length === 0) {
-    return { stations: [], bucketMs: 60000, maxStations, defaultKey: '' }
+    return { stations: [], bucketMs: STATION_BUCKET_MS, defaultKey: '' }
   }
 
   const entries = list.map(({ node, index }) => ({
@@ -531,24 +548,12 @@ export function buildTimeStations(children, opts = {}) {
   const timed = entries.filter((e) => e.created !== null)
   const untimed = entries.filter((e) => e.created === null)
 
-  let bucketMs = 60000
-  let earliest = 0
+  // 按本地自然小时分桶，桶 key 为小时起点时间戳
   const bucketMap = new Map()
-  if (timed.length > 0) {
-    let latest = -Infinity
-    earliest = Infinity
-    for (const e of timed) {
-      if (e.created < earliest) earliest = e.created
-      if (e.created > latest) latest = e.created
-    }
-    const range = latest - earliest
-    bucketMs = Math.max(60000, Math.ceil((range + 1) / (maxStations * 60000)) * 60000)
-    while (Math.floor(range / bucketMs) + 1 > maxStations) bucketMs += 60000
-    for (const e of timed) {
-      const bi = Math.floor((e.created - earliest) / bucketMs)
-      if (!bucketMap.has(bi)) bucketMap.set(bi, [])
-      bucketMap.get(bi).push(e)
-    }
+  for (const e of timed) {
+    const hourStart = startOfLocalHour(e.created)
+    if (!bucketMap.has(hourStart)) bucketMap.set(hourStart, [])
+    bucketMap.get(hourStart).push(e)
   }
 
   const stations = []
@@ -559,7 +564,7 @@ export function buildTimeStations(children, opts = {}) {
     const label = start === null ? '未记录时间' : formatListTime(start, now)
     const rangeLabel = start === null
       ? '未记录时间'
-      : `${formatListTime(start, now)}–${formatListTime(end, now)}`
+      : `${formatListTime(start, now)}–${formatRangeEnd(start, end)}`
     stations.push({
       key,
       index: stations.length,
@@ -574,20 +579,18 @@ export function buildTimeStations(children, opts = {}) {
     })
   }
 
-  // 未记录时间站点排最前
+  // 未记录时间站点排最前；其余按本地自然小时升序
   if (untimed.length > 0) {
     pushStation('unknown', null, null, untimed)
   }
-  const bucketIndexes = Array.from(bucketMap.keys()).sort((a, b) => a - b)
-  for (const bi of bucketIndexes) {
-    const start = earliest + bi * bucketMs
-    pushStation(`t-${start}`, start, start + bucketMs, bucketMap.get(bi))
+  const hourStarts = Array.from(bucketMap.keys()).sort((a, b) => a - b)
+  for (const start of hourStarts) {
+    pushStation(`t-${start}`, start, start + STATION_BUCKET_MS, bucketMap.get(start))
   }
 
   return {
     stations,
-    bucketMs,
-    maxStations,
+    bucketMs: STATION_BUCKET_MS,
     defaultKey: stations.length > 0 ? stations[stations.length - 1].key : ''
   }
 }

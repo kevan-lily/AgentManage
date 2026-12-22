@@ -14,7 +14,7 @@
     （2026-12-22 用户要求：与首页卡片会话抽屉保持一致，支持消息流、自动刷新、续聊输入与可点选项）；
     点文件 chip 弹出 FileDiffDialog
   - 筛选：图谱头顶胶囊按钮直接点击切换首席技术官全部任务（2026-12-22 用户要求：时间线看的是这个任务的所有时间轨迹，
-    不只是今日任务；不用下拉，不区分是否运行，按最后运行时间倒序）
+    不只是今日任务；不用下拉，不区分是否运行，按最后运行时间倒序；默认展示最近更新的 10 条，其余点击「点击更多」展开）
   - 边界：无 sessionId 自动定位默认任务（今日任务优先），无结果显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
 -->
 <template>
@@ -150,7 +150,7 @@
         </div>
         <div v-if="taskOptions.length > 0" class="sg-task-chips" role="group" aria-label="首席技术官全部任务">
           <button
-            v-for="t in taskOptions"
+            v-for="t in visibleTaskOptions"
             :key="t.id"
             type="button"
             class="sg-task-chip"
@@ -163,6 +163,14 @@
             <span class="sg-task-chip-title">{{ t.title }}</span>
             <span class="sg-task-chip-meta">{{ t.metaText }}</span>
           </button>
+          <button
+            v-if="taskOptions.length > TASK_VISIBLE_LIMIT"
+            type="button"
+            class="sg-task-more"
+            :aria-expanded="taskExpanded"
+            :title="taskExpanded ? '收起任务列表' : '展开其余 ' + (taskOptions.length - TASK_VISIBLE_LIMIT) + ' 条任务'"
+            @click="toggleTaskMore"
+          >{{ taskExpanded ? '收起' : '点击更多（还有 ' + (taskOptions.length - TASK_VISIBLE_LIMIT) + ' 条）' }}</button>
         </div>
         <span v-else class="sg-task-filter-hint">暂无首席技术官任务</span>
       </div>
@@ -231,6 +239,8 @@ const SESSION_LIMIT = 500
 const DIFF_CONCURRENCY = 6
 // 首席技术官岗位主色（筛选条圆点）
 const CTO_COLOR = ROLE_COLORS.cto
+// 任务胶囊默认展示条数：最近更新的 10 条，其余需点击「点击更多」展开（2026-12-22 用户要求）
+const TASK_VISIBLE_LIMIT = 10
 
 // 当前会话标识：query.sessionId（非字符串按缺失处理）
 const sessionId = computed(() => {
@@ -263,6 +273,8 @@ const diffVisible = ref(false)
 const diffFile = ref(null)
 // 首席技术官会话抽屉开关（2026-12-22 用户要求：复用工作台续聊抽屉）
 const ctoChatVisible = ref(false)
+// 任务胶囊是否展开全部（默认只展示最近更新的 10 条）
+const taskExpanded = ref(false)
 
 // 请求序号守卫：切会话或新请求发出后，旧响应丢弃
 let reqSeq = 0
@@ -328,6 +340,23 @@ const taskOptions = computed(() => {
   }
   return options
 })
+
+// 默认只展示最近更新的 10 条任务胶囊，其余点击「点击更多」展开（2026-12-22 用户要求）
+// 当前查看的任务不在前 10 条时，保留它并替换最后一条，保证选中项始终可见
+const visibleTaskOptions = computed(() => {
+  const list = taskOptions.value
+  if (taskExpanded.value || list.length <= TASK_VISIBLE_LIMIT) return list
+  const head = list.slice(0, TASK_VISIBLE_LIMIT)
+  const sid = selectedTaskId.value
+  if (!sid || head.some((o) => o.id === sid)) return head
+  const active = list.find((o) => o.id === sid)
+  return active ? head.slice(0, TASK_VISIBLE_LIMIT - 1).concat(active) : head
+})
+
+// 切换任务胶囊展开 / 收起
+function toggleTaskMore() {
+  taskExpanded.value = !taskExpanded.value
+}
 
 // 最后运行时间展示（MM-DD HH:mm）
 function formatTaskTime(ts) {
@@ -583,6 +612,7 @@ function resetState() {
   diffVisible.value = false
   diffFile.value = null
   ctoChatVisible.value = false
+  taskExpanded.value = false
 }
 
 function openNode(node) {
@@ -893,6 +923,27 @@ onBeforeUnmount(() => {
   color: #7c5c08;
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(184, 134, 11, 0.18);
+}
+.sg-task-more {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px dashed #d1c090;
+  border-radius: 999px;
+  background: #fffdf7;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.sg-task-more:hover,
+.sg-task-more:focus-visible {
+  border-color: #b8860b;
+  background: #fdf6e3;
+  color: #7c5c08;
 }
 .sg-task-chip-dot {
   flex-shrink: 0;

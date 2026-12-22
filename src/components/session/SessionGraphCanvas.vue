@@ -1,7 +1,7 @@
 <!--
   SessionGraphCanvas：会话关系图画布（方案 K 横向时间站点 + 下方明细面板，2026-12-22 用户确认）
   - 根会话行：SessionGraphNode 根节点 + 子会话完成进度分段条
-  - 时间站点轨道：按子会话派发时间聚合为最多 8 个时间站点，圆点颜色表示该时刻最需关注状态，
+  - 时间站点轨道：按子会话派发时间所在自然小时分站（每小时一个站点，2026-12-22 用户要求），圆点颜色表示该小时最需关注状态，
     站点下方展示时间标签与数量，末端固定「现在」标记；点击站点切换下方明细
   - 下方明细面板：显示选中站点的范围、数量、四态分布、上一站/下一站按钮与明细卡片网格；
     明细卡按失败→运行中→等待中→已完成排序，点击透传 open-node
@@ -43,14 +43,14 @@
       <!-- 无子会话空态提示 -->
       <div v-if="children.length === 0" class="sg-empty-hint">
         <div class="sg-empty-title">当前会话暂未派发子会话</div>
-        <div class="sg-empty-desc">首席技术官派发任务后，子会话会按派发时间排列到时间站点上</div>
+        <div class="sg-empty-desc">首席技术官派发任务后，子会话会按派发时间所在小时排列到时间站点上</div>
       </div>
 
       <template v-else>
         <!-- 时间站点标题 -->
         <div class="sg-stations-hd">
-          <span class="sg-stations-title">派发时间站点</span>
-          <span class="sg-stations-sub">{{ view.stations.length }} 个时间站点 · {{ stats.total }} 个子会话 · 点击站点查看该时刻明细</span>
+          <span class="sg-stations-title">派发时间站点（按小时）</span>
+          <span class="sg-stations-sub">{{ view.stations.length }} 个时间站点 · {{ stats.total }} 个子会话 · 点击站点查看该小时明细</span>
         </div>
 
         <!-- 横向时间站点轨道 -->

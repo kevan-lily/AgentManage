@@ -82,3 +82,11 @@
 - `node scripts/verify-session-graph-sfc.mjs` 全部 PASS：画布与页面编译零错误；时间站点轨道、站点圆点状态与选中态、现在标记、上下站切换、明细卡片与事件透传、状态筛选置灰、空态、图例文案、首席技术官会话按钮断言通过；移除方案 D 岗位折叠清单断言。
 - `node scripts/verify-session-conversation-sfc.mjs` 全部 PASS（无回归）。
 - `npm run build` 通过；5173 端口 `/session-graph` 页面与画布模块返回 200。
+
+## 追加变更（v1.1，2026-12-22 用户要求）
+
+- 时间站点改为按子会话 `created` 所在的本地自然小时分站：每小时一个站点，桶宽固定 `STATION_BUCKET_MS = 3600000`，不再有 8 个站点上限，也不再按分钟合并；未记录时间站点仍排最前。
+- 站点标签：同日 `HH:00`，跨日 `MM-DD HH:00`；范围标签结束时间跨自然日时带 `MM-DD`。
+- 任务胶囊默认只展示最近更新的 10 条（`TASK_VISIBLE_LIMIT = 10`），超过时在末尾渲染「点击更多（还有 N 条）」按钮，点击展开全部并可「收起」；当前查看任务不在前 10 条时替换末位保证选中可见；切换会话时收起。
+- 接口规格无变化：仍为 OpenCode 只读接口 `session.list`、`session.get`、`session.active`、`session.diff` 与 `session.prompt`，不新增后端接口、不落库。
+- 校验脚本同步：`verify-session-graph.mjs` 覆盖 1 小时桶宽、整点边界、25 小时 25 站、跨天标签；`verify-session-graph-sfc.mjs` 覆盖默认 10 条折叠与「点击更多」按钮契约。

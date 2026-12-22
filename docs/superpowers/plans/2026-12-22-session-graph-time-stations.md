@@ -30,3 +30,10 @@
 6. 工作记录与提交
    - 追加 2026-12-22 工作日记与思维片段。
    - 转交 git_admin 提交，提交后询问是否打 tag。
+
+## 追加变更（v1.1，2026-12-22）
+
+- `src/utils/sessionGraph.js`：移除 `MAX_TIME_STATIONS` 与按分钟合并逻辑；新增 `STATION_BUCKET_MS = 3600000`，按本地自然小时分桶；范围结束时间跨日带月-日。
+- `src/components/session/SessionGraphCanvas.vue`：标题改为「派发时间站点（按小时）」，空态与注释同步。
+- `src/components/session/SessionGraphPage.vue`：新增 `TASK_VISIBLE_LIMIT = 10`、`taskExpanded`、`visibleTaskOptions`、`toggleTaskMore`；默认展示 10 条，末尾渲染「点击更多（还有 N 条）」按钮。
+- 校验：`verify-session-graph.mjs`、`verify-session-graph-sfc.mjs` 同步并全部通过。
