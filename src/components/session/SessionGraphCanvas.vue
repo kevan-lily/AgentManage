@@ -11,7 +11,8 @@
   - 根会话行（首席技术官那一行）：展示根会话最新一条带正文消息（角色 + 时间 + 正文两行截断），
     随页面每 5 秒轮询与续聊发送后刷新实时更新（2026-12-22 用户要求）
   - 运行中任务气泡（2026-12-22 用户要求）：时间线上状态为运行中的任务节点旁渲染会话气泡，
-    实时展示该 agent 会话最新一条带正文消息（节点上侧气泡在上方、下侧气泡在下方）
+    实时展示该 agent 会话最新一条带正文消息（节点上侧气泡在上方、下侧气泡在下方）；
+    气泡宽度随正文长度自适应，限制最大宽度 240px、最窄 88px 与最大三行（45px）
   - 顶部四态统计筛选：不匹配状态的任务节点与圆点变淡
   - 根节点（首席技术官会话）支持点击打开详情抽屉与文件差异弹窗
   - 所有持续动画在 prefers-reduced-motion: reduce 下关闭
@@ -762,7 +763,10 @@ const selectedFiles = computed(() => {
 .sg-task-bubble {
   position: absolute;
   z-index: 3;
-  width: 176px;
+  /* 宽度随正文长度自适应：短文本收窄、长文本到上限换行（2026-12-22 用户要求：限制最大长度与宽度） */
+  width: max-content;
+  min-width: 88px;
+  max-width: 240px;
   box-sizing: border-box;
   padding: 6px 8px;
   border: 1px solid #bfdbfe;
@@ -825,6 +829,8 @@ const selectedFiles = computed(() => {
   margin: 0;
   font-size: 11.5px;
   line-height: 15px;
+  /* 最大长度：最多展示三行（3 × 15px = 45px），超出省略 */
+  max-height: 45px;
   color: #374151;
   white-space: pre-wrap;
   word-break: break-word;

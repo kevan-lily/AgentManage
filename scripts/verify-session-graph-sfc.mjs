@@ -293,11 +293,12 @@ assert(
 assert(
   /\.sg-timeline\.has-bubbles\s*\{[^}]*height: 316px/.test(canvas.src)
     && /\.sg-task-bubble\s*\{[^}]*position: absolute;[^}]*pointer-events: none;/.test(canvas.src)
+    && /\.sg-task-bubble\s*\{[^}]*width: max-content;[^}]*min-width: 88px;[^}]*max-width: 240px;/.test(canvas.src)
+    && /\.sg-bubble-text\s*\{[^}]*max-height: 45px;[^}]*-webkit-line-clamp: 3/.test(canvas.src)
     && /\.sg-task-bubble\.is-up::after\s*\{[^}]*bottom: -5px/.test(canvas.src)
     && /\.sg-task-bubble\.is-down::after\s*\{[^}]*top: -5px/.test(canvas.src)
-    && /\.sg-bubble-text\s*\{[^}]*-webkit-line-clamp: 3/.test(canvas.src)
     && /\.sg-bubble-role\.is-assistant\s*\{/.test(canvas.src),
-  '气泡样式：绝对定位不拦截点击、上下尾巴朝向节点、正文三行截断、有气泡时时间线加高 316px'
+  '气泡样式：宽度随正文自适应（最小 88px、最大 240px、最多三行 45px）、绝对定位不拦截点击、上下尾巴朝向节点、有气泡时时间线加高 316px'
 )
 assert(
   /v-if="selectedItem"/.test(canvas.tpl) && /class="sg-task-detail"/.test(canvas.tpl)
