@@ -298,7 +298,13 @@ assert(
   '画布引入 LastMessageDialog，小眼睛按钮按选中任务节点打开弹窗并透传 open-node'
 )
 assert(
-  /\.sg-last-eye\s*\{/.test(canvas.src) && /\.sg-last-eye:hover/.test(canvas.src)
+  /\.sg-last-eye\s*\{[^}]*align-self: center;[^}]*\}/.test(canvas.src)
+    && !/\.sg-last-eye\s*\{[^}]*margin-left: auto;/.test(canvas.src)
+    && /<div class="sg-detail-head">[\s\S]{0,160}class="sg-last-eye"[\s\S]{0,400}class="sg-detail-avatar"/.test(canvas.tpl),
+  '小眼睛按钮位于详情卡头部左侧（头像之前），不再靠右'
+)
+assert(
+  /\.sg-last-eye:hover/.test(canvas.src)
     && /transition: none !important/.test(canvas.src),
   '小眼睛按钮样式齐备并遵守 prefers-reduced-motion'
 )

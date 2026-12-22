@@ -100,6 +100,16 @@
         <!-- 下方任务详情卡 -->
         <section v-if="selectedItem" class="sg-task-detail" aria-label="选中任务详情">
           <div class="sg-detail-head">
+            <!-- 最后一次会话入口（2026-12-22 用户要求：放在卡片左侧，小眼睛点击弹窗查看） -->
+            <button
+              type="button"
+              class="sg-last-eye"
+              title="查看最后一次会话内容"
+              aria-label="查看最后一次会话内容"
+              @click="openLastMessage"
+            >
+              <el-icon><View /></el-icon>
+            </button>
             <span class="sg-detail-avatar">
               <AvatarIcon
                 :role-key="selectedItem.node.roleKey"
@@ -118,16 +128,6 @@
                 </span>
               </div>
             </div>
-            <!-- 最后一次会话入口（2026-12-22 用户要求：不直接展示在卡片上，小眼睛点击弹窗查看） -->
-            <button
-              type="button"
-              class="sg-last-eye"
-              title="查看最后一次会话内容"
-              aria-label="查看最后一次会话内容"
-              @click="openLastMessage"
-            >
-              <el-icon><View /></el-icon>
-            </button>
           </div>
 
           <dl class="sg-detail-grid">
@@ -714,15 +714,15 @@ const selectedFiles = computed(() => {
 .sg-detail-empty {
   color: #94a3b8;
 }
-/* 最后一次会话小眼睛按钮（2026-12-22 用户要求：不直接展示内容，点击按钮弹窗查看） */
+/* 最后一次会话小眼睛按钮（2026-12-22 用户要求：放在详情卡左侧，点击按钮弹窗查看） */
 .sg-last-eye {
   flex: none;
+  align-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
-  margin-left: auto;
   padding: 0;
   border: 1px solid #e2e8f0;
   border-radius: 50%;
