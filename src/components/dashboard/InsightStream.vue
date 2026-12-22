@@ -9,7 +9,7 @@
         </el-tag>
         <div class="header-actions">
           <!-- 视图切换：图谱（默认）/ 列表 -->
-          <el-tooltip content="知识图谱视图" placement="top">
+          <el-tooltip content="大脑关系图谱" placement="top">
             <el-button size="small" :type="viewMode === 'graph' ? 'primary' : ''" :plain="viewMode !== 'graph'" class="mode-btn" @click="viewMode = 'graph'">
               <el-icon><Connection /></el-icon>
             </el-button>
@@ -37,134 +37,117 @@
     <div v-else-if="filteredEntries.length === 0" class="empty-hint">
       {{ hasEntries ? '该标签下暂无片段' : 'AI 工作中发现的重点会自动记录在这里' }}
     </div>
-    <!-- 知识图谱视图：时间主轴 + 上下枝干（思维导图式，黑白范式：默认低对比，hover 提亮） -->
+    <!-- 大脑思考式关系图谱（2026-12-22 用户确认设计）：片段按主标签聚成脑区，中央思维中枢，语义边带流动脉冲 -->
     <div v-else-if="viewMode === 'graph'" ref="graphWrapRef" class="graph-wrap">
+      <!-- 标签 chips 行：全部 + 高频标签（默认只显示前 12，防长尾堆积），「更多」展开全量、可收起 -->
+      <div class="tag-chips">
+        <button class="chip" :class="{ active: !activeTag }" @click="clearTagFilter">全部 {{ totalCount }}</button>
+        <button
+          v-for="c in visibleTagChips"
+          :key="c.tag"
+          class="chip"
+          :class="{ active: activeTag === c.tag }"
+          @click="toggleTagFilter(c.tag)"
+        ><span class="chip-dot" :style="{ background: c.color }"></span>{{ c.tag }} {{ c.count }}</button>
+        <button
+          v-if="hiddenTagCount > 0 || showAllTags"
+          class="chip chip-toggle"
+          @click="showAllTags = !showAllTags"
+        >{{ showAllTags ? '收起 ▴' : '+' + hiddenTagCount + ' 更多 ▾' }}</button>
+      </div>
+      <!-- 顶部小字：语义边更新时间（服务未生成时整行不渲染） -->
+      <div class="semantic-stamp" v-if="semanticUpdatedAt">语义边更新于 {{ semanticUpdatedAt }}</div>
       <div class="graph-canvas" :class="{ focusing: activeId }">
-        <!-- 标签 chips 行：按使用频次倒序，默认只显示前 12（防长尾标签堆积），「更多」展开全量、可收起；点击硬过滤（只裁剪展示，不影响布局） -->
-        <div class="tag-chips">
-          <button
-            v-for="c in visibleTagChips"
-            :key="c"
-            class="chip"
-            :class="{ active: c === activeTag }"
-            @click="toggleTagFilter(c)"
-          >{{ c }}</button>
-          <button
-            v-if="hiddenTagCount > 0 || showAllTags"
-            class="chip chip-toggle"
-            @click="showAllTags = !showAllTags"
-          >{{ showAllTags ? '收起 ▴' : '+' + hiddenTagCount + ' 更多 ▾' }}</button>
-        </div>
-        <!-- 顶部小字：语义边更新时间（服务未生成时整行不渲染） -->
-        <div class="semantic-stamp" v-if="semanticUpdatedAt">语义边更新于 {{ semanticUpdatedAt }}</div>
-        <!-- 近一月窗口空态：全量有数据但窗口内无片段（时间线只看近一月，列表视图可回看全部） -->
-        <div v-if="windowedEntries.length === 0" class="empty-hint">近 30 天内暂无片段（时间线只展示近一月，列表视图可查看全部）</div>
-        <svg v-else class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet" @click="onCanvasClick">
-          <!-- 星点装饰：固定坐标按画布宽度比例横向铺展 -->
-          <g class="star-field">
-            <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" fill="#09090b" :fill-opacity="s[3] * 0.6" />
+        <!-- 近一月窗口空态：全量有数据但窗口内无片段（图谱只看近一月，列表视图可回看全部） -->
+        <div v-if="windowedEntries.length === 0" class="empty-hint graph-empty">近 30 天内暂无片段（图谱只展示近一月，列表视图可查看全部）</div>
+        <svg v-else class="brain-graph" :viewBox="`0 0 ${brainView.width} ${brainView.height}`" preserveAspectRatio="xMidYMid meet" @click="onCanvasClick">
+          <defs>
+            <filter id="brain-glow" x="-120%" y="-120%" width="340%" height="340%">
+              <feGaussianBlur stdDeviation="4" result="b" />
+              <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+            <radialGradient v-for="c in brainView.clusters" :key="'grad-' + c.key" :id="'brain-grad-' + c.index">
+              <stop offset="0%" :stop-color="c.color" stop-opacity="0.18" />
+              <stop offset="100%" :stop-color="c.color" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <!-- 星尘背景：确定性散射，按画布比例铺展 -->
+          <g class="star-field" aria-hidden="true">
+            <circle
+              v-for="(s, si) in STARS"
+              :key="si"
+              :cx="(s.x * brainView.width).toFixed(1)"
+              :cy="(s.y * brainView.height).toFixed(1)"
+              :r="s.r"
+              fill="#9fb4de"
+              :fill-opacity="s.o"
+            />
           </g>
-          <!-- 时间主轴：横向单色细线，左旧右新；刻度 HH:mm 置于轴下方（描边垫底防枝干穿字） -->
-          <line class="trunk-line" :x1="trunk.x1" :y1="trunk.y" :x2="trunk.x2" :y2="trunk.y" />
-          <!-- 跨天分隔：相邻簇跨本地日期时画淡虚线，线右上方标注后簇进入的日期（几何全部来自布局输出） -->
-          <g v-for="(s, si) in daySplits" :key="'ds' + si" class="day-split">
-            <line :x1="s.x" y1="45" :x2="s.x" y2="215" />
-            <text class="day-split-label" :x="s.x + 6" y="38">{{ s.label }}</text>
+          <!-- 脑区光晕、虚线环与标签 -->
+          <g class="brain-clusters" aria-hidden="true">
+            <template v-for="c in brainView.clusters" :key="c.key">
+              <circle :cx="c.cx" :cy="c.cy" :r="c.r" :fill="'url(#brain-grad-' + c.index + ')'" />
+              <circle class="cluster-ring" :cx="c.cx" :cy="c.cy" :r="c.r" :stroke="c.color" />
+              <text class="cluster-label" :x="c.cx - c.r + 4" :y="c.cy - c.r - 4">{{ c.label }} · {{ c.count }}</text>
+            </template>
           </g>
-          <g v-for="(t, ti) in ticks" :key="'tk' + ti" class="tick">
-            <line :x1="t.x" :y1="trunk.y - 3" :x2="t.x" :y2="trunk.y + 3" />
-            <text class="tick-label" :x="t.x" :y="trunk.y + 18" text-anchor="middle">{{ t.label }}</text>
-          </g>
-          <!-- 语义边层：虚线弧常态可见（透明度克制），悬停端点提亮并显示 reason 边签（多条错行防叠印） -->
-          <g
-            v-for="l in renderedSemanticLinks"
-            :key="l.key"
-            class="semantic-link"
-            :class="{ hot: isEdgeHot(l) }"
-          >
+          <!-- 关系边：语义光丝 / 词面细丝；悬停点亮相邻回路 -->
+          <g class="brain-edges" aria-hidden="true">
             <path
-              class="link-line"
+              v-for="l in brainView.links"
+              :key="l.key"
+              class="brain-edge"
+              :class="[l.kind, { hot: isEdgeHot(l), dim: isEdgeDim(l) }]"
               :d="l.d"
-              stroke="#09090b"
-              stroke-width="0.6"
-              stroke-dasharray="3 3"
-              :stroke-opacity="linkOpacity(l)"
-              fill="none"
+              :style="{ strokeOpacity: edgeOpacity(l) }"
             />
-            <text :x="l.mx" :y="signY(l)" text-anchor="middle" class="link-tag">{{ l.sign }}</text>
           </g>
-          <!-- 词面边层：仅悬停节点时浮现其关联边（细实线），移出即隐；不挂边签防海量签炸版面 -->
-          <line
-            v-for="l in hoveredLexicalLinks"
-            :key="'lx' + l.key"
-            class="hover-lexical"
-            :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2"
-          />
-          <!-- 节点层：主轴圆点 + 枝干 + 枝干末端内容行（标题/标签叶）；点击弹原文，悬停提亮枝干与关联边 -->
-          <g
-            v-for="(n, ni) in renderedNodes"
-            :key="n.id"
-            class="entry-node"
-            :class="{ dim: activeId && activeId !== n.id && !isRelated(n.id), rel: activeId && activeId !== n.id && isRelated(n.id), pinned: pinnedId === n.id }"
-            :style="{ animationDelay: ni * 35 + 'ms' }"
-            tabindex="0"
-            role="button"
-            :aria-label="n.titleText"
-            @click.stop="togglePin(n.id)"
-            @mouseenter="onNodeEnter(n.id)"
-            @mouseleave="onNodeLeave"
-            @focus="onNodeFocus(n.id)"
-            @blur="onNodeBlur"
-            @keydown.enter.prevent="openView(n.entry)"
-            @keydown.space.prevent="togglePin(n.id)"
-            @keydown.esc.prevent="clearPin"
-          >
-            <!-- 波纹扩散：悬停/聚焦时从圆点向外扩散两圈同心涟漪（纯装饰，pointer-events:none） -->
-            <circle class="node-ripple ripple-a" :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" />
-            <circle class="node-ripple ripple-b" :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" />
-            <!-- 主轴圆点 + 透明热区：dot 在簇内横向错开（每条成员的圆点独立可见） -->
-            <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR" class="entry-dot" />
-            <circle :cx="n.dotX" :cy="n.trunkY" :r="n.dotR + 6" fill="transparent" />
-            <!-- 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，同簇不再只有最顶层可点） -->
-            <line
-              class="branch-hit"
-              :x1="n.dotX" :y1="n.trunkY"
-              :x2="n.branchEnd.x" :y2="n.branchEnd.y"
-            />
-            <circle class="branch-end-hit" :cx="n.branchEnd.x" :cy="n.branchEnd.y" r="7" />
-            <!-- 枝干：发丝级细线，亮度随层级递减（tier 档位内联绑定） -->
-            <line
-              class="branch-line"
-              :x1="n.dotX" :y1="n.trunkY"
-              :x2="n.branchEnd.x" :y2="n.branchEnd.y"
-              :stroke-opacity="branchOpacity(n.tier)"
-            />
-            <!-- 标题：布局产出锚点/基线/方向，组件按可用宽截断 -->
-            <text :x="n.title.x" :y="n.title.y" :text-anchor="n.title.anchor" class="entry-label">{{ n.titleText }}</text>
-            <!-- 标签叶：枝干末端内容行内的短文本；点击 = 同 chips 的标签过滤（与列表行为对齐） -->
-            <g v-for="(t, ti) in n.tags" :key="'lf' + ti" class="leaf leaf-click" @click.stop="toggleTagFilter(t.text)">
-              <circle class="leaf-dot" :cx="t.x + (t.anchor === 'start' ? -3.5 : 3.5)" :cy="t.y - 3" r="1.5" />
-              <text class="leaf-text" :x="t.x" :y="t.y" :text-anchor="t.anchor">{{ t.shown }}</text>
+          <!-- 语义边流动脉冲（prefers-reduced-motion 下不渲染） -->
+          <g v-if="!reduceMotion" class="brain-pulses" aria-hidden="true">
+            <template v-for="l in brainView.pulses" :key="'pulse-' + l.key">
+              <circle class="pulse-dot" r="2.2" fill="#cfe0ff" filter="url(#brain-glow)">
+                <animateMotion :dur="pulseDur(l)" repeatCount="indefinite" :path="l.d" />
+              </circle>
+            </template>
+          </g>
+          <!-- 思维节点：簇内片段 + 中央思维中枢；悬停点亮回路，点击固定并浮出详情卡 -->
+          <g class="brain-nodes">
+            <g
+              v-for="n in brainView.nodes"
+              :key="n.id"
+              class="brain-node"
+              :class="{ dim: isNodeDim(n), hot: isNodeHot(n), sel: pinnedId === n.id, hub: n.isHub }"
+              tabindex="0"
+              role="button"
+              :aria-label="n.fullTitle"
+              @click.stop="togglePin(n.id)"
+              @mouseenter="onNodeEnter(n.id)"
+              @mouseleave="onNodeLeave"
+              @focus="onNodeFocus(n.id)"
+              @blur="onNodeBlur"
+              @keydown.enter.prevent="togglePin(n.id)"
+              @keydown.space.prevent="togglePin(n.id)"
+              @keydown.esc.prevent="clearPin"
+            >
+              <circle class="node-halo" :cx="n.x" :cy="n.y" :r="n.r * 3" :fill="n.color" filter="url(#brain-glow)" />
+              <circle class="node-ring" :cx="n.x" :cy="n.y" :r="n.r + 3.5" :stroke="n.color" />
+              <circle class="node-core" :cx="n.x" :cy="n.y" :r="n.r" :fill="n.color" :style="{ animationDelay: (-n.delay * 1.8) + 's' }" />
+              <text class="node-title" :class="{ show: showNodeTitle(n) }" :x="n.x" :y="n.y + n.labelDy">{{ n.shortTitle }}</text>
+              <title>{{ n.fullTitle }}</title>
             </g>
           </g>
         </svg>
-        <!-- 预览卡：常驻 DOM，靠 show 类淡入淡出（避免每次重建重播动画）；
-             切换节点时卡位置平滑滑过去、内容单独淡入；单击固定后移出不消失，
-             点空白/取消固定关闭；指针移入卡片暂停关闭 -->
-        <div
-          class="preview-card"
-          :class="{ pinned: isPinned, show: !!activeEntry }"
-          :style="previewPos"
-          @mouseenter="onPreviewEnter"
-          @mouseleave="onPreviewLeave"
-        >
+        <!-- 片段详情卡：点击节点后浮在画布右上 -->
+        <div class="preview-card" :class="{ pinned: isPinned, show: !!activeEntry }" @click.stop>
           <template v-if="activeEntry">
             <div class="preview-inner" :key="activeId">
               <div class="preview-head">
                 <div class="preview-title">{{ activeEntry.title || '（无标题）' }}</div>
                 <span class="preview-pin" v-if="isPinned">已固定</span>
               </div>
-              <div class="preview-meta">{{ (activeEntry.tags || []).join(' · ') }} · {{ formatTime(activeEntry.updatedAt) }}</div>
+              <div class="preview-meta">
+                {{ (activeEntry.tags || []).join(' · ') }}<template v-if="activeEntry.updatedAt"> · {{ formatTime(activeEntry.updatedAt) }}</template>
+              </div>
               <div class="preview-body" v-if="activeEntry.body">{{ activeEntry.body }}</div>
               <div class="preview-actions">
                 <button class="preview-btn primary" @click.stop="openView(activeEntry)">查看原文</button>
@@ -238,12 +221,12 @@
   </div>
 </template>
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Connection, Menu } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { buildEdges } from '../../utils/graphEdges.js'
-import { timelineLayout, truncateToWidth } from '../../utils/timelineLayout.js'
+import { buildBrainLayout, BRAIN_WIDTH, BRAIN_HUB_ID, BRAIN_COLORS, BRAIN_MIN_LEXICAL_WEIGHT } from '../../utils/brainLayout.js'
 const store = useOpenCodeStore()
 const loadError = ref(false)
 const saving = ref(false)
@@ -348,39 +331,16 @@ function openView(entry) {
 function isClamped(body) {
   return typeof body === 'string' && body.length > 120
 }
-// ====== 时间主轴图谱（思维导图式：主轴 + 上下枝干 + 标签叶）======
-// 黑白范式：默认低对比，hover 节点提亮其枝干与关联边，其余变淡
-// 星点装饰（固定伪随机坐标 [x, y, r, opacity]，适配 520×380 画布）
-const STARS = [
-  [46, 47, 1.2, 0.5], [121, 95, 0.8, 0.35], [197, 43, 1, 0.4], [324, 55, 1.3, 0.5],
-  [405, 103, 0.9, 0.3], [474, 55, 1.1, 0.45], [497, 158, 0.8, 0.3], [69, 253, 1, 0.35],
-  [35, 340, 1.2, 0.4], [145, 348, 0.8, 0.3], [260, 361, 1, 0.35], [370, 340, 1.2, 0.45],
-  [457, 317, 0.9, 0.3], [495, 270, 1, 0.4], [301, 24, 0.7, 0.3], [98, 24, 0.9, 0.35],
-]
-// 语义边（无词面权重）的常态透明度基准
-const SEMANTIC_BASE_OPACITY = 0.2
-// 主轴节点统一半径（时间轴形态节点等权，不再随度数缩放）
-const NODE_R = 3.5
-// 画布参数：与 timelineLayout 默认一致（高 380，主轴 y=190，聚簇阈值 30，层距 30，叶距 12）；
-// 宽度来自 ResizeObserver 实测（响应式画布：独占整行后节点横向铺开，不再随卡片宽等比放大）
-// 实测画布宽度（初始 520 与 timelineLayout 默认一致；下限 320 防可用宽为负：40+40 边距 + minTextPx 22 保底）
-const canvasWidth = ref(520)
-const tlOpts = computed(() => ({
-  width: canvasWidth.value,
-  leftMargin: 40, rightMargin: 40, trunkY: 190, clusterGap: 30, laneSpacing: 30, leafSpacing: 12,
-}))
-// 星点 x 铺展系数：STARS 固定坐标适配旧 520 宽，画布变宽后按比例铺满新画布
-const widthScale = computed(() => canvasWidth.value / 520)
-// 模板 ref：图谱视图容器（v-else-if 内，随视图切换挂载/卸载）
+// ====== 大脑思考式关系图谱（2026-12-22 用户确认设计）======
+// 画布宽度自适应（ResizeObserver 实测；下限 320 防可用宽为负），布局由纯函数 buildBrainLayout 计算
+const canvasWidth = ref(BRAIN_WIDTH)
 const graphWrapRef = ref(null)
 let resizeObserver = null
-// 容器实测宽度驱动布局：ref 挂载时新建 observer，卸载时断开（切回图谱视图自动重绑）
 watch(graphWrapRef, (el) => {
   if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null }
   if (el) {
     resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        // 同值短路：viewBox 宽度不变时不再赋值，减少回环通知
         const w = Math.max(320, Math.round(entry.contentRect.width))
         if (w !== canvasWidth.value) canvasWidth.value = w
       }
@@ -390,75 +350,173 @@ watch(graphWrapRef, (el) => {
 })
 onUnmounted(() => {
   if (resizeObserver) resizeObserver.disconnect()
-  // 卸载时清掉悬停/关闭定时器，防组件销毁后仍写 ref
-  clearTimeout(hoverTimer)
-  clearTimeout(closeTimer)
 })
-// 悬浮节点 id（首次进入延迟生效：70ms 内扫过不弹卡，防密集节点误触闪烁）
-const hoverId = ref(null)
-// 单击固定的节点 id（预览卡钉住不随鼠标移出消失；再次单击同一节点或点画布空白取消）
-const pinnedId = ref(null)
-// 生效焦点 = 悬停优先，鼠标移开后回落到固定节点（所有高亮/预览计算统一读它）
-const activeId = computed(() => hoverId.value ?? pinnedId.value)
-const HOVER_DELAY = 70
-// 移出后的关闭延迟：留出鼠标从节点滑进预览卡的时间，卡内按钮可点
-const CLOSE_DELAY = 180
-let hoverTimer = null
-let closeTimer = null
-function onNodeEnter(id) {
-  clearTimeout(hoverTimer)
-  clearTimeout(closeTimer)
-  // 已经在图谱里浏览：直接跟随到新节点，切换零延迟（卡片位置与内容由 CSS 平滑过渡）
-  if (hoverId.value || pinnedId.value) {
-    hoverId.value = id
-    return
+
+// 星尘背景装饰（确定性伪随机，按画布宽高比例铺展）
+const STARS = (() => {
+  let seed = 7
+  const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280 }
+  return Array.from({ length: 46 }, () => ({
+    x: rnd(),
+    y: rnd(),
+    r: +((rnd() * 1.1 + 0.3).toFixed(2)),
+    o: +((rnd() * 0.35 + 0.08).toFixed(2))
+  }))
+})()
+
+// 动效偏好：减少动态效果时关闭呼吸与流动脉冲
+const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  : false
+
+// 图数据。规格红线：边计算永远基于全量 insightEntries（buildEdges 不吃过滤子集，
+// 防 DF 阈值随过滤漂移）；activeTag 只在 rendered 展示层裁剪。
+// 词面边（buildEdges 本地计算）与语义边（store.graphEdgesFile，服务端 edge.list）
+// 按片段对合并：同对并存 → both；仅词面 → lexical；仅语义 → semantic
+const graphData = computed(() => {
+  const entries = store.insightEntries
+  const { edges } = buildEdges(entries)
+  // 节点 = 近一月窗口内片段（buildEdges 上行仍吃全量）；无 id 条目给索引兜底 id
+  const nodes = windowedEntries.value.map((e, i) => ({ id: e.id || `e:${i}`, entry: e }))
+  const idSet = new Set(nodes.map(n => n.id))
+  // 同一对片段合并为一条边（键与方向无关，取字典序小者在前）
+  const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
+  const linkMap = new Map()
+  for (const e of edges) {
+    if (e.weight < BRAIN_MIN_LEXICAL_WEIGHT) continue // 词面弱边不上脑图，防上万条连线成毛线球
+    if (!idSet.has(e.a) || !idSet.has(e.b)) continue
+    linkMap.set(pairKey(e.a, e.b), { a: e.a, b: e.b, kind: 'lexical', weight: e.weight, shared: e.shared, reason: '' })
   }
-  hoverTimer = setTimeout(() => { hoverId.value = id }, HOVER_DELAY)
-}
-function onNodeLeave() {
-  clearTimeout(hoverTimer)
-  clearTimeout(closeTimer)
-  closeTimer = setTimeout(() => {
-    if (!pinnedId.value) hoverId.value = null
-  }, CLOSE_DELAY)
-}
-// 键盘聚焦：不做延迟，聚焦即呈现（Tab 浏览要即时反馈）
-function onNodeFocus(id) {
-  clearTimeout(hoverTimer)
-  clearTimeout(closeTimer)
-  hoverId.value = id
-}
-function onNodeBlur() {
-  clearTimeout(closeTimer)
-  if (!pinnedId.value) hoverId.value = null
-}
-// 单击节点：切换固定预览（固定立即生效，不等待悬停延迟）
+  for (const s of store.graphEdgesFile?.edges || []) {
+    if (s.a === s.b) continue
+    if (!idSet.has(s.a) || !idSet.has(s.b)) continue // 悬空语义边不入图
+    const key = pairKey(s.a, s.b)
+    const exist = linkMap.get(key)
+    if (exist) {
+      exist.kind = 'both'
+      exist.reason = s.reason || ''
+    } else {
+      linkMap.set(key, { a: s.a, b: s.b, kind: 'semantic', weight: null, shared: [], reason: s.reason || '' })
+    }
+  }
+  return { nodes, links: [...linkMap.values()] }
+})
+
+// 大脑布局（全量窗口节点 + 全量边；含脑区簇、簇内节点、中央思维中枢与弧线边）
+const brain = computed(() => buildBrainLayout(graphData.value.nodes, graphData.value.links, { width: canvasWidth.value }))
+
+// 展示层裁剪：activeTag 为空时显示全部；有过滤时只留匹配节点及其相连边，脑区按可见条数保留
+const brainView = computed(() => {
+  const full = brain.value
+  if (!full || !Array.isArray(full.clusters)) {
+    return { width: BRAIN_WIDTH, height: 380, clusters: [], nodes: [], links: [], pulses: [] }
+  }
+  const tag = activeTag.value
+  const nodes = tag
+    ? full.nodes.filter(n => n.isHub || (n.tags || []).includes(tag))
+    : full.nodes
+  const visible = new Set(nodes.map(n => n.id))
+  const links = full.links.filter(l => visible.has(l.a) && visible.has(l.b))
+  const clusters = tag
+    ? full.clusters
+      .map(c => ({ ...c, count: nodes.filter(n => !n.isHub && n.cluster === c.tag).length }))
+      .filter(c => c.count > 0)
+    : full.clusters
+  return {
+    width: full.width,
+    height: full.height,
+    clusters,
+    nodes,
+    links,
+    pulses: links.filter(l => l.pulse)
+  }
+})
+
+// 悬浮节点 id / 点击固定节点 id（固定后详情卡常驻；取消固定或点空白关闭）
+const hoverId = ref(null)
+const pinnedId = ref(null)
+const activeId = computed(() => hoverId.value ?? pinnedId.value)
+function onNodeEnter(id) { hoverId.value = id }
+function onNodeLeave() { hoverId.value = null }
+function onNodeFocus(id) { hoverId.value = id }
+function onNodeBlur() { hoverId.value = null }
 function togglePin(id) {
-  clearTimeout(hoverTimer)
-  clearTimeout(closeTimer)
   pinnedId.value = pinnedId.value === id ? null : id
-  hoverId.value = pinnedId.value ? null : id
+  hoverId.value = null
 }
-// 取消固定（点画布空白 / 预览卡按钮 / Esc）
 function clearPin() {
-  clearTimeout(hoverTimer)
-  clearTimeout(closeTimer)
   pinnedId.value = null
   hoverId.value = null
 }
-// 鼠标进入预览卡：取消待关闭（未固定时也能从容点击卡内按钮）
-function onPreviewEnter() {
-  clearTimeout(closeTimer)
+const isPinned = computed(() => !!pinnedId.value)
+// 切换标签过滤时收起固定详情卡，防卡片还停在已被过滤掉的节点上
+watch(activeTag, () => clearPin())
+// 少量节点时直接显示全部标题；大数据集默认只显示中枢标题，悬停/固定时亮出焦点及邻居标题
+const showAllLabels = computed(() => brainView.value.nodes.length <= 14)
+function showNodeTitle(n) {
+  if (n.isHub) return true
+  if (showAllLabels.value) return true
+  const focus = activeId.value
+  if (!focus) return false
+  return n.id === focus || !!related.value.get(focus)?.has(n.id)
 }
-function onPreviewLeave() {
-  if (pinnedId.value) return
-  clearTimeout(closeTimer)
-  closeTimer = setTimeout(() => { hoverId.value = null }, CLOSE_DELAY)
+
+// 详情卡对应节点（固定态）与条目（思维中枢没有真实 entry，用虚拟条目展示说明）
+const activeNode = computed(() => {
+  if (!pinnedId.value) return null
+  return brain.value.nodes.find(n => n.id === pinnedId.value) || null
+})
+const activeEntry = computed(() => {
+  const n = activeNode.value
+  if (!n) return null
+  if (n.entry) return n.entry
+  if (n.isHub) {
+    return { id: BRAIN_HUB_ID, title: '思维中枢', tags: ['全部片段'], body: n.body, updatedAt: null }
+  }
+  return null
+})
+
+// 邻接表：节点 id → 相邻节点集合（用于悬停时点亮脑回路）
+const related = computed(() => {
+  const map = new Map()
+  for (const l of brainView.value.links) {
+    if (!map.has(l.a)) map.set(l.a, new Set())
+    if (!map.has(l.b)) map.set(l.b, new Set())
+    map.get(l.a).add(l.b)
+    map.get(l.b).add(l.a)
+  }
+  return map
+})
+
+function isNodeHot(n) {
+  const focus = activeId.value
+  return !!focus && n.id !== focus && !!related.value.get(focus)?.has(n.id)
 }
-// 预览卡：当前生效焦点对应条目（graph 视图内绝对定位浮层）
-const activeEntry = computed(() => renderedNodes.value.find(n => n.id === activeId.value)?.entry ?? null)
-// 当前预览是否为固定态（卡片加视觉标记）
-const isPinned = computed(() => !!pinnedId.value && activeId.value === pinnedId.value)
+function isNodeDim(n) {
+  const focus = activeId.value
+  if (!focus) return false
+  if (n.id === focus) return false
+  return !related.value.get(focus)?.has(n.id)
+}
+function isEdgeHot(l) {
+  const focus = activeId.value
+  return !!focus && (l.a === focus || l.b === focus)
+}
+function isEdgeDim(l) {
+  const focus = activeId.value
+  return !!focus && !isEdgeHot(l)
+}
+// 边透明度：常态克制（语义 0.5、词面 0.3）；悬停时相邻边点亮、其余退暗
+function edgeOpacity(l) {
+  const focus = activeId.value
+  if (!focus) return l.opacity
+  return isEdgeHot(l) ? 0.95 : 0.07
+}
+// 脉冲时长：悬停相关边加速流动
+function pulseDur(l) {
+  return (isEdgeHot(l) ? '1.1s' : '2.6s')
+}
+
 // 复制正文（标题 + 空行 + 正文），便于粘到别的文档里
 // 剪贴板 API 依赖安全上下文与权限，内嵌面板可能被拒；失败时回退到隐藏 textarea + execCommand
 async function copyEntry(entry) {
@@ -485,213 +543,42 @@ async function copyEntry(entry) {
   } catch {}
   ElMessage.error('复制失败，请打开原文手动选择')
 }
-// 点击画布空白：清除固定预览与标签过滤（节点/叶的点击已 stop，不会走到这里）
+
+// 点击画布空白：只收起固定详情卡（节点/详情卡点击已 stop，不会走到这里）
 function onCanvasClick(e) {
-  if (e.target.closest?.('.entry-node, .leaf, .preview-card')) return
-  activeTag.value = null
+  if (e.target.closest?.('.brain-node, .preview-card')) return
   clearPin()
 }
-// 图数据。规格红线：边计算永远基于全量 insightEntries（buildEdges 不吃过滤子集，
-// 防 DF 阈值随过滤漂移）；activeTag 只在 renderedNodes/renderedSemanticLinks 里裁剪展示。
-// 词面边（buildEdges 本地计算）与语义边（store.graphEdgesFile，服务端 edge.list）
-// 按片段对合并：同对并存 → both；仅词面 → lexical；仅语义 → semantic
-const graphData = computed(() => {
-  const entries = store.insightEntries
-  const { edges } = buildEdges(entries)
-  // 节点 = 近一月窗口内片段（buildEdges 上行仍吃全量）；无 id 条目给索引兜底 id
-  // （与布局输入同规则、同源同序，保证仍可入图、可点击、可对齐布局；兜底 id 不参与边匹配）
-  const nodes = windowedEntries.value.map((e, i) => ({ id: e.id || `e:${i}`, entry: e }))
-  const idSet = new Set(nodes.map(n => n.id))
-  // 同一对片段合并为一条边（键与方向无关，取字典序小者在前）
-  const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
-  const linkMap = new Map()
-  for (const e of edges) {
-    if (!idSet.has(e.a) || !idSet.has(e.b)) continue
-    linkMap.set(pairKey(e.a, e.b), { a: e.a, b: e.b, kind: 'lexical', weight: e.weight, shared: e.shared, reason: '' })
-  }
-  for (const s of store.graphEdgesFile?.edges || []) {
-    if (s.a === s.b) continue
-    if (!idSet.has(s.a) || !idSet.has(s.b)) continue // 悬空语义边不入图（服务端已过滤一次，此处双保险）
-    const key = pairKey(s.a, s.b)
-    const exist = linkMap.get(key)
-    if (exist) {
-      exist.kind = 'both'
-      exist.reason = s.reason || ''
-    } else {
-      linkMap.set(key, { a: s.a, b: s.b, kind: 'semantic', weight: null, shared: [], reason: s.reason || '' })
-    }
-  }
-  return { nodes, links: [...linkMap.values()] }
-})
-// 时间主轴布局（确定性纯函数）：近一月窗口内条目按 createdAt 落轴，近邻聚簇、簇内上下枝干
-// 布局输入的兜底 id 规则与 graphData 一致（e:${i}，窗口内下标、同源同序），两条数据通道节点可互查
-const layoutInput = computed(() => windowedEntries.value.map((e, i) => ({ ...e, id: e.id || `e:${i}` })))
-const layout = computed(() => timelineLayout(layoutInput.value, tlOpts.value))
-const trunk = computed(() => layout.value.trunk)
-const ticks = computed(() => layout.value.ticks)
-// 跨天分隔（几何来自布局输出）：相邻簇跨本地日期时画淡虚线 + MM-DD 小字
-const daySplits = computed(() => layout.value.daySplits)
-// 展示节点：activeTag 硬过滤只影响这里（位置来自全量布局，过滤后不漂移）
-// 几何（dot 错开、斜向枝干、内容行锚点/可用宽）全部来自布局输出；组件只做截断与渲染
-const renderedNodes = computed(() => {
-  const posById = new Map(layout.value.nodes.map(n => [n.id, n]))
-  const out = []
-  for (const n of graphData.value.nodes) {
-    const tags = n.entry.tags || []
-    if (activeTag.value && !tags.includes(activeTag.value)) continue
-    const pos = posById.get(n.id)
-    if (!pos) continue
-    out.push({
-      id: n.id,
-      clusterX: pos.clusterX,
-      dotX: pos.dotX,
-      trunkY: pos.trunkY,
-      side: pos.side,
-      tier: pos.tier,
-      branchEnd: pos.branchEnd,
-      // 标题与标签按布局可用宽截断（estimateTextWidth 口径与布局一致，渲染宽即预算宽）
-      title: pos.title,
-      titleText: truncateToWidth(n.entry.title || '（无标题）', pos.title.maxPx, 11),
-      tags: pos.tags.map(t => ({ ...t, shown: truncateToWidth(t.text, t.maxPx, 10) })),
-      dotR: NODE_R,
-      entry: n.entry,
-    })
-  }
-  return out
-})
-// 预览卡定位：水平锚枝干末端 x（右缘 72% 之外翻转到锚点左侧），垂直侧别翻转（up 枝干卡片放轴下、down 放轴上）
-// 统一用 top 定位（down 用 translateY(-100%) 贴轴上），左右/上下切换时位置可连续过渡，卡不会跳
-const previewPos = ref({})
-watchEffect(() => {
-  const n = renderedNodes.value.find(m => m.id === activeId.value)
-  if (!n) return
-  const flipX = n.branchEnd.x > canvasWidth.value * 0.72
-  const dx = flipX ? 'calc(-100% - 10px)' : '10px'
-  previewPos.value = n.side === 'up'
-    // up 枝干占据轴上方：卡片放主轴下方（top 从 trunkY 往下）
-    ? { left: n.branchEnd.x + 'px', top: n.trunkY + 14 + 'px', transform: `translateX(${dx})` }
-    // down 枝干占据轴下方：卡片底边贴轴上（top 减 14，再整体上移自身高度）
-    : { left: n.branchEnd.x + 'px', top: n.trunkY - 14 + 'px', transform: `translateY(-100%) translateX(${dx})` }
-})
-// 展示语义弧：两端节点都在展示集内才画（悬空边与标签裁剪在此完成），再算弧几何与边签
-// 弧统一朝上弯（控制点在主轴上方）；端点取各成员 dot（簇内错开、互不相同，同簇弧不再退化）
-// 常态克制可见，悬停端点提亮 0.7、无关 0.04
-const renderedSemanticLinks = computed(() => {
-  const posById = new Map(renderedNodes.value.map(n => [n.id, n]))
-  const out = []
-  for (const l of graphData.value.links) {
-    if (l.kind === 'lexical') continue // 纯词面边仅悬停显示（hoveredLexicalLinks）；both 走语义弧通道
-    const na = posById.get(l.a)
-    const nb = posById.get(l.b)
-    if (!na || !nb) continue
-    const x1 = na.dotX
-    const y1 = na.trunkY
-    const x2 = nb.dotX
-    const y2 = nb.trunkY
-    const dist = Math.abs(x2 - x1)
-    // 弧高：距离的 30%，钳在 [24, 46]（同簇短弧也抬离主轴）
-    const cy = y1 - Math.max(24, Math.min(46, dist * 0.3))
-    const mx = (x1 + x2) / 2
-    // Q 曲线 t=0.5 的 y = (y1 + 2*cy + y2) / 4；同轴 y1 === y2
-    const my = (y1 + y2) / 4 + cy / 2
-    // 常态透明度：纯语义取基准；both（带词面权重）在词面映射区间上再 +0.05
-    const base = l.weight == null ? SEMANTIC_BASE_OPACITY : 0.12 + ((l.weight - 0.4) / 0.6) * 0.18 + 0.05
-    out.push({
-      key: `${l.a}|${l.b}`,
-      a: l.a,
-      b: l.b,
-      d: `M ${x1} ${y1} Q ${mx} ${cy} ${x2} ${y2}`,
-      mx,
-      my: my - 8,
-      baseOpacity: base,
-      sign: edgeSign(l),
-    })
-  }
-  return out
-})
-// 悬停词面边：hover 节点时才浮现其关联纯词面边（细实线连各自 dot，簇内端点互异不退化），
-// 移出即隐；不挂边签（防海量签炸版面）
-const hoveredLexicalLinks = computed(() => {
-  const h = activeId.value
-  if (!h) return []
-  const posById = new Map(renderedNodes.value.map(n => [n.id, n]))
-  const out = []
-  for (const l of graphData.value.links) {
-    if (l.kind !== 'lexical') continue
-    if (l.a !== h && l.b !== h) continue
-    const na = posById.get(l.a)
-    const nb = posById.get(l.b)
-    if (!na || !nb) continue
-    out.push({ key: `${l.a}|${l.b}`, x1: na.dotX, y1: na.trunkY, x2: nb.dotX, y2: nb.trunkY })
-  }
-  return out
-})
-// 悬浮邻接表（nodeId → 相邻节点集合），供 dim 高亮判定（词面 + 语义全部边）
-const related = computed(() => {
-  const map = new Map()
-  for (const l of graphData.value.links) {
-    if (!map.has(l.a)) map.set(l.a, new Set())
-    if (!map.has(l.b)) map.set(l.b, new Set())
-    map.get(l.a).add(l.b)
-    map.get(l.b).add(l.a)
-  }
-  return map
-})
-// 边悬浮签文案：词面「共享：词1、词2」；语义取 reason；both 两者用「；」并列
-// 超长截断（共享词最多列 4 个、reason 最多 30 字），防签横穿 520 宽画布
-function edgeSign(l) {
-  const parts = []
-  if (l.shared && l.shared.length > 0) {
-    const words = l.shared.slice(0, 4).join('、')
-    parts.push(l.shared.length > 4 ? `共享：${words} 等${l.shared.length}词` : `共享：${words}`)
-  }
-  if (l.reason) {
-    parts.push(l.reason.length > 30 ? l.reason.slice(0, 30) + '…' : l.reason)
-  }
-  return parts.join('；')
+// 标签 chips：全量片段标签聚合去重 + 频次 + 脑区配色（过滤不影响图计算）
+// 取色优先用脑区色，非脑区标签用稳定哈希配色
+const totalCount = computed(() => store.insightEntries.length)
+function colorOfTag(tag) {
+  const cluster = brain.value?.clusters?.find(c => c.tag === tag)
+  if (cluster) return cluster.color
+  let h = 0
+  for (let i = 0; i < tag.length; i++) h = (h * 31 + tag.charCodeAt(i)) % 100000
+  return BRAIN_COLORS[h % BRAIN_COLORS.length]
 }
-// 边透明度：常态克制隐现；悬浮节点时其直接连边点亮 0.7、无关边 0.04
-function linkOpacity(l) {
-  if (!activeId.value) return l.baseOpacity
-  return l.a === activeId.value || l.b === activeId.value ? 0.7 : 0.04
-}
-// 边签显隐：悬停边端点节点时显示 reason 边签
-function isEdgeHot(l) {
-  return !!activeId.value && (l.a === activeId.value || l.b === activeId.value)
-}
-// 边签 y：常态挂弧顶点上方；悬停时同一节点的多条边签按序逐条错行 12px（防同点叠印）
-function signY(l) {
-  if (!activeId.value) return l.my
-  const hot = renderedSemanticLinks.value.filter(x => isEdgeHot(x))
-  const idx = hot.indexOf(l)
-  return idx > 0 ? l.my + idx * 12 : l.my
-}
-// 悬浮关联判定：hover 节点与其相邻节点保持可见，其余淡出
-function isRelated(nodeId) {
-  return !!related.value.get(activeId.value)?.has(nodeId)
-}
-// 枝干亮度：层级越深越暗（0.5 起步，每层 -0.08，下限 0.15）
-function branchOpacity(tier) {
-  return Math.max(0.15, 0.5 - tier * 0.08)
-}
-// 标签 chips：全量片段标签聚合去重（数据源与过滤裁剪解耦，过滤不影响图计算）
-// 标签频次统计（倒序排序依据）——边聚合边计数，避免二次遍历
 const tagChips = computed(() => {
   const freq = new Map()
   for (const e of store.insightEntries) for (const t of e.tags || []) freq.set(t, (freq.get(t) || 0) + 1)
-  return [...freq.keys()].sort((a, b) => {
-    const d = (freq.get(b) || 0) - (freq.get(a) || 0)
-    return d !== 0 ? d : a.localeCompare(b, 'zh')
-  })
+  return [...freq.keys()]
+    .sort((a, b) => {
+      const d = (freq.get(b) || 0) - (freq.get(a) || 0)
+      return d !== 0 ? d : a.localeCompare(b, 'zh')
+    })
+    .map(tag => ({ tag, count: freq.get(tag) || 0, color: colorOfTag(tag) }))
 })
-
 // 防堆积：默认只展示频次前 12 的标签（高频常用永远在前排），其余收进「更多」；展开后可收起
 const TAG_VISIBLE_LIMIT = 12
 const showAllTags = ref(false)
 const visibleTagChips = computed(() => {
-  const base = showAllTags.value ? tagChips.value : tagChips.value.slice(0, TAG_VISIBLE_LIMIT)
-  // 被选中的过滤标签即使不在可见集里也强制显示（防收起后选中标签消失；过滤提示条仍在兜底）
-  if (activeTag.value && !base.includes(activeTag.value)) base.push(activeTag.value)
+  const base = (showAllTags.value ? tagChips.value : tagChips.value.slice(0, TAG_VISIBLE_LIMIT)).slice()
+  // 被选中的过滤标签即使不在可见集里也强制显示（防收起后选中标签消失）
+  if (activeTag.value && !base.some(c => c.tag === activeTag.value)) {
+    const found = tagChips.value.find(c => c.tag === activeTag.value)
+    base.push(found || { tag: activeTag.value, count: 0, color: colorOfTag(activeTag.value) })
+  }
   return base
 })
 const hiddenTagCount = computed(() => Math.max(0, tagChips.value.length - TAG_VISIBLE_LIMIT))
@@ -782,412 +669,289 @@ defineExpose({ loadData })
   color: #94a3b8;
   font-size: 13px;
 }
-/* ====== 时间主轴图谱视图 ====== */
+/* ====== 大脑思考式关系图谱（深色脑网络画布） ====== */
 .graph-wrap {
-  position: relative; /* 预览卡的绝对定位上下文 */
-  padding: 4px 0 0;
+  position: relative;
 }
-/* 白底画布：与首页主题统一的浅色面板（黑白替换：底白、数据黑） */
 .graph-canvas {
+  position: relative;
   border-radius: 12px;
   overflow: hidden;
-  background:
-    radial-gradient(ellipse at 50% 42%, rgba(0, 0, 0, 0.02), transparent 62%),
-    linear-gradient(160deg, #ffffff 0%, #fafafa 55%, #f4f4f5 100%);
+  background: radial-gradient(circle at 28% 18%, #17233f 0%, #0b1224 45%, #070b16 100%);
+}
+.graph-canvas .graph-empty {
+  color: #8fa3c8;
+  padding: 150px 0;
 }
 .brain-graph {
   width: 100%;
-  /* 高度固定 380px（与 viewBox 高一致，缩放恒 1:1）：断掉「宽度变化→SVG 高度变化→容器高度变化」的 ResizeObserver 回环 */
   height: 380px;
   display: block;
   user-select: none;
 }
-/* 星点整组压暗 */
 .star-field {
-  opacity: 0.6;
+  opacity: 0.75;
   transition: opacity 0.18s ease;
+  pointer-events: none;
 }
-/* 悬停聚焦时装饰星点同步退后，不与数据争夺注意力 */
 .graph-canvas.focusing .star-field {
-  opacity: 0.15;
+  opacity: 0.5;
 }
-/* 标签 chips 行：黑白过滤控件，激活反色（白底黑字） */
+.cluster-ring {
+  fill: none;
+  stroke-width: 1;
+  stroke-dasharray: 2 6;
+  opacity: 0.24;
+  pointer-events: none;
+}
+.cluster-label {
+  font-size: 10px;
+  letter-spacing: 1px;
+  fill: #8fa3c8;
+  opacity: 0.85;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: #070b16;
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+}
+.brain-edge {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-opacity 0.18s ease, filter 0.18s ease;
+  pointer-events: none;
+}
+.brain-edge.semantic {
+  stroke: #7aa7ff;
+  stroke-width: 1.4;
+}
+.brain-edge.lexical {
+  stroke: #4b6a9b;
+  stroke-width: 1;
+}
+.brain-edge.hot {
+  stroke: #bcd4ff;
+  filter: drop-shadow(0 0 4px rgba(122, 167, 255, 0.85));
+}
+.brain-edge.dim {
+  stroke-opacity: 0.07 !important;
+}
+.pulse-dot {
+  pointer-events: none;
+}
+.brain-node {
+  cursor: pointer;
+  transition: opacity 0.18s ease;
+  outline: none;
+}
+.brain-node.dim {
+  opacity: 0.14;
+}
+.brain-node .node-halo {
+  opacity: 0.35;
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+}
+.brain-node:hover .node-halo,
+.brain-node.hot .node-halo,
+.brain-node.sel .node-halo {
+  opacity: 0.9;
+}
+.brain-node .node-ring {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-opacity: 0.65;
+  pointer-events: none;
+}
+.brain-node .node-core {
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: brain-breathe 4.6s ease-in-out infinite;
+}
+.brain-node.hub .node-core {
+  animation-duration: 3.2s;
+}
+.brain-node .node-title {
+  font-size: 10.5px;
+  fill: #dbe6ff;
+  text-anchor: middle;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: #070b16;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity 0.18s ease, fill 0.18s ease;
+}
+.brain-node .node-title.show {
+  opacity: 1;
+}
+.brain-node:hover .node-title,
+.brain-node.hot .node-title,
+.brain-node.sel .node-title {
+  fill: #ffffff;
+  font-weight: 700;
+}
+.brain-node:focus-visible .node-ring {
+  stroke-opacity: 1;
+  stroke-width: 2.2;
+}
+.brain-node.dim .node-title {
+  opacity: 0.12;
+}
+@keyframes brain-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.16); }
+}
+/* 标签 chips 行：白底卡片上的浅色胶囊过滤（与设计稿一致） */
 .tag-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 10px 12px 0;
+  align-items: center;
+  margin-bottom: 8px;
 }
 .chip {
+  display: inline-flex;
+  align-items: center;
   font-size: 11px;
   line-height: 1;
   padding: 5px 10px;
   border-radius: 999px;
-  background: transparent;
-  color: #1f2937;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  background: #fafbfc;
+  color: #606266;
+  border: 1px solid #e5e7eb;
   cursor: pointer;
   font-family: inherit;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-/* 「更多/收起」按钮：虚线边框与数据 chips 区分（行为是切换视图而非过滤） */
+.chip-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 4px;
+  flex: none;
+}
 .chip.chip-toggle {
   border-style: dashed;
-  color: #6b7280;
+  color: #94a3b8;
 }
 .chip:hover {
-  border-color: rgba(0, 0, 0, 0.4);
+  border-color: #c6e2ff;
+  color: #409eff;
 }
 .chip.active {
-  background: #09090b;
-  color: #ffffff;
-  border-color: #09090b;
+  background: #ecf5ff;
+  color: #409eff;
+  border-color: #a0cfff;
   font-weight: 600;
 }
-/* 顶部小字：语义边更新时间 */
 .semantic-stamp {
-  padding: 6px 12px 2px;
+  padding: 0 2px 6px;
   text-align: right;
   font-size: 11px;
-  color: #6b7280;
+  color: #94a3b8;
 }
-/* 时间主轴：单色细线横向贯穿 */
-/* 跨天分隔：淡虚线只做「跨天了」的边界提示（mockup 同款视觉），标签描边垫底防枝干穿字 */
-.day-split line {
-  stroke: rgba(0, 0, 0, 0.12);
-  stroke-dasharray: 4 4;
-  pointer-events: none;
-}
-.day-split-label {
-  font-size: 10px;
-  fill: rgba(0, 0, 0, 0.45);
-  pointer-events: none;
-  paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-.trunk-line {
-  stroke: rgba(0, 0, 0, 0.3);
-  stroke-width: 1;
-  pointer-events: none;
-}
-/* 时间刻度：小竖线 + HH:mm 淡字，置于主轴下方 */
-.tick line {
-  stroke: rgba(0, 0, 0, 0.2);
-  stroke-width: 1;
-  pointer-events: none;
-}
-.tick-label {
-  font-size: 10px;
-  fill: rgba(0, 0, 0, 0.35);
-  pointer-events: none;
-  /* 描边垫底：刻度落在下侧枝干走廊内，防细线穿字（同 entry-label 处理） */
-  paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-/* 语义弧：虚线二次贝塞尔，透明度走属性绑定（常态克制） */
-.semantic-link .link-line {
-  transition: stroke-opacity 0.18s ease;
-}
-/* 语义弧悬浮签：悬停端点节点时浮现；深描边垫底保证穿过发丝线可读 */
-.link-tag {
-  font-size: 11px;
-  fill: #1f2937;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s ease;
-  paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-.semantic-link.hot .link-tag {
-  opacity: 1;
-}
-/* 悬停词面边：细实线浮现（仅 hover 节点期间存在；亮度对齐语义弧悬停档 0.7） */
-/* hover 词面边：细实线浮现（仅 hover 节点期间存在，黑色克制处理） */
-.hover-lexical {
-  stroke: #09090b;
-  stroke-width: 0.6;
-  stroke-opacity: 0.7;
-  pointer-events: none;
-}
-/* 悬停聚焦：无关节点深度渐隐至 0.06（保留一丝存在感），目标与关联保持清晰，聚光灯式对比 */
-.entry-dot {
-  fill: #1f2937;
-}
-.entry-node {
-  cursor: pointer;
-  transition: opacity 0.18s ease;
-  animation: node-in 0.45s ease both;
-  outline: none;
-}
-/* 键盘聚焦：去掉浏览器默认矩形框，用圆点外环表达（Tab 可达 + 方向键前移后移由浏览器自带） */
-.entry-node:focus-visible .entry-dot {
-  stroke: #09090b;
-  stroke-width: 1.2px;
-  paint-order: stroke;
-}
-/* 固定预览的节点：圆点实心加重 + 细环，提示预览已钉住 */
-.entry-node.pinned .entry-dot {
-  fill: #09090b;
-  stroke: #09090b;
-  stroke-width: 1.2px;
-  paint-order: stroke;
-}
-@keyframes node-in {
-  from { opacity: 0; }
-}
-.entry-node.dim {
-  opacity: 0.06;
-}
-/* 关联节点：文字提到近实色，与目标同处「清晰层」，和隐没的无关层形成两级分组 */
-.entry-node.rel .entry-label {
-  opacity: 0.9;
-}
-.entry-node.rel .leaf-text {
-  opacity: 1;
-}
-/* hover：圆点明显放大定位（不变色不加装饰），带过渡避免瞬跳 */
-.entry-node .entry-dot {
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-.entry-node:hover .entry-dot {
-  transform: scale(1.9);
-}
-/* 波纹扩散：悬停/键盘聚焦时两圈同心涟漪从圆点向外扩散（周期 1.5s，第二圈错开半拍），
-   细线低对比，只做「焦点在这」的呼吸感，不抢内容 */
-.node-ripple {
-  fill: none;
-  stroke: rgba(0, 0, 0, 0.45);
-  stroke-width: 0.8;
-  opacity: 0;
-  pointer-events: none;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.entry-node:hover .node-ripple,
-.entry-node:focus-visible .node-ripple,
-.entry-node.pinned .node-ripple {
-  animation: ripple-out 1.4s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
-}
-.entry-node:hover .ripple-b,
-.entry-node:focus-visible .ripple-b,
-.entry-node.pinned .ripple-b {
-  animation-delay: 0.7s;
-}
-@keyframes ripple-out {
-  0% {
-    opacity: 0.55;
-    transform: scale(1);
-  }
-  65% {
-    opacity: 0.14;
-  }
-  100% {
-    opacity: 0;
-    transform: scale(7);
-  }
-}
-/* 枝干热区：透明宽线 + 末端透明圆（每条成员的枝干走廊独立可命中，视觉零存在） */
-.branch-hit {
-  stroke: transparent;
-  stroke-width: 7;
-  fill: none;
-  pointer-events: stroke;
-}
-.branch-end-hit {
-  fill: transparent;
-  pointer-events: all;
-}
-/* 枝干：发丝级细线，亮度随层级递减（stroke-opacity 按 tier 内联绑定） */
-.branch-line {
-  stroke: #1f2937;
-  stroke-width: 0.7;
-  pointer-events: none;
-  transition: stroke-opacity 0.18s ease;
-}
-/* 条目标题：贴近枝干末端，默认低对比，悬停提亮；深描边垫底保证细线穿过可读 */
-.entry-label {
-  font-size: 11px;
-  fill: #1f2937;
-  pointer-events: none;
-  opacity: 0.5;
-  transition: opacity 0.18s ease;
-  paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-.entry-node:hover .entry-label {
-  opacity: 1;
-  fill: #09090b;
-}
-/* 标签叶：枝干末端外延的小圆点 + 短文本，默认淡一级 */
-.leaf-dot {
-  fill: rgba(0, 0, 0, 0.45);
-  pointer-events: none;
-}
-.leaf-text {
-  font-size: 10px;
-  fill: #6b7280;
-  pointer-events: none;
-  opacity: 0.55;
-  transition: opacity 0.18s ease;
-  paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-.entry-node:hover .leaf-text {
-  opacity: 1;
-}
-/* 可点击标签叶：命中区开启在 text 字形上（click.stop 与 chips/列表过滤同口径），hover 提亮提示可点 */
-.leaf-click text {
-  pointer-events: auto;
-  cursor: pointer;
-}
-.leaf-click:hover .leaf-text {
-  opacity: 1;
-  fill: #09090b;
-}
-/* 预览卡：绝对定位浮层。常驻 DOM，靠 show 类淡入（不重建不重播动画）；
-   切换节点时 left/top/transform 连续过渡，卡片平滑滑到新位置 */
+/* 片段详情卡：深色玻璃，点击节点后浮在画布右上 */
 .preview-card {
   position: absolute;
-  max-width: 260px;
-  padding: 9px 11px;
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.15);
-  border-radius: 8px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
-  pointer-events: none;
+  top: 12px;
+  right: 12px;
+  width: 236px;
+  max-width: calc(100% - 24px);
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(122, 167, 255, 0.35);
+  border-radius: 10px;
+  padding: 12px 12px 10px;
+  color: #dbe6ff;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   opacity: 0;
-  z-index: 5;
-  transition:
-    left 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
-    top 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
-    transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1),
-    opacity 0.12s ease,
-    box-shadow 0.2s ease,
-    border-color 0.2s ease;
-  will-change: left, top, transform, opacity;
+  transform: translateX(10px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 3;
 }
 .preview-card.show {
-  pointer-events: auto;
   opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
 }
-/* 固定态：描边加深 + 阴影抬高，与悬停态一眼区分 */
-.preview-card.pinned {
-  border-color: rgba(0, 0, 0, 0.35);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-}
-/* 内容随节点切换淡入（卡片外壳不动，只有内容换） */
 .preview-inner {
-  animation: preview-swap 0.18s ease both;
-}
-@keyframes preview-swap {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
-  }
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .preview-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 6px;
-}
-.preview-pin {
-  flex-shrink: 0;
-  font-size: 9px;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: #09090b;
-  color: #ffffff;
 }
 .preview-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: #1f2937;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #f1f5ff;
+  word-break: break-word;
+}
+.preview-pin {
+  flex: none;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(64, 158, 255, 0.24);
+  color: #93c5fd;
 }
 .preview-meta {
-  margin-top: 3px;
-  font-size: 10px;
-  color: #6b7280;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 10.5px;
+  color: #8fa3c8;
+  line-height: 1.5;
+  word-break: break-word;
 }
 .preview-body {
-  margin-top: 5px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #6b7280;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: #b6c4e0;
+  max-height: 132px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
-/* 卡内操作：黑白范式小按钮（主操作反色，次操作描边） */
 .preview-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 2px;
 }
 .preview-btn {
-  font-size: 11px;
-  line-height: 1;
-  padding: 5px 9px;
+  height: 25px;
+  padding: 0 10px;
   border-radius: 6px;
-  border: 1px solid rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(147, 197, 253, 0.3);
   background: transparent;
-  color: #1f2937;
+  color: #93a5c4;
+  font: inherit;
+  font-size: 11px;
   cursor: pointer;
-  font-family: inherit;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .preview-btn:hover {
-  border-color: rgba(0, 0, 0, 0.45);
+  border-color: rgba(147, 197, 253, 0.7);
+  color: #dbe6ff;
 }
 .preview-btn.primary {
-  background: #09090b;
-  border-color: #09090b;
-  color: #ffffff;
+  background: rgba(96, 165, 250, 0.2);
+  border-color: rgba(147, 197, 253, 0.5);
+  color: #bfdbfe;
+  font-weight: 600;
 }
-/* 尊重系统「减弱动态效果」设置 */
 @media (prefers-reduced-motion: reduce) {
-  .entry-node {
-    animation: none;
-  }
-  .preview-card {
-    animation: none;
-  }
-  .link-line,
-  .link-tag,
-  .branch-line,
-  .entry-label,
-  .leaf-text,
-  .entry-node,
-  .entry-node .entry-dot,
-  .node-ripple,
-  .preview-card,
-  .preview-inner {
-    transition: none;
+  .brain-node .node-core {
     animation: none;
   }
 }
-/* ====== 列表视图 ====== */
 .entry-list {
   max-height: 420px;
   overflow-y: auto;
