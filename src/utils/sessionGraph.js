@@ -2,7 +2,7 @@
 // 零依赖、可被 Node 校验脚本直接 import；数据来自 OpenCode 只读接口
 // （session.get / session.list(parentID) / session.active / session.diff / message.list）。
 // 字段口径与边界规则见 docs/superpowers/specs/2026-12-18-session-graph-fullscreen-design.md；
-// 岗位树形折叠清单（方案 D）口径见 docs/superpowers/specs/2026-12-22-session-graph-role-tree-cto-chat-design.md。
+// 横向时间站点（方案 K）口径见 docs/superpowers/specs/2026-12-22-session-graph-time-stations-design.md。
 
 // 四种状态元数据：徽章文案与色调标识（供组件与断言共用）
 export const GRAPH_STATUS = {
@@ -423,20 +423,11 @@ export function parseDiffPatch(patch, maxLines = 600) {
   return { lines, truncated, additions, deletions }
 }
 
-// 岗位清单固定顺序：轮询刷新时岗位不跳动；未命中岗位归入 generic
-export const ROLE_GROUP_ORDER = ['architect', 'frontend', 'backend', 'tester', 'dba', 'git_admin', 'generic']
-
-// 展开后的岗位子会话默认可见行数（超出显示「展开其余 N 个子会话」）
-export const GROUP_VISIBLE_LIMIT = 5
+// 时间站点数量上限默认值：超出时按分钟向上合并时间桶
+export const MAX_TIME_STATIONS = 8
 
 // 子会话行排序优先级：失败→运行中→等待中→已完成
 const STATUS_SORT_PRIORITY = { failed: 0, running: 1, waiting: 2, completed: 3 }
-
-// 节点岗位 key 归一：缺失或不在固定顺序表内归 generic
-function groupKeyOfNode(node) {
-  const k = node && typeof node.roleKey === 'string' ? node.roleKey : ''
-  return ROLE_GROUP_ORDER.includes(k) ? k : 'generic'
-}
 
 // 节点最近活动时间：updated 与 created 取最大，均非法返回 null
 function activityAtOf(node) {
@@ -466,104 +457,115 @@ export function formatListTime(ts, now = Date.now()) {
   return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
 }
 
+// 站点内子会话排序：失败→运行中→等待中→已完成；同状态最近活动优先；缺失时间排后；再按原下标升序
+function compareStationItems(a, b) {
+  const pa = STATUS_SORT_PRIORITY[a.status]
+  const pb = STATUS_SORT_PRIORITY[b.status]
+  if (pa !== pb) return pa - pb
+  if (a.activityAt !== b.activityAt) {
+    if (a.activityAt === null) return 1
+    if (b.activityAt === null) return -1
+    return b.activityAt - a.activityAt
+  }
+  return a.index - b.index
+}
+
+// 站点最需关注状态：失败 > 运行中 > 等待中 > 已完成
+function statusOfDistribution(distribution) {
+  if (distribution.failed > 0) return 'failed'
+  if (distribution.running > 0) return 'running'
+  if (distribution.waiting > 0) return 'waiting'
+  return 'completed'
+}
+
 /**
- * 岗位树形折叠清单数据（方案 D，2026-12-22 用户确认）：
- * 按固定岗位顺序分组；每组输出四态分布、最近活动时间与按处置优先级排序的子会话行；
- * 失败与运行中单独汇总到 focus（异常置顶区）；并给出首次默认展开的岗位 key。
+ * 横向时间站点数据（方案 K，2026-12-22 用户确认）：
+ * 按子会话 created 分桶为最多 maxStations 个时间站点（未记录时间站点排最前），
+ * 每个站点输出最需关注状态、四态分布与已排序的明细；默认选中最后一个站点。
  * 不修改入参数组。
  * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
- * @param {{ now?: number, visibleLimit?: number }} opts
- * @returns {{ groups: Array, focus: Array, defaultExpandedKey: string, visibleLimit: number }}
+ * @param {{ now?: number, maxStations?: number }} opts
+ * @returns {{ stations: Array, bucketMs: number, maxStations: number, defaultKey: string }}
  */
-export function buildRoleGroups(children, opts = {}) {
+export function buildTimeStations(children, opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const now = isFiniteNumber(o.now) ? o.now : Date.now()
-  const visibleLimit = isFiniteNumber(o.visibleLimit) && o.visibleLimit >= 1
-    ? Math.floor(o.visibleLimit)
-    : GROUP_VISIBLE_LIMIT
+  const parsedMax = isFiniteNumber(o.maxStations) ? Math.floor(o.maxStations) : 0
+  const maxStations = parsedMax >= 1 ? parsedMax : MAX_TIME_STATIONS
   const list = Array.isArray(children)
     ? children.map((node, index) => ({ node, index })).filter((it) => it.node && typeof it.node === 'object')
     : []
   if (list.length === 0) {
-    return { groups: [], focus: [], defaultExpandedKey: '', visibleLimit }
+    return { stations: [], bucketMs: 60000, maxStations, defaultKey: '' }
   }
 
-  // 按岗位归组；groupMap 记录原始下标顺序
-  const groupMap = new Map()
-  for (const it of list) {
-    const key = groupKeyOfNode(it.node)
-    if (!groupMap.has(key)) groupMap.set(key, [])
-    groupMap.get(key).push(it)
+  const entries = list.map(({ node, index }) => ({
+    index,
+    node,
+    status: GRAPH_STATUS[node.status] ? node.status : 'waiting',
+    created: isFiniteNumber(node.created) ? node.created : null,
+    activityAt: activityAtOf(node)
+  }))
+  const timed = entries.filter((e) => e.created !== null)
+  const untimed = entries.filter((e) => e.created === null)
+
+  let bucketMs = 60000
+  let earliest = 0
+  const bucketMap = new Map()
+  if (timed.length > 0) {
+    let latest = -Infinity
+    earliest = Infinity
+    for (const e of timed) {
+      if (e.created < earliest) earliest = e.created
+      if (e.created > latest) latest = e.created
+    }
+    const range = latest - earliest
+    bucketMs = Math.max(60000, Math.ceil((range + 1) / (maxStations * 60000)) * 60000)
+    while (Math.floor(range / bucketMs) + 1 > maxStations) bucketMs += 60000
+    for (const e of timed) {
+      const bi = Math.floor((e.created - earliest) / bucketMs)
+      if (!bucketMap.has(bi)) bucketMap.set(bi, [])
+      bucketMap.get(bi).push(e)
+    }
   }
-  const orderedKeys = ROLE_GROUP_ORDER.filter((k) => groupMap.has(k))
-  const groups = []
-  const focus = []
-  for (const key of orderedKeys) {
-    const rawItems = groupMap.get(key)
-    const first = rawItems[0].node
-    const roleLabel = typeof first.roleLabel === 'string' && first.roleLabel
-      ? first.roleLabel
-      : (ROLE_LABELS[key] || ROLE_LABELS.generic)
-    const color = typeof first.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(first.color)
-      ? first.color
-      : (ROLE_COLORS[key] || ROLE_COLORS.generic)
-    const items = rawItems.map(({ node, index }) => ({
-      index,
-      node,
-      status: GRAPH_STATUS[node.status] ? node.status : 'waiting',
-      activityAt: activityAtOf(node)
-    }))
-    // 组内排序：失败→运行中→等待中→已完成；同状态最近活动优先；再按原下标升序
-    items.sort((a, b) => {
-      const pa = STATUS_SORT_PRIORITY[a.status]
-      const pb = STATUS_SORT_PRIORITY[b.status]
-      if (pa !== pb) return pa - pb
-      if (a.activityAt !== b.activityAt) {
-        if (a.activityAt === null) return 1
-        if (b.activityAt === null) return -1
-        return b.activityAt - a.activityAt
-      }
-      return a.index - b.index
-    })
+
+  const stations = []
+  const pushStation = (key, start, end, rawItems) => {
+    const sorted = rawItems.slice().sort(compareStationItems)
     const distribution = { completed: 0, running: 0, failed: 0, waiting: 0 }
-    let latestAt = null
-    for (const it of items) {
-      distribution[it.status] += 1
-      if (it.activityAt !== null && (latestAt === null || it.activityAt > latestAt)) latestAt = it.activityAt
-      if (it.status === 'failed' || it.status === 'running') focus.push(it)
-    }
-    groups.push({
+    for (const it of sorted) distribution[it.status] += 1
+    const label = start === null ? '未记录时间' : formatListTime(start, now)
+    const rangeLabel = start === null
+      ? '未记录时间'
+      : `${formatListTime(start, now)}–${formatListTime(end, now)}`
+    stations.push({
       key,
-      roleLabel,
-      color,
-      short: (roleLabel || '通').slice(0, 1),
-      count: items.length,
+      index: stations.length,
+      start,
+      end,
+      label,
+      rangeLabel,
+      count: sorted.length,
       distribution,
-      latestAt,
-      latestLabel: latestAt === null ? '' : formatListTime(latestAt, now),
-      items
+      status: statusOfDistribution(distribution),
+      items: sorted.map(({ index, node, status, activityAt }) => ({ index, node, status, activityAt }))
     })
   }
 
-  // 异常置顶排序：失败优先于运行中；同状态最近活动优先；再按原下标升序
-  focus.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'failed' ? -1 : 1
-    if (a.activityAt !== b.activityAt) {
-      if (a.activityAt === null) return 1
-      if (b.activityAt === null) return -1
-      return b.activityAt - a.activityAt
-    }
-    return a.index - b.index
-  })
+  // 未记录时间站点排最前
+  if (untimed.length > 0) {
+    pushStation('unknown', null, null, untimed)
+  }
+  const bucketIndexes = Array.from(bucketMap.keys()).sort((a, b) => a - b)
+  for (const bi of bucketIndexes) {
+    const start = earliest + bi * bucketMs
+    pushStation(`t-${start}`, start, start + bucketMs, bucketMap.get(bi))
+  }
 
-  // 默认展开岗位：首个含失败的岗位 → 首个含运行中的岗位 → 首个岗位
-  const defaultGroup = groups.find((g) => g.distribution.failed > 0)
-    || groups.find((g) => g.distribution.running > 0)
-    || groups[0]
   return {
-    groups,
-    focus,
-    defaultExpandedKey: defaultGroup ? defaultGroup.key : '',
-    visibleLimit
+    stations,
+    bucketMs,
+    maxStations,
+    defaultKey: stations.length > 0 ? stations[stations.length - 1].key : ''
   }
 }

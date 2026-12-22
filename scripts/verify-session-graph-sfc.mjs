@@ -193,17 +193,18 @@ assert(
   '节点标题行展示创建时间（时间线顺序依据）'
 )
 
-// ===== SessionGraphCanvas：岗位树形折叠清单 + 异常置顶（方案 D，2026-12-22） =====
+// ===== SessionGraphCanvas：横向时间站点 + 下方明细面板（方案 K，2026-12-22） =====
 
 assert(
   /import SessionGraphNode from '\.\/SessionGraphNode\.vue'/.test(canvas.src)
     && !/SessionGraphLaneCard/.test(canvas.src)
-    && /import \{ buildRoleGroups, GRAPH_STATUS, formatDuration, formatListTime \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
-  '画布引入 SessionGraphNode 与 buildRoleGroups/GRAPH_STATUS/formatDuration/formatListTime，移除泳道卡片依赖'
+    && !/buildRoleGroups/.test(canvas.src)
+    && /import \{ buildTimeStations, GRAPH_STATUS, formatDuration \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
+  '画布引入 SessionGraphNode 与 buildTimeStations/GRAPH_STATUS/formatDuration，移除岗位分组与旧泳道依赖'
 )
 assert(
-  /const view = computed\(\(\) => buildRoleGroups\(children\.value, \{ now: nowMs\.value \}\)\)/.test(canvas.src),
-  '画布用纯函数 buildRoleGroups 计算岗位树形分组、异常置顶与默认展开岗位'
+  /const view = computed\(\(\) => buildTimeStations\(children\.value, \{ now: nowMs\.value \}\)\)/.test(canvas.src),
+  '画布用纯函数 buildTimeStations 计算时间站点与默认站点'
 )
 assert(
   /<SessionGraphNode\s+v-if="rootNode"\s+:node="rootNode"\s+:is-root="true"/.test(canvas.tpl)
@@ -216,73 +217,65 @@ assert(
   '根会话行右侧渲染完成进度分段条'
 )
 assert(
-  /v-if="view\.focus\.length > 0"/.test(canvas.tpl) && /class="sg-focus"/.test(canvas.tpl)
-    && /需处理与运行中/.test(canvas.tpl) && /v-for="it in view\.focus"/.test(canvas.tpl)
-    && /class="sg-focus-card"/.test(canvas.tpl) && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl),
-  '异常置顶区列出失败与运行中子会话，点击异常卡透传 open-node'
+  /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl)
+    && /按派发时间排列到时间站点上/.test(canvas.tpl),
+  '无子会话显示空态提示（按派发时间排列到时间站点）'
 )
 assert(
-  /'is-dim': isDimStatus\(it\.status\)/.test(canvas.tpl) && /class="sg-focus-sub"/.test(canvas.tpl),
-  '异常卡按状态筛选置灰并展示失败/运行中数量'
+  /class="sg-stations-track"/.test(canvas.tpl) && /role="tablist"/.test(canvas.tpl)
+    && /v-for="st in view\.stations"/.test(canvas.tpl) && /class="sg-station"/.test(canvas.tpl)
+    && /:class="\['st-' \+ st\.status, \{ 'is-active': st\.key === activeKey, 'is-dim': isStationDim\(st\) \}\]"/.test(canvas.tpl)
+    && /role="tab"/.test(canvas.tpl) && /:aria-selected="st\.key === activeKey"/.test(canvas.tpl)
+    && /@click="selectStation\(st\.key\)"/.test(canvas.tpl),
+  '横向时间站点轨道按 view.stations 渲染站点按钮并回显选中态与状态筛选置灰态'
 )
 assert(
-  /按岗位查看子会话/.test(canvas.tpl) && /v-for="g in view\.groups"/.test(canvas.tpl)
-    && /class="sg-group"/.test(canvas.tpl) && /:class="\{ 'is-open': isOpen\(g\.key\), 'is-dim': isGroupDim\(g\) \}"/.test(canvas.tpl),
-  '岗位清单按 view.groups 渲染并回显展开态与状态筛选置灰态'
+  /class="sg-station-dot"/.test(canvas.tpl) && /\{\{ st\.label \}\}/.test(canvas.tpl)
+    && /\{\{ st\.count \}\}/.test(canvas.tpl) && /:title="stationLabel\(st\)"/.test(canvas.tpl),
+  '站点展示状态圆点、时间标签、子会话数量与悬浮说明'
 )
 assert(
-  /class="sg-group-head"/.test(canvas.tpl) && /:aria-expanded="isOpen\(g\.key\)"/.test(canvas.tpl)
-    && /@click="toggleGroup\(g\.key\)"/.test(canvas.tpl),
-  '岗位行可点击展开/收起并输出 aria-expanded'
+  /class="sg-station-now"/.test(canvas.tpl) && /现在/.test(canvas.tpl),
+  '时间轴末端固定展示「现在」标记'
 )
 assert(
-  /class="sg-dist"/.test(canvas.tpl) && /v-for="seg in distSegs\(g\)"/.test(canvas.tpl)
-    && /isDimStatus\(seg\.key\)/.test(canvas.tpl) && /STATUS_BAR_COLORS\[seg\.key\]/.test(canvas.tpl),
-  '岗位行渲染四态分布迷你条并按状态筛选置灰分段'
+  /v-if="selectedStation"/.test(canvas.tpl) && /class="sg-detail"/.test(canvas.tpl)
+    && /selectedStation\.rangeLabel/.test(canvas.tpl) && /selectedStation\.count \}\} 个子会话/.test(canvas.tpl)
+    && /stationDistText\(selectedStation\)/.test(canvas.tpl),
+  '下方明细面板展示选中站点范围、数量与四态分布'
 )
 assert(
-  /groupCountsText\(g\)/.test(canvas.tpl) && /g\.count \}\} 个子会话/.test(canvas.tpl)
-    && /v-if="g\.latestLabel"/.test(canvas.tpl) && /最近 \{\{ g\.latestLabel \}\}/.test(canvas.tpl),
-  '岗位行展示子会话数量、四态数量文案与最近活动时间'
+  /class="sg-detail-step"/.test(canvas.tpl) && /:disabled="!hasPrev"/.test(canvas.tpl)
+    && /@click="goStation\(-1\)"/.test(canvas.tpl) && /‹ 上一站/.test(canvas.tpl)
+    && /:disabled="!hasNext"/.test(canvas.tpl) && /@click="goStation\(1\)"/.test(canvas.tpl)
+    && /下一站 ›/.test(canvas.tpl),
+  '明细面板右上提供上一站/下一站按钮并在边界禁用'
 )
 assert(
-  /v-if="isOpen\(g\.key\)"/.test(canvas.tpl) && /v-for="it in visibleRows\(g\)"/.test(canvas.tpl)
-    && /class="sg-row"/.test(canvas.tpl) && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl),
-  '展开岗位后按 visibleRows 渲染子会话行，点击透传 open-node'
+  /v-for="it in selectedStation\.items"/.test(canvas.tpl) && /class="sg-detail-card"/.test(canvas.tpl)
+    && /'status-' \+ it\.status/.test(canvas.tpl) && /'is-dim': isDimStatus\(it\.status\)/.test(canvas.tpl)
+    && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl) && /cardMeta\(it\)/.test(canvas.tpl),
+  '明细卡片网格展示选中站点子会话，按状态筛选置灰，点击透传 open-node'
 )
 assert(
-  /class="sg-row-dot"/.test(canvas.tpl) && /statusFlag\(it\.status\)/.test(canvas.tpl)
-    && /rowMeta\(it\)/.test(canvas.tpl),
-  '子会话行展示状态圆点、需处理/运行中标记与耗时文件时间文案'
-)
-assert(
-  /v-if="g\.count > view\.visibleLimit"/.test(canvas.tpl) && /@click="toggleShowAll\(g\.key\)"/.test(canvas.tpl)
-    && /展开其余 /.test(canvas.tpl) && /收起子会话/.test(canvas.tpl),
-  '超出默认可见上限时展示「展开其余 N 个子会话」并支持收起'
-)
-assert(
-  /function visibleRows\(group\)[\s\S]{0,260}slice\(0, view\.value\.visibleLimit\)/.test(canvas.src)
-    && /function toggleGroup\(key\)/.test(canvas.src) && /function toggleShowAll\(key\)/.test(canvas.src),
-  '画布提供展开/收起与可见行截断函数'
-)
-assert(
-  /const expandedKeys = ref\(\[\]\)/.test(canvas.src) && /const showAllMap = ref\(\{\}\)/.test(canvas.src)
-    && /function applyDefaultExpanded\(\)/.test(canvas.src)
-    && /watch\(\s*\(\) => rootNode\.value\?\.id \|\| ''/.test(canvas.src),
-  '画布维护展开岗位与展开全部状态，根会话切换时重置并应用默认展开'
+  /const selectedKey = ref\(''\)/.test(canvas.src) && /const activeKey = computed\(/.test(canvas.src)
+    && /function selectStation\(key\)/.test(canvas.src) && /function goStation\(step\)/.test(canvas.src)
+    && /watch\(\s*\(\) => rootNode\.value\?\.id \|\| ''/.test(canvas.src)
+    && /selectedKey\.value = view\.value\.defaultKey/.test(canvas.src),
+  '画布维护选中站点 key，根会话切换时清空，站点失效回退默认站点，支持站点与上下站切换'
 )
 assert(
   /function isDimStatus\(status\)/.test(canvas.src)
     && /if \(filter === 'all' \|\| !GRAPH_STATUS\[filter\]\) return false/.test(canvas.src)
     && /return status !== filter/.test(canvas.src)
-    && /function isGroupDim\(group\)/.test(canvas.src),
-  '画布按 statusFilter 置灰不匹配岗位、异常卡与子会话行'
+    && /function isStationDim\(station\)/.test(canvas.src)
+    && /distribution\[filter\] > 0/.test(canvas.src),
+  '画布按 statusFilter 置灰不匹配站点与明细卡片'
 )
 assert(
-  /function focusMeta\(it\)[\s\S]{0,240}需处理/.test(canvas.src)
-    && /function rowMeta\(it\)[\s\S]{0,800}formatListTime\(activityAt, nowMs\.value\)/.test(canvas.src)
-    && /function statusFlag\(status\)/.test(canvas.src),
-  '画布提供异常卡副文案、子会话行副文案与状态标记计算'
+  /function stationLabel\(station\)/.test(canvas.src) && /function stationDistText\(station\)/.test(canvas.src)
+    && /function cardMeta\(it\)/.test(canvas.src) && /需处理/.test(canvas.src),
+  '画布提供站点读屏文案、四态分布文案与明细卡片副文案计算'
 )
 assert(
   /const emit = defineEmits\(\['open-node', 'open-file'\]\)/.test(canvas.src)
@@ -290,14 +283,10 @@ assert(
   '画布 defineProps / defineEmits 契约保持不变'
 )
 assert(
-  /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl)
-    && /按岗位收纳到下方清单/.test(canvas.tpl),
-  '无子会话显示空态提示'
-)
-assert(
-  /\.sg-focus\s*\{/.test(canvas.src) && /\.sg-group\s*\{/.test(canvas.src) && /\.sg-group-body\s*\{/.test(canvas.src)
-    && /\.sg-row\s*\{/.test(canvas.src) && /\.sg-expand\s*\{/.test(canvas.src),
-  '异常置顶区、岗位折叠行与展开区样式已补齐'
+  /\.sg-stations-track\s*\{/.test(canvas.src) && /\.sg-station\s*\{/.test(canvas.src)
+    && /\.sg-station-dot\s*\{/.test(canvas.src) && /\.sg-detail\s*\{/.test(canvas.src)
+    && /\.sg-detail-card\s*\{/.test(canvas.src) && /\.sg-detail-step\s*\{/.test(canvas.src),
+  '时间站点轨道、站点圆点、明细面板与卡片样式已补齐'
 )
 assert(
   /prefers-reduced-motion: reduce/.test(canvas.src) && /animation: none !important/.test(canvas.src),
@@ -524,10 +513,10 @@ assert(
   '切换会话或离开时重置状态筛选为全部'
 )
 assert(
-  /失败 · 「需处理」进入异常置顶区/.test(page.tpl)
-    && /点击岗位展开或收起，展开后默认显示 5 条并可展开其余/.test(page.tpl)
-    && !/横轴为派发时间/.test(page.tpl),
-  '图例文案更新为岗位树形折叠清单与异常置顶口径'
+  /站点圆点标记该时刻最需关注状态/.test(page.tpl)
+    && /点击时间站点切换下方明细，或用上一站\/下一站切换/.test(page.tpl)
+    && !/异常置顶区/.test(page.tpl),
+  '图例文案更新为横向时间站点口径'
 )
 assert(
   /<SubSessionDialog v-model="dialogVisible" :node="dialogNode" \/>/.test(page.tpl)

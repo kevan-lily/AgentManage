@@ -1,7 +1,7 @@
 // 会话关系图纯函数断言（Node 直跑，无测试框架，与项目 verify-*.mjs 同风格）
 // 运行方式：node scripts/verify-session-graph.mjs
 // 覆盖：状态判定四态与优先级、字段归一容错、耗时与格式化、图谱构建与排序统计、
-//       文件挂载、补丁解析（行分类/截断/空）、岗位树形分组与异常置顶、岗位映射与兜底
+//       文件挂载、补丁解析（行分类/截断/空）、时间站点聚合与排序、岗位映射与兜底
 import {
   GRAPH_STATUS,
   sessionStatusOf,
@@ -11,9 +11,8 @@ import {
   durationOf,
   formatDuration,
   parseDiffPatch,
-  buildRoleGroups,
-  ROLE_GROUP_ORDER,
-  GROUP_VISIBLE_LIMIT,
+  buildTimeStations,
+  MAX_TIME_STATIONS,
   formatListTime,
   roleKeyOfAgent,
   roleFxOfAgent,
@@ -162,80 +161,93 @@ const emptyPatch = parseDiffPatch('')
 assert(emptyPatch.lines.length === 0 && !emptyPatch.truncated && emptyPatch.additions === 0 && emptyPatch.deletions === 0, '空补丁返回空结果')
 assert(parseDiffPatch(null).lines.length === 0 && parseDiffPatch(undefined).lines.length === 0, '非法补丁不崩')
 
-// ===== 用例 7：岗位树形折叠清单（方案 D，2026-12-22 用户确认）=====
+// ===== 用例 7：横向时间站点（方案 K，2026-12-22 用户确认）=====
 
 const DAY_BASE = new Date(2026, 11, 21, 14, 0, 0).getTime()
 const MIN = 60 * 1000
 
-const treeNode = (over = {}) => ({
+const stationNode = (over = {}) => ({
   id: 'x', title: '任务', status: 'completed', roleKey: 'frontend', roleLabel: '前端工程师', color: '#409EFF',
   created: DAY_BASE, updated: DAY_BASE + 2 * MIN, durationMs: 5 * MIN, files: [],
   ...over
 })
 
-assert(ROLE_GROUP_ORDER.join(',') === 'architect,frontend,backend,tester,dba,git_admin,generic', '岗位固定顺序常量正确')
-assert(GROUP_VISIBLE_LIMIT === 5, '岗位展开默认可见行数固定为 5')
+assert(MAX_TIME_STATIONS === 8, '时间站点数量上限常量固定为 8')
 
-const treeEmpty = buildRoleGroups([], { now: DAY_BASE })
-assert(treeEmpty.groups.length === 0 && treeEmpty.focus.length === 0 && treeEmpty.defaultExpandedKey === ''
-  && treeEmpty.visibleLimit === GROUP_VISIBLE_LIMIT, '空子会话返回空岗位/异常区与默认可见上限')
-assert(buildRoleGroups(null).groups.length === 0 && buildRoleGroups('x').focus.length === 0, '非法 children 按空集合处理不崩')
-assert(buildRoleGroups([null, 'x', 1]).groups.length === 0, '数组内非对象元素被跳过')
+const stEmpty = buildTimeStations([], { now: DAY_BASE })
+assert(stEmpty.stations.length === 0 && stEmpty.bucketMs === 60000 && stEmpty.defaultKey === ''
+  && stEmpty.maxStations === MAX_TIME_STATIONS, '空子会话返回空站点、默认桶宽、空默认 key 与上限 8')
+assert(buildTimeStations(null).stations.length === 0 && buildTimeStations('x').stations.length === 0
+  && buildTimeStations(undefined).maxStations === MAX_TIME_STATIONS, '非法 children 按空集合处理不崩')
+assert(buildTimeStations([null, 'x', 1]).stations.length === 0, '数组内非对象元素被跳过')
 
-// 岗位分组、固定顺序、四态分布与异常置顶排序
-const treeNow = DAY_BASE + 30 * MIN
-const treeInput = [
-  treeNode({ id: 'ar1', status: 'completed', roleKey: 'architect', roleLabel: '架构师', color: '#8B5CF6', created: DAY_BASE + 1 * MIN, updated: DAY_BASE + 2 * MIN }),
-  treeNode({ id: 'f1', status: 'completed', created: DAY_BASE + 2 * MIN, updated: DAY_BASE + 4 * MIN }),
-  treeNode({ id: 'f2', status: 'failed', created: DAY_BASE + 3 * MIN, updated: DAY_BASE + 8 * MIN }),
-  treeNode({ id: 'f3', status: 'running', created: DAY_BASE + 4 * MIN, updated: DAY_BASE + 12 * MIN, durationMs: 0 }),
-  treeNode({ id: 'f4', status: 'waiting', created: null, updated: null }),
-  treeNode({ id: 'b1', status: 'running', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE + 6 * MIN, updated: DAY_BASE + 18 * MIN, durationMs: 2 * MIN }),
-  treeNode({ id: 'f5', status: 'weird', created: DAY_BASE + 7 * MIN, updated: DAY_BASE + 9 * MIN })
+// 同一时间桶聚合、未知时间站点排最前、站点内排序与四态分布
+const stationInput = [
+  stationNode({ id: 'a1', status: 'completed', created: DAY_BASE, updated: DAY_BASE + 1 * MIN }),
+  stationNode({ id: 'a2', status: 'failed', created: DAY_BASE, updated: DAY_BASE + 8 * MIN }),
+  stationNode({ id: 'a3', status: 'running', created: DAY_BASE, updated: DAY_BASE + 12 * MIN }),
+  stationNode({ id: 'a4', status: 'waiting', created: DAY_BASE, updated: DAY_BASE + 9 * MIN }),
+  stationNode({ id: 'a5', status: 'weird', created: DAY_BASE, updated: DAY_BASE + 10 * MIN }),
+  stationNode({ id: 'a6', status: 'completed', created: null, updated: null })
 ]
-const treeBefore = JSON.stringify(treeInput)
-const tree = buildRoleGroups(treeInput, { now: treeNow })
-assert(JSON.stringify(treeInput) === treeBefore, 'buildRoleGroups 不修改入参数组')
-assert(tree.groups.length === 3 && tree.groups[0].key === 'architect' && tree.groups[1].key === 'frontend'
-  && tree.groups[2].key === 'backend', '按固定岗位顺序输出分组（架构师→前端→后端，仅保留有子会话岗位）')
-const frontGroup = tree.groups[1]
-const backGroup = tree.groups[2]
-assert(frontGroup.count === 5 && backGroup.count === 1 && tree.groups[0].count === 1, '各岗位子会话计数正确')
-assert(frontGroup.distribution.completed === 1 && frontGroup.distribution.failed === 1
-  && frontGroup.distribution.running === 1 && frontGroup.distribution.waiting === 2,
-  '四态分布计数正确，非法状态按 waiting 兜底')
-assert(frontGroup.roleLabel === '前端工程师' && frontGroup.short === '前' && frontGroup.color === '#409EFF', '岗位名/头像字符/主色取自节点')
-assert(frontGroup.items.map((it) => it.index).join(',') === '2,3,6,4,1',
-  '组内明细按失败→运行中→等待中→已完成排序，同状态最近活动优先，缺失时间排后')
-assert(tree.focus.map((it) => it.index).join(',') === '2,5,3'
-  && tree.focus.every((it) => it.status === 'failed' || it.status === 'running'),
-  '异常置顶区仅含失败与运行中，失败在前且同状态最近活动优先')
-assert(tree.defaultExpandedKey === 'frontend', '默认展开首个含失败子会话的岗位')
-assert(frontGroup.latestAt === DAY_BASE + 12 * MIN && frontGroup.latestLabel === '14:12', '岗位最近活动时间取组内活动最大值并格式化')
-assert(backGroup.latestLabel === '14:18' && tree.groups[0].latestLabel === '14:02', '各岗位最近活动标签分别计算')
+const stationBefore = JSON.stringify(stationInput)
+const stationView = buildTimeStations(stationInput, { now: DAY_BASE + 30 * MIN })
+assert(JSON.stringify(stationInput) === stationBefore, 'buildTimeStations 不修改入参数组')
+assert(stationView.stations.length === 2 && stationView.stations[0].key === 'unknown'
+  && stationView.stations[1].key === 't-' + DAY_BASE, '未知时间站点排最前，时间桶站点按时间升序输出')
+const unknownStation = stationView.stations[0]
+const timedStation = stationView.stations[1]
+assert(unknownStation.start === null && unknownStation.end === null
+  && unknownStation.label === '未记录时间' && unknownStation.rangeLabel === '未记录时间',
+  '未记录时间站点起止为 null，标签与范围文案为「未记录时间」')
+assert(timedStation.count === 5 && timedStation.distribution.completed === 1
+  && timedStation.distribution.failed === 1 && timedStation.distribution.running === 1
+  && timedStation.distribution.waiting === 2, '时间桶聚合 5 条且四态分布正确（非法状态按 waiting 兜底）')
+assert(timedStation.status === 'failed', '站点最需关注状态优先取失败')
+assert(timedStation.items.map((it) => it.index).join(',') === '1,2,4,3,0',
+  '站点内明细按失败→运行中→等待中→已完成排序，同状态最近活动优先，缺失时间排后')
+assert(timedStation.items.every((it) => 'index' in it && 'node' in it && 'status' in it && 'activityAt' in it),
+  '站点明细字段为 index/node/status/activityAt')
+assert(timedStation.label === '14:00' && timedStation.rangeLabel === '14:00–14:01', '同日站点标签 HH:mm，范围标签 HH:mm–HH:mm')
+assert(stationView.defaultKey === 't-' + DAY_BASE, '默认选中最后一个站点')
+assert(stationView.stations.every((st, i) => st.index === i), '站点 index 按输出顺序 0 起编号')
 
-// 未知岗位、非法颜色与缺失时间兜底
-const treeFallback = buildRoleGroups([
-  treeNode({ roleKey: 'unknown', roleLabel: '', color: 'bad', status: 'weird', created: null, updated: null })
-], { now: DAY_BASE })
-assert(treeFallback.groups.length === 1 && treeFallback.groups[0].key === 'generic', '未知岗位归入 generic 分组')
-assert(treeFallback.groups[0].roleLabel === '通用代理' && /^#[0-9a-fA-F]{6}$/.test(treeFallback.groups[0].color), '未知岗位文案与配色回退通用代理')
-assert(treeFallback.groups[0].distribution.waiting === 1 && treeFallback.groups[0].latestAt === null
-  && treeFallback.groups[0].latestLabel === '', '非法状态按 waiting 兜底，缺失时间 latestAt 为 null 且标签为空串')
+// 站点最需关注状态优先级：失败 > 运行中 > 等待中 > 已完成
+const stOf = (list) => buildTimeStations(list, { now: DAY_BASE }).stations[0].status
+assert(stOf([stationNode({ status: 'completed' })]) === 'completed', '仅已完成时站点状态为 completed')
+assert(stOf([stationNode({ status: 'completed' }), stationNode({ status: 'waiting' })]) === 'waiting', '含等待中（无失败/运行中）站点状态为 waiting')
+assert(stOf([stationNode({ status: 'waiting' }), stationNode({ status: 'running' })]) === 'running', '含运行中（无失败）站点状态为 running')
+assert(stOf([stationNode({ status: 'running' }), stationNode({ status: 'failed' })]) === 'failed', '含失败时站点状态为 failed')
 
-// 默认展开优先级与可见上限
-const onlyCompleted = buildRoleGroups([treeNode({ id: 'c1', roleKey: 'tester', roleLabel: '测试工程师' })], {})
-assert(onlyCompleted.defaultExpandedKey === 'tester', '无失败/运行中时默认展开首个岗位')
-const withRunning = buildRoleGroups([
-  treeNode({ id: 'c1', roleKey: 'architect', roleLabel: '架构师', status: 'completed' }),
-  treeNode({ id: 'r1', roleKey: 'backend', roleLabel: '后端工程师', status: 'running' })
-], {})
-assert(withRunning.defaultExpandedKey === 'backend', '无失败时默认展开首个含运行中子会话的岗位')
-const limited = buildRoleGroups(treeInput, { now: treeNow, visibleLimit: 3 })
-assert(limited.visibleLimit === 3, '可见上限可由参数覆盖')
-assert(buildRoleGroups(treeInput, { visibleLimit: 0 }).visibleLimit === GROUP_VISIBLE_LIMIT
-  && buildRoleGroups(treeInput, { visibleLimit: NaN }).visibleLimit === GROUP_VISIBLE_LIMIT,
-  '非法可见上限回退默认 5')
+// 时间桶合并与上限：跨 30 分钟 30 条、上限 4 时合并为不超过 4 个站点且桶宽大于 1 分钟
+const spread = []
+for (let i = 0; i < 30; i += 1) {
+  spread.push(stationNode({ id: 'sp' + i, created: DAY_BASE + i * MIN, updated: DAY_BASE + i * MIN }))
+}
+const capped = buildTimeStations(spread, { now: DAY_BASE + 30 * MIN, maxStations: 4 })
+assert(capped.maxStations === 4 && capped.stations.length <= 4 && capped.bucketMs > MIN,
+  '站点超过 maxStations 时按分钟向上合并时间桶，站点数不超过上限')
+assert(capped.stations.reduce((sum, st) => sum + st.count, 0) === 30, '合并后子会话总数不丢')
+assert(capped.stations.every((st) => st.end - st.start === capped.bucketMs), '每个站点起止跨度等于桶宽')
+assert(capped.stations.every((st, i, arr) => i === 0 || st.start > arr[i - 1].start), '站点按开始时间严格升序')
+assert(capped.defaultKey === capped.stations[capped.stations.length - 1].key, '默认站点为最后一个时间站点')
+
+// 上限参数解析：小数向下取整、小于 1 或非有限数值回退默认 8
+const oneStation = buildTimeStations(spread, { maxStations: 1.9 })
+assert(oneStation.maxStations === 1 && oneStation.stations.length <= 1, 'maxStations 小数向下取整且站点数受约束')
+assert(buildTimeStations(spread, { maxStations: 0 }).maxStations === MAX_TIME_STATIONS
+  && buildTimeStations(spread, { maxStations: -3 }).maxStations === MAX_TIME_STATIONS
+  && buildTimeStations(spread, { maxStations: NaN }).maxStations === MAX_TIME_STATIONS
+  && buildTimeStations(spread, { maxStations: Infinity }).maxStations === MAX_TIME_STATIONS,
+  '非法 maxStations 回退默认 8')
+const badOpts = buildTimeStations(spread, { now: NaN, maxStations: 'x' })
+assert(badOpts.stations.length > 0 && badOpts.maxStations === MAX_TIME_STATIONS, '非法 now/maxStations 不崩溃')
+
+// 全部缺失时间时只有未记录时间站点
+const onlyUnknown = buildTimeStations([stationNode({ id: 'u1', created: null, updated: null })], { now: DAY_BASE })
+assert(onlyUnknown.stations.length === 1 && onlyUnknown.stations[0].key === 'unknown'
+  && onlyUnknown.bucketMs === 60000 && onlyUnknown.defaultKey === 'unknown',
+  '全部时间缺失时仅生成未记录时间站点，桶宽保持 60000')
 
 // 列表时间格式化
 assert(formatListTime(DAY_BASE + 12 * MIN, DAY_BASE + 30 * MIN) === '14:12', '同自然日格式化为 HH:mm')
@@ -243,8 +255,9 @@ const nextDay = new Date(2026, 11, 22, 0, 10, 0).getTime()
 const prevLate = new Date(2026, 11, 21, 23, 50, 0).getTime()
 assert(formatListTime(prevLate, nextDay) === '12-21 23:50', '跨自然日格式化为 MM-DD HH:mm')
 assert(formatListTime(NaN) === '' && formatListTime(null, nextDay) === '', '非法时间返回空串')
-const crossTree = buildRoleGroups([treeNode({ created: prevLate, updated: prevLate })], { now: nextDay })
-assert(crossTree.groups[0].latestLabel === '12-21 23:50', '岗位最近活动标签跨天带月-日')
+const crossStation = buildTimeStations([stationNode({ created: prevLate, updated: prevLate })], { now: nextDay })
+assert(crossStation.stations[0].label === '12-21 23:50'
+  && crossStation.stations[0].rangeLabel === '12-21 23:50–12-21 23:51', '跨天站点标签与范围均带月-日')
 
 // ===== 用例 8：岗位映射 =====
 

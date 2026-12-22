@@ -1,10 +1,11 @@
 <!--
-  SessionGraphCanvas：会话关系图画布（方案 D 岗位树形折叠清单 + 异常置顶，2026-12-22 用户确认）
+  SessionGraphCanvas：会话关系图画布（方案 K 横向时间站点 + 下方明细面板，2026-12-22 用户确认）
   - 根会话行：SessionGraphNode 根节点 + 子会话完成进度分段条
-  - 异常置顶区：失败与运行中子会话固定列在岗位清单上方，点击打开详情
-  - 岗位清单：按固定岗位顺序折叠/展开；岗位行展示四态分布迷你条、四态数量与最近活动时间；
-    展开后子会话按失败→运行中→等待中→已完成排序，默认最多 5 条并支持展开其余/收起
-  - 顶部四态统计筛选：不匹配状态的岗位、异常卡与子会话行变淡
+  - 时间站点轨道：按子会话派发时间聚合为最多 8 个时间站点，圆点颜色表示该时刻最需关注状态，
+    站点下方展示时间标签与数量，末端固定「现在」标记；点击站点切换下方明细
+  - 下方明细面板：显示选中站点的范围、数量、四态分布、上一站/下一站按钮与明细卡片网格；
+    明细卡按失败→运行中→等待中→已完成排序，点击透传 open-node
+  - 顶部四态统计筛选：不匹配状态的站点与明细卡变淡
   - 根节点（首席技术官会话）支持点击打开详情抽屉与文件差异弹窗
   - 所有持续动画在 prefers-reduced-motion: reduce 下关闭
 -->
@@ -42,96 +43,79 @@
       <!-- 无子会话空态提示 -->
       <div v-if="children.length === 0" class="sg-empty-hint">
         <div class="sg-empty-title">当前会话暂未派发子会话</div>
-        <div class="sg-empty-desc">首席技术官派发任务后，子会话会按岗位收纳到下方清单</div>
+        <div class="sg-empty-desc">首席技术官派发任务后，子会话会按派发时间排列到时间站点上</div>
       </div>
 
       <template v-else>
-        <!-- 异常置顶区：失败与运行中始终置顶显示 -->
-        <section v-if="view.focus.length > 0" class="sg-focus" aria-label="需处理与运行中">
-          <div class="sg-focus-head">
-            <span class="sg-focus-title">需处理与运行中</span>
-            <span class="sg-focus-sub">失败 {{ stats.failed }} · 运行中 {{ stats.running }} · 始终置顶显示</span>
-          </div>
-          <div class="sg-focus-grid">
+        <!-- 时间站点标题 -->
+        <div class="sg-stations-hd">
+          <span class="sg-stations-title">派发时间站点</span>
+          <span class="sg-stations-sub">{{ view.stations.length }} 个时间站点 · {{ stats.total }} 个子会话 · 点击站点查看该时刻明细</span>
+        </div>
+
+        <!-- 横向时间站点轨道 -->
+        <div class="sg-stations-scroll">
+          <div class="sg-stations-track" role="tablist" aria-label="派发时间站点">
             <button
-              v-for="it in view.focus"
-              :key="'focus-' + it.index"
+              v-for="st in view.stations"
+              :key="'station-' + st.key"
               type="button"
-              class="sg-focus-card"
+              role="tab"
+              class="sg-station"
+              :class="['st-' + st.status, { 'is-active': st.key === activeKey, 'is-dim': isStationDim(st) }]"
+              :aria-selected="st.key === activeKey"
+              :title="stationLabel(st)"
+              @click="selectStation(st.key)"
+            >
+              <span class="sg-station-dot" aria-hidden="true" />
+              <span class="sg-station-time">{{ st.label }}</span>
+              <span class="sg-station-count">{{ st.count }}</span>
+            </button>
+            <span class="sg-station-now" aria-hidden="true"><i />现在</span>
+          </div>
+        </div>
+
+        <!-- 下方明细面板 -->
+        <section v-if="selectedStation" class="sg-detail" aria-label="选中时间站点明细">
+          <div class="sg-detail-head">
+            <div class="sg-detail-title">
+              <span class="sg-detail-range">{{ selectedStation.rangeLabel }}</span>
+              <span class="sg-detail-count">{{ selectedStation.count }} 个子会话</span>
+              <span class="sg-detail-dist">{{ stationDistText(selectedStation) }}</span>
+            </div>
+            <div class="sg-detail-nav">
+              <button
+                type="button"
+                class="sg-detail-step"
+                :disabled="!hasPrev"
+                @click="goStation(-1)"
+              >‹ 上一站</button>
+              <button
+                type="button"
+                class="sg-detail-step"
+                :disabled="!hasNext"
+                @click="goStation(1)"
+              >下一站 ›</button>
+            </div>
+          </div>
+          <div class="sg-detail-grid">
+            <button
+              v-for="it in selectedStation.items"
+              :key="'detail-' + it.index"
+              type="button"
+              class="sg-detail-card"
               :class="['status-' + it.status, { 'is-dim': isDimStatus(it.status) }]"
               :title="nodeTitle(it.node)"
               @click="emit('open-node', it.node)"
             >
-              <span class="sg-focus-bar" aria-hidden="true" />
-              <span class="sg-focus-main">
-                <span class="sg-focus-name">{{ nodeTitle(it.node) }}</span>
-                <span class="sg-focus-meta">{{ focusMeta(it) }}</span>
+              <span class="sg-detail-bar" aria-hidden="true" />
+              <span class="sg-detail-main">
+                <span class="sg-detail-name">{{ nodeTitle(it.node) }}</span>
+                <span class="sg-detail-meta">{{ cardMeta(it) }}</span>
               </span>
             </button>
           </div>
         </section>
-
-        <!-- 岗位树形折叠清单 -->
-        <div class="sg-tree-hd">
-          <span class="sg-tree-title">按岗位查看子会话</span>
-          <span class="sg-tree-sub">{{ view.groups.length }} 个岗位 · {{ stats.total }} 个子会话 · 点击岗位展开或收起</span>
-        </div>
-
-        <div class="sg-groups">
-          <section
-            v-for="g in view.groups"
-            :key="'group-' + g.key"
-            class="sg-group"
-            :class="{ 'is-open': isOpen(g.key), 'is-dim': isGroupDim(g) }"
-          >
-            <button
-              type="button"
-              class="sg-group-head"
-              :aria-expanded="isOpen(g.key)"
-              :title="isOpen(g.key) ? '点击收起该岗位子会话' : '点击展开该岗位子会话'"
-              @click="toggleGroup(g.key)"
-            >
-              <span class="sg-group-caret" aria-hidden="true">{{ isOpen(g.key) ? '▾' : '▸' }}</span>
-              <span class="sg-group-bar" :style="{ background: g.color }" aria-hidden="true" />
-              <span class="sg-group-ava" :style="{ background: g.color }" aria-hidden="true">{{ g.short }}</span>
-              <span class="sg-group-name">{{ g.roleLabel }}</span>
-              <span class="sg-group-count">{{ g.count }} 个子会话</span>
-              <span class="sg-dist" role="img" :aria-label="distLabel(g)">
-                <i
-                  v-for="seg in distSegs(g)"
-                  :key="seg.key"
-                  :class="{ 'is-dim-seg': isDimStatus(seg.key) }"
-                  :style="{ flex: seg.count, background: STATUS_BAR_COLORS[seg.key] }"
-                />
-              </span>
-              <span class="sg-group-dcount">{{ groupCountsText(g) }}</span>
-              <span v-if="g.latestLabel" class="sg-group-time">最近 {{ g.latestLabel }}</span>
-            </button>
-
-            <div v-if="isOpen(g.key)" class="sg-group-body">
-              <button
-                v-for="it in visibleRows(g)"
-                :key="'row-' + it.index"
-                type="button"
-                class="sg-row"
-                :class="['status-' + it.status, { 'is-dim': isDimStatus(it.status) }]"
-                :title="nodeTitle(it.node)"
-                @click="emit('open-node', it.node)"
-              >
-                <span class="sg-row-dot" :class="'dot-' + it.status" aria-hidden="true" />
-                <span class="sg-row-title">{{ nodeTitle(it.node) }}</span>
-                <span v-if="statusFlag(it.status)" class="sg-row-flag" :class="'flag-' + it.status">{{ statusFlag(it.status) }}</span>
-                <span class="sg-row-meta">{{ rowMeta(it) }}</span>
-              </button>
-              <button
-                v-if="g.count > view.visibleLimit"
-                type="button"
-                class="sg-expand"
-                @click="toggleShowAll(g.key)"
-              >{{ isShowAll(g.key) ? '收起子会话 ▴' : '展开其余 ' + (g.count - view.visibleLimit) + ' 个子会话 ▾' }}</button>
-            </div>
-          </section>
-        </div>
       </template>
     </div>
   </div>
@@ -140,62 +124,73 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import SessionGraphNode from './SessionGraphNode.vue'
-import { buildRoleGroups, GRAPH_STATUS, formatDuration, formatListTime } from '../../utils/sessionGraph.js'
+import { buildTimeStations, GRAPH_STATUS, formatDuration } from '../../utils/sessionGraph.js'
 
 const props = defineProps({
   // 关系图数据（buildSessionGraph + attachFiles 产物）：{ root, children, stats }
   graph: { type: Object, default: null },
   // 顶部四态统计筛选：'all' | 'running' | 'completed' | 'failed' | 'waiting'
   statusFilter: { type: String, default: 'all' },
-  // 页面轮询时间（毫秒时间戳）：用于列表时间与「最近」标签格式化
+  // 页面轮询时间（毫秒时间戳）：用于时间站点标签格式化
   now: { type: Number, default: 0 }
 })
 
 const emit = defineEmits(['open-node', 'open-file'])
 
-// 岗位分布迷你条四态颜色（顺序：完成、运行中、失败、等待中）
-const STATUS_BAR_COLORS = {
-  completed: '#22c55e',
-  running: '#3b82f6',
-  failed: '#ef4444',
-  waiting: '#cbd5e1'
-}
-const DIST_KEYS = ['completed', 'running', 'failed', 'waiting']
-
 const children = computed(() => (Array.isArray(props.graph?.children) ? props.graph.children : []))
 const rootNode = computed(() => props.graph?.root || null)
 const nowMs = computed(() => (Number.isFinite(props.now) && props.now > 0 ? props.now : Date.now()))
 
-// 岗位树形折叠清单数据：由纯函数计算，组件只负责展开态与展示
-const view = computed(() => buildRoleGroups(children.value, { now: nowMs.value }))
+// 时间站点数据：由纯函数计算，组件只负责选中态与展示
+const view = computed(() => buildTimeStations(children.value, { now: nowMs.value }))
 
-// 已展开岗位 key 列表与「展开全部」集合（默认展开首个异常岗位，用户手动切换后不被轮询覆盖）
-const expandedKeys = ref([])
-const showAllMap = ref({})
-let expandedInitialized = false
+// 选中站点 key：用户点击后固定，轮询刷新时若站点仍存在则保持，否则回退默认站点
+const selectedKey = ref('')
 
-function applyDefaultExpanded() {
-  if (expandedInitialized) return
-  const key = view.value.defaultExpandedKey
-  if (!key) return
-  expandedKeys.value = [key]
-  expandedInitialized = true
-}
-
-// 切换根会话时重置展开态并重新应用默认展开
+// 切换根会话时清空选中站点
 watch(
   () => rootNode.value?.id || '',
   () => {
-    expandedInitialized = false
-    expandedKeys.value = []
-    showAllMap.value = {}
-    applyDefaultExpanded()
+    selectedKey.value = ''
+  }
+)
+
+// 站点列表变化时校正选中站点：失效回退 defaultKey（默认最后一个站点）
+watch(
+  () => view.value.stations,
+  (list) => {
+    if (!Array.isArray(list) || !list.some((st) => st.key === selectedKey.value)) {
+      selectedKey.value = view.value.defaultKey
+    }
   },
   { immediate: true }
 )
 
-// 首次拿到子会话数据时补一次默认展开（空集合阶段 defaultExpandedKey 为空串）
-watch(() => view.value.defaultExpandedKey, () => applyDefaultExpanded(), { immediate: true })
+// 当前生效站点 key：selectedKey 有效用 selectedKey，否则用 defaultKey
+const activeKey = computed(() => {
+  const list = view.value.stations
+  if (list.some((st) => st.key === selectedKey.value)) return selectedKey.value
+  return view.value.defaultKey
+})
+
+const selectedIndex = computed(() => view.value.stations.findIndex((st) => st.key === activeKey.value))
+const selectedStation = computed(() => view.value.stations[selectedIndex.value] || null)
+const hasPrev = computed(() => selectedIndex.value > 0)
+const hasNext = computed(() => selectedIndex.value >= 0 && selectedIndex.value < view.value.stations.length - 1)
+
+// 点击站点切换选中
+function selectStation(key) {
+  if (typeof key !== 'string' || !key) return
+  if (!view.value.stations.some((st) => st.key === key)) return
+  selectedKey.value = key
+}
+
+// 上一站 / 下一站切换：越界不动作
+function goStation(step) {
+  const next = selectedIndex.value + (step < 0 ? -1 : 1)
+  if (next < 0 || next >= view.value.stations.length) return
+  selectedKey.value = view.value.stations[next].key
+}
 
 // 子会话统计：缺字段兜底 0；进度分段条按四态数量分配宽度
 const stats = computed(() => {
@@ -225,69 +220,41 @@ const progressLabel = computed(() => {
   return `子会话 ${s.total}：已完成 ${s.completed}，运行中 ${s.running}，失败 ${s.failed}，等待中 ${s.waiting}`
 })
 
-// 岗位是否展开
-function isOpen(key) {
-  return expandedKeys.value.includes(key)
-}
-
-// 点击岗位行切换展开/收起
-function toggleGroup(key) {
-  if (typeof key !== 'string' || !key) return
-  expandedInitialized = true
-  expandedKeys.value = isOpen(key)
-    ? expandedKeys.value.filter((k) => k !== key)
-    : [...expandedKeys.value, key]
-}
-
-// 该岗位是否已展开全部子会话
-function isShowAll(key) {
-  return showAllMap.value[key] === true
-}
-
-// 切换某岗位「展开其余 / 收起子会话」
-function toggleShowAll(key) {
-  if (typeof key !== 'string' || !key) return
-  showAllMap.value = { ...showAllMap.value, [key]: !isShowAll(key) }
-}
-
-// 当前可见子会话行：未展开全部时截取到默认上限
-function visibleRows(group) {
-  if (!group || !Array.isArray(group.items)) return []
-  return isShowAll(group.key) ? group.items : group.items.slice(0, view.value.visibleLimit)
-}
-
-// 不匹配状态筛选的岗位/卡片/子会话行置灰：筛选为 all 或非法值时不置灰
+// 不匹配状态筛选的明细卡置灰：筛选为 all 或非法值时不置灰
 function isDimStatus(status) {
   const filter = props.statusFilter
   if (filter === 'all' || !GRAPH_STATUS[filter]) return false
   return status !== filter
 }
 
-// 岗位四态分布中没有匹配当前筛选的状态时整行变淡
-function isGroupDim(group) {
+// 站点四态分布中没有匹配当前筛选的状态时整站变淡
+function isStationDim(station) {
   const filter = props.statusFilter
   if (filter === 'all' || !GRAPH_STATUS[filter]) return false
-  return !(group && group.distribution && group.distribution[filter] > 0)
+  return !(station && station.distribution && station.distribution[filter] > 0)
 }
 
-// 四态分布迷你条分段（过滤数量为 0 的状态）
-function distSegs(group) {
-  const d = group && group.distribution ? group.distribution : {}
-  return DIST_KEYS
-    .map((key) => ({ key, count: d[key] > 0 ? d[key] : 0 }))
-    .filter((seg) => seg.count > 0)
+// 状态中文文案：失败显示「需处理」
+function statusText(status) {
+  if (status === 'failed') return '需处理'
+  return GRAPH_STATUS[status]?.label || '等待中'
 }
 
-// 分布迷你条读屏文案
-function distLabel(group) {
-  const d = group && group.distribution ? group.distribution : {}
-  return `完成 ${d.completed || 0} · 运行中 ${d.running || 0} · 失败 ${d.failed || 0} · 等待中 ${d.waiting || 0}`
+// 站点读屏与悬浮文案：时间 · 数量 · 最需关注状态
+function stationLabel(station) {
+  const st = station || {}
+  return `${st.label || '未记录时间'}，${st.count || 0} 个子会话，最需关注：${statusText(st.status)}`
 }
 
-// 岗位行四态数量文案
-function groupCountsText(group) {
-  const d = group && group.distribution ? group.distribution : {}
-  return `运行 ${d.running || 0} · 完成 ${d.completed || 0} · 失败 ${d.failed || 0} · 等待 ${d.waiting || 0}`
+// 站点四态分布文案：仅拼接非零项
+function stationDistText(station) {
+  const d = station && station.distribution ? station.distribution : {}
+  const parts = []
+  for (const key of ['failed', 'running', 'waiting', 'completed']) {
+    const n = d[key] > 0 ? d[key] : 0
+    if (n > 0) parts.push(`${GRAPH_STATUS[key].label} ${n}`)
+  }
+  return parts.join(' · ')
 }
 
 // 子会话标题：空标题兜底
@@ -296,43 +263,14 @@ function nodeTitle(node) {
   return typeof title === 'string' && title.trim() ? title : '未命名任务'
 }
 
-// 异常卡副文案：岗位 · 状态 · 耗时
-function focusMeta(it) {
+// 明细卡片副文案：岗位 · 状态 · 耗时
+function cardMeta(it) {
   const node = it?.node || {}
   const status = it?.status || 'waiting'
-  const label = status === 'failed' ? '需处理' : (GRAPH_STATUS[status]?.label || status)
   const role = typeof node.roleLabel === 'string' && node.roleLabel ? node.roleLabel : '通用代理'
-  const parts = [role, label]
+  const parts = [role, statusText(status)]
   const dur = formatDuration(node.durationMs)
   if (dur) parts.push(dur)
-  return parts.join(' · ')
-}
-
-// 子会话行状态标记：失败「需处理」、运行中「运行中」
-function statusFlag(status) {
-  if (status === 'failed') return '需处理'
-  if (status === 'running') return '运行中'
-  return ''
-}
-
-// 子会话行副文案：耗时（等待中显示状态）· 文件数 · 最近活动时间
-function rowMeta(it) {
-  const node = it?.node || {}
-  const status = it?.status || 'waiting'
-  const parts = []
-  if (status === 'waiting') {
-    parts.push('等待中')
-  } else {
-    const dur = formatDuration(node.durationMs)
-    if (dur) parts.push(dur)
-  }
-  const fileCount = Array.isArray(node.files) ? node.files.length : 0
-  if (fileCount > 0) parts.push(`${fileCount} 文件`)
-  const activityAt = it?.activityAt
-  if (typeof activityAt === 'number' && Number.isFinite(activityAt)) {
-    const time = formatListTime(activityAt, nowMs.value)
-    if (time) parts.push(time)
-  }
   return parts.join(' · ')
 }
 </script>
@@ -413,40 +351,209 @@ function rowMeta(it) {
 .sg-seg.seg-failed { background: #ef4444; }
 .sg-seg.seg-waiting { background: #cbd5e1; }
 
-/* 异常置顶区 */
-.sg-focus {
-  margin: 0 14px 10px;
-  padding: 8px 10px;
-  border: 1px solid #eef2f7;
-  border-radius: 12px;
-  background: #fbfcfe;
-}
-.sg-focus-head {
+/* 时间站点标题 */
+.sg-stations-hd {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 8px;
-  margin-bottom: 7px;
+  padding: 0 16px;
+  margin-bottom: 4px;
   font-size: 11px;
   color: #6b7280;
 }
-.sg-focus-title {
+.sg-stations-title {
   font-size: 12px;
   font-weight: 600;
   color: #374151;
 }
-.sg-focus-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 7px;
+
+/* 横向时间站点轨道 */
+.sg-stations-scroll {
+  overflow-x: auto;
+  padding: 0 14px 8px;
 }
-.sg-focus-card {
+.sg-stations-track {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 100%;
+  padding: 8px 4px 2px;
+  box-sizing: border-box;
+}
+.sg-stations-track::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: #e2e8f0;
+}
+.sg-station {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 72px;
+  padding: 0 6px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  transition: opacity 0.2s ease, background 0.16s ease;
+}
+.sg-station:hover,
+.sg-station:focus-visible {
+  background: #f8fbff;
+}
+.sg-station-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  background: #94a3b8;
+  box-shadow: 0 0 0 1px #cbd5e1;
+  transition: box-shadow 0.16s ease, transform 0.16s ease;
+}
+.sg-station.st-failed .sg-station-dot { background: #ef4444; }
+.sg-station.st-running .sg-station-dot { background: #3b82f6; }
+.sg-station.st-waiting .sg-station-dot { background: #94a3b8; }
+.sg-station.st-completed .sg-station-dot { background: #22c55e; }
+.sg-station.is-active .sg-station-dot {
+  box-shadow: 0 0 0 2px #2563eb;
+  transform: scale(1.12);
+}
+.sg-station.is-dim {
+  opacity: 0.4;
+}
+.sg-station-time {
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sg-station-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: #f1f5f9;
+  font-size: 9.5px;
+  line-height: 15px;
+  color: #64748b;
+  text-align: center;
+}
+.sg-station.is-active .sg-station-time {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.sg-station.is-active .sg-station-count {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.sg-station-now {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 4px 6px 0;
+  font-size: 10px;
+  color: #64748b;
+  white-space: nowrap;
+}
+.sg-station-now i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #3b82f6;
+  background: #fff;
+}
+
+/* 下方明细面板 */
+.sg-detail {
+  margin: 0 14px 4px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fbfcfe;
+  overflow: hidden;
+}
+.sg-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #eef2f7;
+  background: #fff;
+}
+.sg-detail-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.sg-detail-range {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+  font-variant-numeric: tabular-nums;
+}
+.sg-detail-count {
+  font-size: 10.5px;
+  color: #6b7280;
+}
+.sg-detail-dist {
+  font-size: 10px;
+  color: #94a3b8;
+}
+.sg-detail-nav {
+  display: flex;
+  gap: 6px;
+}
+.sg-detail-step {
+  padding: 3px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  background: #fff;
+  font: inherit;
+  font-size: 10.5px;
+  color: #475569;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+.sg-detail-step:hover:not(:disabled),
+.sg-detail-step:focus-visible:not(:disabled) {
+  color: #2563eb;
+  border-color: #93c5fd;
+}
+.sg-detail-step:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.sg-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 7px;
+  padding: 10px;
+}
+.sg-detail-card {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border: 1px solid #e5e7eb;
   border-radius: 9px;
   background: #fff;
@@ -455,38 +562,39 @@ function rowMeta(it) {
   cursor: pointer;
   transition: box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
 }
-.sg-focus-card:hover,
-.sg-focus-card:focus-visible {
+.sg-detail-card:hover,
+.sg-detail-card:focus-visible {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
 }
-.sg-focus-card.status-failed {
+.sg-detail-card.status-failed {
   border-color: #fecaca;
   background: #fff8f8;
 }
-.sg-focus-card.status-running {
+.sg-detail-card.status-running {
   border-color: #bfdbfe;
   background: #f7fbff;
 }
-.sg-focus-card.is-dim {
+.sg-detail-card.is-dim {
   opacity: 0.35;
 }
-.sg-focus-bar {
+.sg-detail-bar {
   flex-shrink: 0;
   align-self: stretch;
   width: 3px;
   border-radius: 2px;
   background: #94a3b8;
 }
-.sg-focus-card.status-failed .sg-focus-bar { background: #ef4444; }
-.sg-focus-card.status-running .sg-focus-bar { background: #3b82f6; }
-.sg-focus-main {
+.sg-detail-card.status-failed .sg-detail-bar { background: #ef4444; }
+.sg-detail-card.status-running .sg-detail-bar { background: #3b82f6; }
+.sg-detail-card.status-completed .sg-detail-bar { background: #22c55e; }
+.sg-detail-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.sg-focus-name {
+.sg-detail-name {
   font-size: 11.5px;
   font-weight: 600;
   color: #334155;
@@ -494,252 +602,16 @@ function rowMeta(it) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sg-focus-meta {
+.sg-detail-meta {
   font-size: 10px;
   color: #6b7280;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sg-focus-card.status-failed .sg-focus-meta { color: #b91c1c; }
-.sg-focus-card.status-running .sg-focus-meta { color: #1d4ed8; }
-
-/* 岗位清单标题 */
-.sg-tree-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 0 16px;
-  margin-bottom: 7px;
-  font-size: 11px;
-  color: #6b7280;
-}
-.sg-tree-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: #374151;
-}
-
-/* 岗位树形折叠清单 */
-.sg-groups {
-  padding: 0 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.sg-group {
-  border: 1px solid #e5e7eb;
-  border-radius: 11px;
-  background: #fff;
-  overflow: hidden;
-  transition: opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.sg-group.is-open {
-  border-color: #bfdbfe;
-  box-shadow: 0 2px 9px rgba(37, 99, 235, 0.08);
-}
-.sg-group.is-dim {
-  opacity: 0.45;
-}
-.sg-group-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 7px;
-  width: 100%;
-  min-height: 40px;
-  padding: 6px 10px;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.sg-group-head:hover,
-.sg-group-head:focus-visible {
-  background: #f8fbff;
-}
-.sg-group.is-open .sg-group-head {
-  background: #f8fbff;
-}
-.sg-group-caret {
-  flex-shrink: 0;
-  width: 12px;
-  font-size: 11px;
-  color: #9ca3af;
-  text-align: center;
-}
-.sg-group-bar {
-  flex-shrink: 0;
-  width: 3px;
-  height: 22px;
-  border-radius: 2px;
-}
-.sg-group-ava {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: #fff;
-}
-.sg-group-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: #374151;
-  white-space: nowrap;
-}
-.sg-group-count {
-  font-size: 10.5px;
-  color: #9ca3af;
-  white-space: nowrap;
-}
-.sg-dist {
-  display: flex;
-  flex-shrink: 0;
-  width: 72px;
-  height: 5px;
-  gap: 1px;
-  border-radius: 99px;
-  overflow: hidden;
-  background: #f1f5f9;
-}
-.sg-dist i {
-  display: block;
-  border-radius: 99px;
-  transition: opacity 0.2s ease;
-}
-.sg-dist i.is-dim-seg {
-  opacity: 0.18;
-}
-.sg-group-dcount {
-  margin-left: auto;
-  font-size: 10.5px;
-  color: #6b7280;
-  white-space: nowrap;
-}
-.sg-group-time {
-  flex-shrink: 0;
-  min-width: 56px;
-  font-size: 10px;
-  color: #9ca3af;
-  white-space: nowrap;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 展开展示区：左侧引导线 + 子会话行 */
-.sg-group-body {
-  position: relative;
-  padding: 2px 10px 8px 38px;
-  border-top: 1px solid #eef2f7;
-  background: #fbfcfe;
-}
-.sg-group-body::before {
-  content: '';
-  position: absolute;
-  left: 23px;
-  top: 0;
-  bottom: 24px;
-  width: 1px;
-  background: #e2e8f0;
-}
-.sg-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 32px;
-  padding: 3px 5px;
-  border: 0;
-  border-bottom: 1px solid #f1f5f9;
-  border-radius: 6px;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.14s ease, opacity 0.14s ease;
-}
-.sg-row:hover,
-.sg-row:focus-visible {
-  background: #fff;
-}
-.sg-row.is-dim {
-  opacity: 0.32;
-}
-.sg-row-dot {
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #94a3b8;
-}
-.sg-row-dot.dot-completed { background: #22c55e; }
-.sg-row-dot.dot-running { background: #3b82f6; }
-.sg-row-dot.dot-failed { background: #ef4444; }
-.sg-row-dot.dot-waiting { background: #94a3b8; }
-.sg-row-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 11.5px;
-  color: #334155;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sg-row.status-failed .sg-row-title { color: #b91c1c; }
-.sg-row.status-waiting .sg-row-title { color: #64748b; }
-.sg-row-flag {
-  flex-shrink: 0;
-  padding: 0 5px;
-  border-radius: 4px;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 16px;
-  white-space: nowrap;
-}
-.sg-row-flag.flag-failed {
-  color: #b91c1c;
-  background: #fee2e2;
-  border: 1px solid #fecaca;
-}
-.sg-row-flag.flag-running {
-  color: #1d4ed8;
-  background: #dbeafe;
-  border: 1px solid #bfdbfe;
-}
-.sg-row-meta {
-  flex-shrink: 0;
-  font-size: 10px;
-  color: #94a3b8;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.sg-expand {
-  display: block;
-  width: 100%;
-  margin-top: 7px;
-  padding: 5px 8px;
-  border: 1px dashed #cbd5e1;
-  border-radius: 7px;
-  background: #fff;
-  font: inherit;
-  font-size: 10.5px;
-  color: #64748b;
-  cursor: pointer;
-  text-align: center;
-}
-.sg-expand:hover,
-.sg-expand:focus-visible {
-  color: #2563eb;
-  border-color: #93c5fd;
-}
+.sg-detail-card.status-failed .sg-detail-name { color: #b91c1c; }
+.sg-detail-card.status-failed .sg-detail-meta { color: #b91c1c; }
+.sg-detail-card.status-running .sg-detail-meta { color: #1d4ed8; }
 
 /* 无子会话空态 */
 .sg-empty-hint {
@@ -768,22 +640,15 @@ function rowMeta(it) {
 }
 
 @media (max-width: 560px) {
-  .sg-group-time {
+  .sg-station {
+    min-width: 62px;
+    padding: 0 4px 4px;
+  }
+  .sg-detail-dist {
     display: none;
   }
-  .sg-group-dcount {
-    flex: 1 1 100%;
-    margin-left: 0;
-    padding-left: 52px;
-  }
-  .sg-group-body {
-    padding-left: 28px;
-  }
-  .sg-group-body::before {
-    left: 17px;
-  }
-  .sg-row-meta {
-    display: none;
+  .sg-detail-grid {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -791,10 +656,10 @@ function rowMeta(it) {
   .sg-seg.seg-running {
     animation: none !important;
   }
-  .sg-group,
-  .sg-focus-card,
-  .sg-row,
-  .sg-dist i {
+  .sg-station,
+  .sg-station-dot,
+  .sg-detail-step,
+  .sg-detail-card {
     transition: none !important;
   }
 }
