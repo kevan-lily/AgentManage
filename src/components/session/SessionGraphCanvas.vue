@@ -8,6 +8,8 @@
     执行结果、生成的文件（点击文件 chip 打开差异弹窗）与「查看任务会话」按钮（透传 open-node）；
     详情卡头部右侧小眼睛按钮打开 LastMessageDialog 查看最后一次会话内容（2026-12-22 用户要求：
     不直接展示在卡片上，点击小眼睛弹窗查看最新一条带正文的消息）
+  - 根会话行（首席技术官那一行）：展示根会话最新一条带正文消息（角色 + 时间 + 正文两行截断），
+    随页面每 5 秒轮询与续聊发送后刷新实时更新（2026-12-22 用户要求）
   - 顶部四态统计筛选：不匹配状态的任务节点与圆点变淡
   - 根节点（首席技术官会话）支持点击打开详情抽屉与文件差异弹窗
   - 所有持续动画在 prefers-reduced-motion: reduce 下关闭
@@ -40,6 +42,15 @@
               :style="{ flex: seg.count }"
             />
           </div>
+        </div>
+        <!-- 根会话最新一条会话内容（2026-12-22 用户要求：首席技术官那一行实时更新最新会话） -->
+        <div v-if="rootLatest" class="sg-root-latest" :title="rootLatestTitle">
+          <div class="sg-root-latest-meta">
+            <span class="sg-root-latest-label">最新会话</span>
+            <span class="sg-root-latest-role" :class="'is-' + rootLatest.role">{{ rootLatest.roleLabel }}</span>
+            <span v-if="rootLatestTime" class="sg-root-latest-time">{{ rootLatestTime }}</span>
+          </div>
+          <p class="sg-root-latest-text">{{ rootLatest.text }}</p>
         </div>
       </div>
 
@@ -183,7 +194,8 @@ import {
   taskResultText,
   GRAPH_STATUS,
   ROLE_LABELS,
-  formatDuration
+  formatDuration,
+  formatListTime
 } from '../../utils/sessionGraph.js'
 
 const props = defineProps({
@@ -192,7 +204,9 @@ const props = defineProps({
   // 顶部四态统计筛选：'all' | 'running' | 'completed' | 'failed' | 'waiting'
   statusFilter: { type: String, default: 'all' },
   // 页面轮询时间（毫秒时间戳）：用于时间标签与「现在」标记
-  now: { type: Number, default: 0 }
+  now: { type: Number, default: 0 },
+  // 根会话（首席技术官）最新一条带正文消息：{ id, role, roleLabel, created, text } 或 null
+  rootLatestMessage: { type: Object, default: null }
 })
 
 const emit = defineEmits(['open-node', 'open-file'])
@@ -213,6 +227,28 @@ const view = computed(() => buildTaskTimeline(children.value, { now: nowMs.value
 
 // 用户选中的任务索引：切换根会话时清空，轮询刷新时若仍存在则保持
 const selectedIndex = ref(null)
+
+// 根会话最新一条消息：只展示含正文文本的对象（无消息或格式异常时不渲染该区块）
+const rootLatest = computed(() => {
+  const msg = props.rootLatestMessage
+  if (!msg || typeof msg !== 'object') return null
+  if (typeof msg.text !== 'string' || !msg.text.trim()) return null
+  return {
+    role: typeof msg.role === 'string' ? msg.role : '',
+    roleLabel: typeof msg.roleLabel === 'string' && msg.roleLabel ? msg.roleLabel : '会话',
+    created: msg.created,
+    text: msg.text
+  }
+})
+
+// 根会话最新消息时间：当天只显示时:分，跨天带月-日（与弹窗口径一致）
+const rootLatestTime = computed(() => formatListTime(rootLatest.value?.created, nowMs.value))
+
+// 根会话最新消息悬浮全文：角色 + 完整正文
+const rootLatestTitle = computed(() => {
+  const msg = rootLatest.value
+  return msg ? `${msg.roleLabel}：${msg.text}` : ''
+})
 
 // 最后一次会话内容弹窗显隐（2026-12-22 用户要求：详情卡小眼睛按钮点击查看，不直接展示内容）
 const lastDialogVisible = ref(false)
@@ -454,6 +490,56 @@ const selectedFiles = computed(() => {
 }
 .sg-seg.seg-failed { background: #ef4444; }
 .sg-seg.seg-waiting { background: #cbd5e1; }
+
+/* 根会话行：最新一条会话内容（2026-12-22 用户要求：首席技术官那一行实时更新最新会话） */
+.sg-root-latest {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #f1e4c3;
+  border-radius: 10px;
+  background: #fffdf7;
+}
+.sg-root-latest-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #6b7280;
+}
+.sg-root-latest-label {
+  font-weight: 600;
+  color: #8a6508;
+}
+.sg-root-latest-role {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  font-weight: 600;
+}
+.sg-root-latest-role.is-assistant {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.sg-root-latest-role.is-user {
+  background: #fef3c7;
+  color: #92400e;
+}
+.sg-root-latest-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #374151;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 
 /* 任务时间线标题 */
 .sg-timeline-hd {

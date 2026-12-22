@@ -6,7 +6,8 @@
     点击「子会话 N」或再次点击已选状态恢复全部
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
     session.get（根会话）/ session.list({ parentID, limit: 100 })（子会话）/
-    session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）
+    session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）/
+    message.list（根会话最新一条带正文消息，随轮询实时更新根会话行）
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
   - 抽屉：点击子会话节点打开 SubSessionDialog 只读抽屉（消息流 + 文件清单）；
@@ -176,7 +177,14 @@
       </div>
 
       <div class="sg-canvas-scroll">
-        <SessionGraphCanvas :graph="graph" :status-filter="statusFilter" :now="nowTs" @open-node="openNode" @open-file="openFile" />
+        <SessionGraphCanvas
+          :graph="graph"
+          :status-filter="statusFilter"
+          :now="nowTs"
+          :root-latest-message="rootLatestMessage"
+          @open-node="openNode"
+          @open-file="openFile"
+        />
       </div>
       <div class="sg-legend">
         <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中</span>
@@ -196,6 +204,7 @@
       :directory="rootDirectory"
       leader-name="首席技术官"
       :leader-agent-id="CTO_AGENT_ID"
+      @session-activity="onCtoActivity"
     />
     <!-- 子会话详情弹窗（只读消息流 + 文件清单）；node 取打开时快照，轮询不再扰动弹窗 -->
     <SubSessionDialog v-model="dialogVisible" :node="dialogNode" />
@@ -219,6 +228,7 @@ import {
   toSessionList,
   listAllRoleTasks,
   pickDefaultRoleTask,
+  lastMessageOf,
   formatDuration
 } from '../../utils/sessionGraph.js'
 import SessionGraphCanvas from './SessionGraphCanvas.vue'
@@ -233,6 +243,9 @@ const router = useRouter()
 const POLL_MS = 5000
 // 子会话拉取上限
 const CHILD_LIMIT = 100
+// 根会话最新消息拉取：最近 8 条里取最新带正文的一条（与 LastMessageDialog 同口径）
+const ROOT_MSG_LIMIT = '8'
+const ROOT_MSG_MAX_CHARS = 600
 // 任务列表拉取上限：与首页员工事项 loadProjectSessions(500) 同口径，覆盖首席技术官全部任务的时间轨迹
 const SESSION_LIMIT = 500
 // 子会话 diff 并发受控上限
@@ -258,6 +271,8 @@ const error = ref('')
 const refreshError = ref('')
 const lastRefreshAt = ref(0)
 const rootInfo = ref(null)
+// 根会话（首席技术官）最新一条带正文消息：随每轮轮询更新，展示在根会话行
+const rootLatestMessage = ref(null)
 const childrenRaw = ref([])
 const allSessions = ref([])
 const activeMap = ref({})
@@ -409,6 +424,12 @@ function openCtoChat() {
   ctoChatVisible.value = true
 }
 
+// 续聊抽屉发送成功并重拉消息后立刻刷新根会话最新消息，不必等下一轮 5 秒轮询
+function onCtoActivity(payload) {
+  if (!payload || payload.sessionID !== ctoChatSessionId.value) return
+  loadGraph()
+}
+
 // 弹窗绑定节点：打开时保存快照，避免每 5 秒轮询替换 node 引用影响弹窗内容与滚动位置
 function snapshotNode(node) {
   if (!node || typeof node !== 'object') return node
@@ -493,11 +514,17 @@ async function loadGraph({ initial = false, manual = false } = {}) {
       console.warn('[SessionGraphPage] 任务筛选会话列表读取失败:', e?.message || e)
       return null
     })
-    const [rootRes, childrenRes, activeRes, sessionsRes] = await Promise.all([
+    // 根会话最新消息：失败时保留上一轮结果，不拖垮关系图
+    const rootMsgPromise = client.message.list({ sessionID: sid, limit: ROOT_MSG_LIMIT, order: 'desc' }).catch((e) => {
+      console.warn('[SessionGraphPage] 根会话最新消息读取失败:', e?.message || e)
+      return null
+    })
+    const [rootRes, childrenRes, activeRes, sessionsRes, rootMsgRes] = await Promise.all([
       client.session.get({ sessionID: sid }),
       client.session.list({ parentID: sid, limit: CHILD_LIMIT }),
       client.session.active(),
-      sessionsPromise
+      sessionsPromise,
+      rootMsgPromise
     ])
     if (seq !== reqSeq || sessionId.value !== sid) return
     const root = rootRes?.data ?? rootRes
@@ -512,6 +539,13 @@ async function loadGraph({ initial = false, manual = false } = {}) {
     if (seq !== reqSeq || sessionId.value !== sid) return
 
     rootInfo.value = root && typeof root === 'object' ? root : null
+    // 根会话最新消息：本轮成功才更新（失败保留上一轮，避免闪空）；解析口径与弹窗一致
+    if (rootMsgRes !== null) {
+      const msgRows = Array.isArray(rootMsgRes?.data)
+        ? rootMsgRes.data
+        : (Array.isArray(rootMsgRes) ? rootMsgRes : [])
+      rootLatestMessage.value = lastMessageOf(msgRows, ROOT_MSG_MAX_CHARS)
+    }
     childrenRaw.value = children
     if (sessionsRes !== null) allSessions.value = toSessionList(sessionsRes)
     activeMap.value = active && typeof active === 'object' ? active : {}
@@ -603,6 +637,7 @@ function resetState() {
   lastRefreshAt.value = 0
   statusFilter.value = 'all'
   rootInfo.value = null
+  rootLatestMessage.value = null
   childrenRaw.value = []
   activeMap.value = {}
   filesById.value = {}

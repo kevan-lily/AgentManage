@@ -219,6 +219,24 @@ assert(
   '根会话行右侧渲染完成进度分段条'
 )
 assert(
+  /rootLatestMessage: \{ type: Object, default: null \}/.test(canvas.src)
+    && /const rootLatest = computed\(\(\) => \{/.test(canvas.src)
+    && /formatListTime\(rootLatest\.value\?\.created, nowMs\.value\)/.test(canvas.src),
+  '画布声明 rootLatestMessage 属性并派生根会话最新消息、时间与悬浮全文'
+)
+assert(
+  /class="sg-root-latest"/.test(canvas.tpl)
+    && /v-if="rootLatest"/.test(canvas.tpl)
+    && /\{\{ rootLatest\.roleLabel \}\}/.test(canvas.tpl)
+    && /\{\{ rootLatestTime \}\}/.test(canvas.tpl)
+    && /\{\{ rootLatest\.text \}\}/.test(canvas.tpl)
+    && /:title="rootLatestTitle"/.test(canvas.tpl)
+    && /\.sg-root-latest\s*\{[\s\S]{0,160}flex: 1 1 100%/.test(canvas.src)
+    && /-webkit-line-clamp: 2/.test(canvas.src)
+    && /\.sg-root-latest-role\.is-assistant\s*\{/.test(canvas.src),
+  '根会话行渲染最新会话区块（角色/时间/正文两行截断），随 rootLatestMessage 更新'
+)
+assert(
   /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl)
     && /每个任务会按派发时刻显示在时间线上/.test(canvas.tpl),
   '无子会话显示空态提示（按派发时刻显示在时间线上）'
@@ -570,6 +588,20 @@ assert(
   '拉取根会话 session.get'
 )
 assert(
+  /message\.list\(\{ sessionID: sid, limit: ROOT_MSG_LIMIT, order: 'desc' \}\)/.test(page.src)
+    && /const ROOT_MSG_LIMIT = '8'/.test(page.src)
+    && /lastMessageOf\(msgRows, ROOT_MSG_MAX_CHARS\)/.test(page.src)
+    && /:root-latest-message="rootLatestMessage"/.test(page.tpl)
+    && /const rootLatestMessage = ref\(null\)/.test(page.src),
+  '页面每轮轮询拉取根会话（首席技术官）最新一条会话并用 lastMessageOf 解析传给画布'
+)
+assert(
+  /rootLatestMessage\.value = null/.test(page.src)
+    && /@session-activity="onCtoActivity"/.test(page.tpl)
+    && /function onCtoActivity\(payload\)[\s\S]{0,240}loadGraph\(\)/.test(page.src),
+  '切换会话重置根会话最新消息；续聊发送成功后立即刷新最新会话'
+)
+assert(
   /if \(document\.hidden\) return/.test(page.src),
   '页面隐藏时跳过轮询'
 )
@@ -610,8 +642,8 @@ assert(
   '顶部展示每 5 秒自动刷新状态与手动刷新按钮 loading 态'
 )
 assert(
-  /<SessionGraphCanvas :graph="graph" :status-filter="statusFilter" :now="nowTs" @open-node="openNode" @open-file="openFile" \/>/.test(page.tpl),
-  '画布接收 graph / statusFilter / now 并接住 open-node / open-file'
+  /<SessionGraphCanvas[\s\S]{0,260}:graph="graph"[\s\S]{0,80}:status-filter="statusFilter"[\s\S]{0,80}:now="nowTs"[\s\S]{0,120}:root-latest-message="rootLatestMessage"[\s\S]{0,140}@open-node="openNode"[\s\S]{0,80}@open-file="openFile"[\s\S]{0,40}\/>/.test(page.tpl),
+  '画布接收 graph / statusFilter / now / rootLatestMessage 并接住 open-node / open-file'
 )
 assert(
   /class="sg-stat sg-stat-total"/.test(page.tpl) && /@click="setStatusFilter\('all'\)"/.test(page.tpl),
