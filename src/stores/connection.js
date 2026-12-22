@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { discoverOpencodeUrl } from '../utils/opencodeDiscover.js'
 
 // localStorage 持久化键名
 const STORAGE_KEY = 'amui.connection.v1'
@@ -56,28 +57,50 @@ export const useConnectionStore = defineStore('connection', () => {
     baseUrlHistory.value = [url, ...baseUrlHistory.value.filter((u) => u !== url)].slice(0, HISTORY_LIMIT)
   }
 
-  // 探活并建立连接：GET /api/info，401 → auth_error，网络失败 → error
-  async function connect() {
-    status.value = 'connecting'
-    const url = baseUrl.value.replace(/\/+$/, '')
+  // 探活单个地址：返回 'ok' | 'auth_error' | 'error'（不直接改状态，供自动发现重试复用）
+  async function probe(url) {
     try {
       const headers = {}
       if (authHeader.value) headers.Authorization = authHeader.value
       const res = await fetch(`${url}/api/info`, { headers })
-      if (res.status === 401) {
-        status.value = 'auth_error'
-        return false
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      status.value = 'connected'
-      baseUrl.value = url
-      rememberBaseUrl(url)
-      persist()
-      return true
+      if (res.status === 401) return 'auth_error'
+      if (!res.ok) return 'error'
+      return 'ok'
     } catch {
+      return 'error'
+    }
+  }
+
+  // 探活并建立连接：GET /api/info，401 → auth_error，网络失败 → error
+  // 2026-12-22 用户要求：OpenChamber 重启端口轮换后，旧地址不可达时自动发现本机 OpenCode 当前地址并重试
+  async function connect() {
+    status.value = 'connecting'
+    let url = baseUrl.value.replace(/\/+$/, '')
+    let result = await probe(url)
+    if (result === 'error') {
+      const found = await discoverOpencodeUrl()
+      if (found && found !== url) {
+        url = found
+        // 发现到新端口即更新地址并持久化：即使凭据失效，用户也只需补密码
+        baseUrl.value = url
+        rememberBaseUrl(url)
+        persist()
+        result = await probe(url)
+      }
+    }
+    if (result === 'auth_error') {
+      status.value = 'auth_error'
+      return false
+    }
+    if (result !== 'ok') {
       status.value = 'error'
       return false
     }
+    status.value = 'connected'
+    baseUrl.value = url
+    rememberBaseUrl(url)
+    persist()
+    return true
   }
 
   // 确保已连接：已连接直接成功，否则先探活一次
