@@ -1,6 +1,6 @@
 > 需求编号：REQ-2026-12-22-SG-06
 > 规格编号：SPEC-2026-12-22-SG-06
-> 版本：v1.1
+> 版本：v1.2
 > 日期：2026-12-22
 > covers：会话关系图任务级时间线（每个任务一个节点）、上下分层排布、Agent 缩小头像样式、任务详情卡
 
@@ -86,3 +86,15 @@
 - 宽度：`trackWidth = round(lastX + 15 + 188 + 36)`，只随任务数量增长，由 `sg-timeline-scroll` 横向滚动。
 - 返回值：`{ items, trackWidth, slotWidth, defaultIndex }`；`items` 仍按传入下标升序输出，每项含 `seq`。
 - 校验：`verify-session-graph.mjs` 130 项、`verify-session-graph-sfc.mjs` 144 项、`verify-session-conversation-sfc.mjs` 119 项全部通过。
+
+## v1.2 变更（2026-12-22 用户优化：时间轴线条恢复、右侧最新自动滚动、按日期动态间距）
+
+1. 时间轴线条：`.sg-axis` 样式在 v1.1 被误删，现恢复为 `left: 21px; right: 21px; top: 150px; height: 2px; background: #e2e8f0`，横贯时间线。
+2. 右侧最新与自动滚动：任务仍按时间升序从左到右，最右为最新任务。画布新增 `scrollerRef` 指向横向滚动容器，`scrollToLatest()` 置 `scrollLeft = scrollWidth - clientWidth`，在挂载完成、切换根会话、任务数量变化后执行；点击任务走 `selectTask` 后调用 `scrollToItem(index)` 把选中节点平滑滚入可视区居中。
+3. 动态间距（`TIMELINE_COMPACT_SLOT_WIDTH = 132`、`TIMELINE_DAY_GAP = 24`）：
+   - 与 `opts.now` 同一本地自然日的任务：保持 `TIMELINE_SLOT_WIDTH = 204` 排列。
+   - 过去天数且同一本地自然日的任务：槽位 132px 更紧凑（同侧间隔 2×132 = 264 > 卡片宽 188，不重叠），节点 `compact = true`。
+   - 跨越不同自然日（含未记录时间任务进入有日期任务、过去天进入当天）：额外加 `TIMELINE_DAY_GAP = 24`，步进 228。
+   - 未记录时间任务之间：步进 204。
+   - `trackWidth` 按最大 x（最右最新节点）加尾部半宽、卡片宽与内边距计算。
+   - 校验：`verify-session-graph.mjs` 137 项、`verify-session-graph-sfc.mjs` 147 项、`verify-session-conversation-sfc.mjs` 119 项全部通过；`npm run build` 成功。

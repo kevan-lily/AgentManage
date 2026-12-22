@@ -223,8 +223,8 @@ assert(
 )
 assert(
   /任务时间线/.test(canvas.tpl) && /\{\{ view\.items\.length \}\} 个任务/.test(canvas.tpl)
-    && /按派发时间排序等距排列，上下交错/.test(canvas.tpl),
-  '时间线标题说明每个任务按派发时刻定位并上下分层'
+    && /右侧为最新任务，当天与历史任务按日期动态排布/.test(canvas.tpl),
+  '时间线标题说明右侧最新、当天与历史任务按日期动态排布'
 )
 assert(
   /class="sg-axis"/.test(canvas.tpl)
@@ -326,6 +326,25 @@ assert(
 assert(
   !/ResizeObserver/.test(canvas.src) && !/layoutSessionLanes|layoutAggregatedLanes/.test(canvas.src),
   '画布不使用旧泳道布局与容器宽度测量'
+)
+assert(
+  /\.sg-axis\s*\{[^}]*left: 21px;[^}]*right: 21px;[^}]*top: 150px;[^}]*background: #e2e8f0;/.test(canvas.src)
+    && /class="sg-axis"/.test(canvas.tpl),
+  '时间轴横线样式已补齐（left/right 21px、top 150px、背景色）'
+)
+assert(
+  /ref="scrollerRef" class="sg-timeline-scroll"/.test(canvas.tpl)
+    && /const scrollerRef = ref\(null\)/.test(canvas.src)
+    && /function scrollToLatest\(\)[\s\S]{0,200}el\.scrollLeft = Math\.max\(0, el\.scrollWidth - el\.clientWidth\)/.test(canvas.src)
+    && /function scrollToItem\(index\)/.test(canvas.src)
+    && /onMounted\(\(\) => \{\s*nextTick\(scrollToLatest\)/.test(canvas.src)
+    && /nextTick\(\(\) => scrollToItem\(index\)\)/.test(canvas.src),
+  '时间线滚动容器默认滚到最右最新节点，点击任务时把选中节点滚入可视区'
+)
+assert(
+  /右侧为最新任务，当天与历史任务按日期动态排布/.test(canvas.tpl)
+    && /\.sg-timeline-scroll\s*\{[^}]*overflow-x: auto;/.test(canvas.src),
+  '时间线说明为右侧最新与动态排列口径，容器支持横向滚动'
 )
 assert(
   /v-html/.test(canvas.tpl) === false,

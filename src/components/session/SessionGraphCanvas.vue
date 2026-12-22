@@ -51,11 +51,11 @@
         <!-- 任务时间线标题 -->
         <div class="sg-timeline-hd">
           <span class="sg-timeline-title">任务时间线</span>
-          <span class="sg-timeline-sub">{{ view.items.length }} 个任务 · 按派发时间排序等距排列，上下交错 · 点击任务或时间点查看详情</span>
+          <span class="sg-timeline-sub">{{ view.items.length }} 个任务 · 右侧为最新任务，当天与历史任务按日期动态排布 · 点击任务或时间点查看详情</span>
         </div>
 
-        <!-- 横向任务时间线（每个任务一个节点） -->
-        <div class="sg-timeline-scroll">
+        <!-- 横向任务时间线（每个任务一个节点，最右为最新时间点） -->
+        <div ref="scrollerRef" class="sg-timeline-scroll">
           <div class="sg-timeline" :style="{ width: view.trackWidth + 'px' }">
             <div class="sg-axis" aria-hidden="true" />
 
@@ -152,7 +152,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import SessionGraphNode from './SessionGraphNode.vue'
 import AvatarIcon from '../workbench/AvatarIcon.vue'
 import {
@@ -192,10 +192,42 @@ const view = computed(() => buildTaskTimeline(children.value, { now: nowMs.value
 // 用户选中的任务索引：切换根会话时清空，轮询刷新时若仍存在则保持
 const selectedIndex = ref(null)
 
+// 横向滚动容器：最右为最新时间节点，进入/切换会话时默认滚到最新节点
+const scrollerRef = ref(null)
+
+function scrollToLatest() {
+  const el = scrollerRef.value
+  if (!el) return
+  el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth)
+}
+
+function scrollToItem(index) {
+  const el = scrollerRef.value
+  if (!el) return
+  const item = view.value.items.find((it) => it.index === index)
+  if (!item) return
+  const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth)
+  const target = Math.min(maxLeft, Math.max(0, item.x - el.clientWidth / 2))
+  if (typeof el.scrollTo === 'function') el.scrollTo({ left: target, behavior: 'smooth' })
+  else el.scrollLeft = target
+}
+
+onMounted(() => {
+  nextTick(scrollToLatest)
+})
+
 watch(
   () => rootNode.value?.id || '',
   () => {
     selectedIndex.value = null
+    nextTick(scrollToLatest)
+  }
+)
+
+watch(
+  () => view.value.items.length,
+  (len, oldLen) => {
+    if (len > 0 && len !== oldLen) nextTick(scrollToLatest)
   }
 )
 
@@ -214,11 +246,12 @@ const selectedItem = computed(() => {
   return items.find((it) => it.index === activeIndex.value) || null
 })
 
-// 点击任务节点或时间点切换下方详情卡
+// 点击任务节点或时间点切换下方详情卡，并把该节点滚到可视区
 function selectTask(index) {
   if (typeof index !== 'number') return
   if (!view.value.items.some((it) => it.index === index)) return
   selectedIndex.value = index
+  nextTick(() => scrollToItem(index))
 }
 
 // 任务卡片纵向位置：上侧 lane 1 近轴、lane 2 远轴；下侧同理
@@ -418,6 +451,15 @@ const selectedFiles = computed(() => {
   position: relative;
   height: 238px;
   margin: 0 auto;
+}
+.sg-axis {
+  position: absolute;
+  left: 21px;
+  right: 21px;
+  top: 150px;
+  height: 2px;
+  border-radius: 2px;
+  background: #e2e8f0;
 }
 .sg-dot-time {
   position: absolute;

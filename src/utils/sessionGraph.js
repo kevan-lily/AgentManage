@@ -450,8 +450,19 @@ export function parseDiffPatch(patch, maxLines = 600) {
 export const TIMELINE_CARD_WIDTH = 188
 export const TIMELINE_CARD_GAP = 16
 export const TIMELINE_SLOT_WIDTH = TIMELINE_CARD_WIDTH + TIMELINE_CARD_GAP
+// 过去天数同一天任务更紧凑的槽位（同侧间隔 2×132=264 > 卡片宽 188，不重叠）
+export const TIMELINE_COMPACT_SLOT_WIDTH = 132
+// 跨天额外间隔（区分不同日期）
+export const TIMELINE_DAY_GAP = 24
 
 const TIMELINE_PAD_X = 36
+
+// 本地自然日 key（YYYY-M-D），非法时间返回 null
+function localDayKeyOf(ts) {
+  if (!isFiniteNumber(ts)) return null
+  const d = new Date(ts)
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+}
 
 // 节点最近活动时间：updated 与 created 取最大，均非法返回 null
 function activityAtOf(node) {
@@ -500,9 +511,11 @@ function pickDefaultTimelineIndex(items) {
 
 /**
  * 任务级时间线布局（2026-12-22 用户要求：不按每小时画网格，按任务数量与任务时间点实时排列）：
- * 任务按派发时间 created 升序（缺失时间的排最前「未记录时间」，同值按原下标）排成一列，
- * 相邻任务等距（TIMELINE_SLOT_WIDTH），第 1 个在时间轴下侧、第 2 个在上侧交替排布，永不同侧相邻重叠；
- * 时间轴刻度改为每个任务自己的时间标签，总宽度只随任务数量增长。不修改入参数组。
+ * 任务按派发时间 created 升序（缺失时间的排最前「未记录时间」，同值按原下标）排成一列，最右为最新任务；
+ * 第 1 个在时间轴下侧、第 2 个在上侧交替排布（lane 固定 1）。
+ * 间距动态计算：当天任务用 TIMELINE_SLOT_WIDTH（204）；过去天数同一天的任务用
+ * TIMELINE_COMPACT_SLOT_WIDTH（132）更紧凑；跨天额外加 TIMELINE_DAY_GAP（24）。
+ * 时间轴刻度改为每个任务自己的时间标签，总宽度只随任务数量与日期分组变化。不修改入参数组。
  * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
  * @param {{ now?: number, slotWidth?: number }} opts
  * @returns {{ items: Array, trackWidth: number, slotWidth: number, defaultIndex: number }}
@@ -531,9 +544,27 @@ export function buildTaskTimeline(children, opts = {}) {
   const timed = entries.filter((e) => e.created !== null)
     .sort((a, b) => (a.created - b.created) || (a.index - b.index))
   const ordered = untimed.concat(timed)
+  const todayKey = localDayKeyOf(now)
 
+  let x = TIMELINE_PAD_X
+  let prev = null
   const items = ordered.map((e, seq) => {
-    const x = Math.round(TIMELINE_PAD_X + seq * slotWidth)
+    const dayKey = localDayKeyOf(e.created)
+    let compact = false
+    if (seq > 0) {
+      const prevDay = prev ? localDayKeyOf(prev.created) : null
+      const sameDay = dayKey !== null && prevDay !== null && dayKey === prevDay
+      const bothUntimed = dayKey === null && prevDay === null
+      if (sameDay) {
+        compact = dayKey !== todayKey
+        x += compact ? TIMELINE_COMPACT_SLOT_WIDTH : slotWidth
+      } else if (bothUntimed) {
+        x += slotWidth
+      } else {
+        x += slotWidth + TIMELINE_DAY_GAP
+      }
+    }
+    prev = e
     return {
       index: e.index,
       node: e.node,
@@ -541,16 +572,17 @@ export function buildTaskTimeline(children, opts = {}) {
       activityAt: e.activityAt,
       created: e.created,
       seq,
-      x,
+      x: Math.round(x),
       side: seq % 2 === 0 ? 'down' : 'up',
       lane: 1,
+      compact,
       timeLabel: e.created !== null ? formatListTime(e.created, now) : '未记录时间'
     }
   })
   // 输出顺序恢复为传入子会话顺序，便于与图谱/状态筛选一致
   items.sort((a, b) => a.index - b.index)
 
-  const lastX = TIMELINE_PAD_X + (ordered.length - 1) * slotWidth
+  const lastX = items.reduce((max, it) => (it.x > max ? it.x : max), TIMELINE_PAD_X)
   const trackWidth = Math.round(lastX + 15 + TIMELINE_CARD_WIDTH + TIMELINE_PAD_X)
   return {
     items,

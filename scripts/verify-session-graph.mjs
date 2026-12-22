@@ -15,6 +15,8 @@ import {
   TIMELINE_CARD_GAP,
   TIMELINE_CARD_WIDTH,
   TIMELINE_SLOT_WIDTH,
+  TIMELINE_COMPACT_SLOT_WIDTH,
+  TIMELINE_DAY_GAP,
   taskFailureReason,
   taskResultText,
   formatListTime,
@@ -202,9 +204,9 @@ const tlView = buildTaskTimeline(tlInput, { now: DAY_BASE + 50 * MIN })
 assert(JSON.stringify(tlInput) === tlBefore, 'buildTaskTimeline 不修改入参数组')
 assert(tlView.items.length === 5 && tlView.items.every((it, i) => it.index === i),
   '时间线每个任务一个节点，输出按传入下标升序')
-assert(tlView.items[0].x === 36 + 204 && tlView.items[1].x === 36 + 2 * 204
-  && tlView.items[2].x === 36 + 3 * 204 && tlView.items[3].x === 36 + 4 * 204,
-  '有时间的任务按派发时刻排序后等距排列（起点 36px，槽位 204px，与小时跨度无关）')
+assert(tlView.items[0].x === 36 + 204 + 24 && tlView.items[1].x === 36 + 204 + 24 + 204
+  && tlView.items[2].x === 36 + 204 + 24 + 2 * 204 && tlView.items[3].x === 36 + 204 + 24 + 3 * 204,
+  '未记录时间任务占最前槽位后，当天任务按派发时刻排序等距排列（起点 36px、跨组 24px、槽位 204px）')
 assert(tlView.items[4].x === 36 && tlView.items[4].timeLabel === '未记录时间' && tlView.items[4].seq === 0,
   '缺创建时间任务排在最左并标记未记录时间')
 const tlBySeq = tlView.items.slice().sort((a, b) => a.seq - b.seq)
@@ -213,8 +215,8 @@ assert(tlBySeq.map((it) => it.side).join(',') === 'down,up,down,up,down'
   '任务节点按排列顺序上下交错（第 1 条在下侧、第 2 条在上侧），同侧不相邻')
 assert(tlView.items[0].timeLabel === '14:08' && tlView.items[3].timeLabel === '14:40',
   '任务时间标签按自然时间格式化 HH:mm 并跟随各自任务')
-assert(tlView.trackWidth === 36 + 4 * 204 + 15 + TIMELINE_CARD_WIDTH + 36,
-  '时间线总宽度只随任务数量增长，首尾预留卡片半宽与内边距')
+assert(tlView.trackWidth === 36 + 204 + 24 + 3 * 204 + 15 + TIMELINE_CARD_WIDTH + 36,
+  '时间线总宽度只随任务节点与分组间距增长，首尾预留卡片半宽与内边距')
 
 // 任务数量驱动宽度：1 条与 3 条、10 条宽度依次增大且不留小时网格空白
 const oneWidth = buildTaskTimeline([timelineNode({ created: DAY_BASE })], { now: DAY_BASE }).trackWidth
@@ -231,6 +233,42 @@ assert(tenView.items.length === 10 && tenView.trackWidth === 36 + 9 * 204 + 15 +
 assert(tenView.items.filter((it) => it.side === 'up').length === 5
   && tenView.items.filter((it) => it.side === 'down').length === 5,
   '10 个任务上下两侧各 5 个，交替均衡')
+
+// 动态间距：当天任务 204px，过去天同一天任务紧凑 132px，跨天额外加 24px
+const mixNow = new Date(2026, 11, 22, 15, 0, 0).getTime()
+const mixInput = [
+  timelineNode({ id: 'm1', created: new Date(2026, 11, 20, 8, 0, 0).getTime() }),
+  timelineNode({ id: 'm2', created: new Date(2026, 11, 21, 8, 0, 0).getTime() }),
+  timelineNode({ id: 'm3', created: new Date(2026, 11, 21, 9, 0, 0).getTime() }),
+  timelineNode({ id: 'm4', created: new Date(2026, 11, 22, 9, 0, 0).getTime() }),
+  timelineNode({ id: 'm5', created: new Date(2026, 11, 22, 10, 0, 0).getTime() })
+]
+const mixView = buildTaskTimeline(mixInput, { now: mixNow })
+const mixX = mixInput.map((it) => mixView.items.find((x) => x.node.id === it.id))
+assert(mixX[0].x === 36 && mixX[1].x === 36 + TIMELINE_SLOT_WIDTH + TIMELINE_DAY_GAP,
+  '跨天时额外留出 TIMELINE_DAY_GAP，过去第一天起点为 36')
+assert(mixX[2].x === mixX[1].x + TIMELINE_COMPACT_SLOT_WIDTH && mixX[2].compact === true,
+  '过去天数同一天的任务按紧凑槽位 132px 排列')
+assert(mixX[3].x === mixX[2].x + TIMELINE_SLOT_WIDTH + TIMELINE_DAY_GAP && mixX[3].compact === false,
+  '从过去天进入当天时用当天槽位加跨天间隔')
+assert(mixX[4].x === mixX[3].x + TIMELINE_SLOT_WIDTH && mixX[4].compact === false,
+  '当天任务维持当前 204px 排列风格')
+assert(mixView.trackWidth === Math.max(...mixView.items.map((it) => it.x)) + 15 + TIMELINE_CARD_WIDTH + 36,
+  '总宽度按最右节点（最新任务）计算，含尾部卡片半宽与内边距')
+assert(mixX[4].x > mixX[3].x && mixX[3].x > mixX[1].x && mixX[1].x > mixX[0].x,
+  '时间线从左到右按时间升序，最右为最新任务')
+
+// 过去两天的同一天紧凑 vs 当天密集：同 2 条任务，过去组占用更短
+const twoPast = buildTaskTimeline([
+  timelineNode({ id: 'q1', created: new Date(2026, 11, 20, 8, 0, 0).getTime() }),
+  timelineNode({ id: 'q2', created: new Date(2026, 11, 20, 9, 0, 0).getTime() })
+], { now: mixNow })
+const twoToday = buildTaskTimeline([
+  timelineNode({ id: 'w1', created: new Date(2026, 11, 22, 9, 0, 0).getTime() }),
+  timelineNode({ id: 'w2', created: new Date(2026, 11, 22, 10, 0, 0).getTime() })
+], { now: mixNow })
+assert(twoToday.trackWidth - twoPast.trackWidth === TIMELINE_SLOT_WIDTH - TIMELINE_COMPACT_SLOT_WIDTH,
+  '同样 2 条任务，过去同一天时间线比当天短 72px')
 
 // 同一时刻的多个任务同样按原下标排序等距排列，不重叠
 const dense = [

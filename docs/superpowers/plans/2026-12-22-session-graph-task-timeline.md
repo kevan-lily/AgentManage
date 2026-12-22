@@ -36,3 +36,9 @@
 - `src/utils/sessionGraph.js`：`buildTaskTimeline` 改为按任务数量与任务时间点等距排列（槽位 204px，上下交错），删除小时刻度、现在标记与 `TIMELINE_PX_PER_HOUR`。
 - `src/components/session/SessionGraphCanvas.vue`：删除整点刻度、网格线与现在标记，改为每个任务圆点下方展示自身时间标签；时间线高度 238px。
 - `scripts/verify-session-graph.mjs`、`scripts/verify-session-graph-sfc.mjs`：断言同步为任务数量驱动宽度与逐任务时间标签。
+
+## v1.2 追加（2026-12-22）
+
+- `SessionGraphCanvas.vue`：恢复 `.sg-axis` 横线样式；新增滚动容器 `scrollerRef`、`scrollToLatest`（挂载/切换会话/任务数变化时滚到最右）与 `scrollToItem`（点击任务滚入可视区）。
+- `sessionGraph.js`：`buildTaskTimeline` 增加按本地自然日的动态间距（当天 204、过去同天 132、跨天 +24），输出 `compact` 字段，`trackWidth` 按最右节点计算。
+- 两套校验脚本同步新增断言。
