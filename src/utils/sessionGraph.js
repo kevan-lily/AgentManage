@@ -1,7 +1,8 @@
 // 会话关系图纯函数（会话全屏关系流程图页数据层）
 // 零依赖、可被 Node 校验脚本直接 import；数据来自 OpenCode 只读接口
 // （session.get / session.list(parentID) / session.active / session.diff / message.list）。
-// 字段口径与边界规则见 docs/superpowers/specs/2026-12-18-session-graph-fullscreen-design.md。
+// 字段口径与边界规则见 docs/superpowers/specs/2026-12-18-session-graph-fullscreen-design.md；
+// 岗位树形折叠清单（方案 D）口径见 docs/superpowers/specs/2026-12-22-session-graph-role-tree-cto-chat-design.md。
 
 // 四种状态元数据：徽章文案与色调标识（供组件与断言共用）
 export const GRAPH_STATUS = {
@@ -422,419 +423,147 @@ export function parseDiffPatch(patch, maxLines = 600) {
   return { lines, truncated, additions, deletions }
 }
 
-// 岗位泳道固定顺序：轮询刷新时泳道不跳动；未命中岗位归入 generic
-export const LANE_ROLE_ORDER = ['architect', 'frontend', 'backend', 'tester', 'dba', 'git_admin', 'generic']
+// 岗位清单固定顺序：轮询刷新时岗位不跳动；未命中岗位归入 generic
+export const ROLE_GROUP_ORDER = ['architect', 'frontend', 'backend', 'tester', 'dba', 'git_admin', 'generic']
 
-// 岗位泳道时间轴布局默认尺寸（像素）与时间参数
-const LANE_DEFAULTS = {
-  containerWidth: 1440,
-  labelWidth: 132,
-  padRight: 16,
-  padY: 10,
-  minTrackWidth: 560,
-  cardHeight: 56,
-  cardGapX: 10,
-  cardGapY: 8,
-  minCardWidth: 120,
-  waitingCardWidth: 140,
-  minSpanMs: 10 * 60 * 1000,
-  tickCount: 6
+// 展开后的岗位子会话默认可见行数（超出显示「展开其余 N 个子会话」）
+export const GROUP_VISIBLE_LIMIT = 5
+
+// 子会话行排序优先级：失败→运行中→等待中→已完成
+const STATUS_SORT_PRIORITY = { failed: 0, running: 1, waiting: 2, completed: 3 }
+
+// 节点岗位 key 归一：缺失或不在固定顺序表内归 generic
+function groupKeyOfNode(node) {
+  const k = node && typeof node.roleKey === 'string' ? node.roleKey : ''
+  return ROLE_GROUP_ORDER.includes(k) ? k : 'generic'
 }
 
-// 节点岗位 key 归一：缺失或不在泳道顺序表内归 generic
-function laneKeyOfNode(node) {
-  const k = node && typeof node.roleKey === 'string' ? node.roleKey : ''
-  return LANE_ROLE_ORDER.includes(k) ? k : 'generic'
+// 节点最近活动时间：updated 与 created 取最大，均非法返回 null
+function activityAtOf(node) {
+  if (!node || typeof node !== 'object') return null
+  const updated = isFiniteNumber(node.updated) ? node.updated : null
+  const created = isFiniteNumber(node.created) ? node.created : null
+  if (updated === null && created === null) return null
+  if (updated === null) return created
+  if (created === null) return updated
+  return Math.max(updated, created)
 }
 
 /**
- * 时间轴刻度标签：本机时区 HH:mm；跨天加月-日（MM-DD HH:mm）；非法时间返回空串
+ * 列表时间展示：同一自然日 HH:mm，跨自然日 MM-DD HH:mm；非法时间返回空串
  * @param {number} ts 时间戳（毫秒）
- * @param {boolean} crossDay 时间范围是否跨自然日
+ * @param {number} now 当前时间戳（毫秒）
  */
-export function formatAxisTime(ts, crossDay = false) {
+export function formatListTime(ts, now = Date.now()) {
   if (!isFiniteNumber(ts)) return ''
   const d = new Date(ts)
-  const p2 = (n) => String(n).padStart(2, '0')
-  const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`
-  return crossDay ? `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${hm}` : hm
+  const current = new Date(isFiniteNumber(now) ? now : Date.now())
+  const pad = (n) => String(n).padStart(2, '0')
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const sameDay = d.getFullYear() === current.getFullYear()
+    && d.getMonth() === current.getMonth()
+    && d.getDate() === current.getDate()
+  return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
 }
 
 /**
- * 岗位泳道时间轴布局（方案二，2026-12-21 用户确认）：
- * 每个岗位一行泳道；子会话卡按 created 映射横向位置，宽度按耗时映射；
- * 运行中卡片从 created 一直延伸到「现在」时刻；等待中固定占位宽度；
- * 同泳道卡片时间重叠时依次换行（row 递增）撑高泳道；
- * 时间跨度不足 minSpanMs 时按 minSpanMs 铺开，容器过窄时轨道保持最小宽度横向滚动。
+ * 岗位树形折叠清单数据（方案 D，2026-12-22 用户确认）：
+ * 按固定岗位顺序分组；每组输出四态分布、最近活动时间与按处置优先级排序的子会话行；
+ * 失败与运行中单独汇总到 focus（异常置顶区）；并给出首次默认展开的岗位 key。
+ * 不修改入参数组。
  * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
- * @param {object} opts 覆盖参数与 now（当前时间戳，默认 Date.now()）
- * @returns {{canvasWidth:number, labelWidth:number, trackWidth:number, rangeStart:number,
- *   rangeEnd:number, nowX:number, nowOffset:number, nowLabel:string,
- *   lanes:Array<{key:string,roleLabel:string,color:string,short:string,count:number,top:number,height:number}>,
- *   cards:Array<{index:number,laneKey:string,status:string,row:number,x:number,y:number,w:number,h:number}>,
- *   ticks:Array<{x:number,offset:number,label:string,align:string}>,
- *   lanesHeight:number}}
+ * @param {{ now?: number, visibleLimit?: number }} opts
+ * @returns {{ groups: Array, focus: Array, defaultExpandedKey: string, visibleLimit: number }}
  */
-export function layoutSessionLanes(children, opts = {}) {
-  const o = { ...LANE_DEFAULTS, ...(opts && typeof opts === 'object' ? opts : {}) }
-  const num = (v, fallback) => (isFiniteNumber(v) && v > 0 ? v : fallback)
-  const containerWidth = Math.max(320, Math.floor(num(o.containerWidth, LANE_DEFAULTS.containerWidth)))
-  const labelWidth = Math.floor(num(o.labelWidth, LANE_DEFAULTS.labelWidth))
-  const padRight = Math.floor(num(o.padRight, LANE_DEFAULTS.padRight))
-  const padY = Math.floor(num(o.padY, LANE_DEFAULTS.padY))
-  const minTrackWidth = Math.floor(num(o.minTrackWidth, LANE_DEFAULTS.minTrackWidth))
-  const cardHeight = Math.floor(num(o.cardHeight, LANE_DEFAULTS.cardHeight))
-  const cardGapX = Math.floor(num(o.cardGapX, LANE_DEFAULTS.cardGapX))
-  const cardGapY = Math.floor(num(o.cardGapY, LANE_DEFAULTS.cardGapY))
-  const minCardWidth = Math.floor(num(o.minCardWidth, LANE_DEFAULTS.minCardWidth))
-  const waitingCardWidth = Math.floor(num(o.waitingCardWidth, LANE_DEFAULTS.waitingCardWidth))
-  const minSpanMs = num(o.minSpanMs, LANE_DEFAULTS.minSpanMs)
-  const tickCount = Math.max(2, Math.floor(num(o.tickCount, LANE_DEFAULTS.tickCount)))
+export function buildRoleGroups(children, opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {}
   const now = isFiniteNumber(o.now) ? o.now : Date.now()
-
-  const trackWidth = Math.max(minTrackWidth, containerWidth - labelWidth - padRight)
-  const canvasWidth = labelWidth + trackWidth + padRight
+  const visibleLimit = isFiniteNumber(o.visibleLimit) && o.visibleLimit >= 1
+    ? Math.floor(o.visibleLimit)
+    : GROUP_VISIBLE_LIMIT
   const list = Array.isArray(children)
-    ? children.map((n, index) => ({ n, index })).filter((it) => it.n && typeof it.n === 'object')
+    ? children.map((node, index) => ({ node, index })).filter((it) => it.node && typeof it.node === 'object')
     : []
   if (list.length === 0) {
-    return {
-      canvasWidth,
-      labelWidth,
-      trackWidth,
-      rangeStart: now,
-      rangeEnd: now + minSpanMs,
-      nowX: labelWidth,
-      nowOffset: 0,
-      nowLabel: formatAxisTime(now, false),
-      lanes: [],
-      cards: [],
-      ticks: [],
-      lanesHeight: 0
-    }
+    return { groups: [], focus: [], defaultExpandedKey: '', visibleLimit }
   }
 
-  // 时间范围：起点取 min(now, 有效 created)，终点取 max(now, 有效 created, 终态结束时刻)
-  const createdValues = []
-  const endValues = []
-  for (const { n } of list) {
-    const status = GRAPH_STATUS[n.status] ? n.status : 'waiting'
-    if (!isFiniteNumber(n.created)) continue
-    createdValues.push(n.created)
-    if (status === 'running') {
-      endValues.push(now)
-    } else if (status === 'waiting') {
-      endValues.push(n.created)
-    } else if (isFiniteNumber(n.durationMs) && n.durationMs > 0) {
-      endValues.push(n.created + n.durationMs)
-    } else {
-      endValues.push(n.created)
-    }
-  }
-  const rangeStart = Math.min(now, ...createdValues)
-  let rangeEnd = Math.max(now, ...createdValues, ...endValues)
-  if (rangeEnd - rangeStart < minSpanMs) rangeEnd = rangeStart + minSpanMs
-  const span = rangeEnd - rangeStart
-  const timeToX = (ts) => {
-    const clamped = Math.min(Math.max(ts, rangeStart), rangeEnd)
-    return labelWidth + ((clamped - rangeStart) / span) * trackWidth
-  }
-
-  // 按岗位分组：泳道按固定顺序输出，仅包含有子会话的岗位
+  // 按岗位归组；groupMap 记录原始下标顺序
   const groupMap = new Map()
   for (const it of list) {
-    const key = laneKeyOfNode(it.n)
+    const key = groupKeyOfNode(it.node)
     if (!groupMap.has(key)) groupMap.set(key, [])
     groupMap.get(key).push(it)
   }
-  const orderedKeys = LANE_ROLE_ORDER.filter((k) => groupMap.has(k))
-
-  const lanes = []
-  const cards = []
-  let cursorY = 0
+  const orderedKeys = ROLE_GROUP_ORDER.filter((k) => groupMap.has(k))
+  const groups = []
+  const focus = []
   for (const key of orderedKeys) {
-    const items = groupMap.get(key)
-    const first = items[0].n
+    const rawItems = groupMap.get(key)
+    const first = rawItems[0].node
     const roleLabel = typeof first.roleLabel === 'string' && first.roleLabel
       ? first.roleLabel
       : (ROLE_LABELS[key] || ROLE_LABELS.generic)
     const color = typeof first.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(first.color)
       ? first.color
       : (ROLE_COLORS[key] || ROLE_COLORS.generic)
-    const rowEnds = []
-    const laneCards = []
-    for (const { n, index } of items) {
-      const status = GRAPH_STATUS[n.status] ? n.status : 'waiting'
-      let startX = isFiniteNumber(n.created) ? timeToX(n.created) : labelWidth
-      let width
-      if (status === 'running') {
-        width = Math.max(minCardWidth, timeToX(now) - startX)
-      } else if (status === 'waiting') {
-        width = Math.max(minCardWidth, waitingCardWidth)
-      } else {
-        const dur = isFiniteNumber(n.durationMs) && n.durationMs > 0 ? n.durationMs : 0
-        width = Math.max(minCardWidth, (dur / span) * trackWidth)
-      }
-      width = Math.min(width, trackWidth)
-      startX = Math.min(Math.max(startX, labelWidth), labelWidth + trackWidth - width)
-      let row = -1
-      for (let r = 0; r < rowEnds.length; r += 1) {
-        if (rowEnds[r] <= startX - cardGapX) {
-          row = r
-          break
-        }
-      }
-      if (row === -1) {
-        row = rowEnds.length
-        rowEnds.push(0)
-      }
-      rowEnds[row] = startX + width
-      laneCards.push({ index, startX, width, row, status })
-    }
-    const rows = Math.max(1, rowEnds.length)
-    const height = padY * 2 + rows * cardHeight + (rows - 1) * cardGapY
-    const top = cursorY
-    cursorY += height
-    lanes.push({
-      key,
-      roleLabel,
-      color,
-      short: (roleLabel || '通').slice(0, 1),
-      count: items.length,
-      top,
-      height
-    })
-    for (const c of laneCards) {
-      cards.push({
-        index: c.index,
-        laneKey: key,
-        status: c.status,
-        row: c.row,
-        x: c.startX,
-        y: top + padY + c.row * (cardHeight + cardGapY),
-        w: c.width,
-        h: cardHeight
-      })
-    }
-  }
-  cards.sort((a, b) => a.index - b.index)
-
-  // 时间轴刻度：等分 span，首尾对齐
-  const crossDay = new Date(rangeStart).toDateString() !== new Date(rangeEnd).toDateString()
-  const ticks = []
-  for (let i = 0; i < tickCount; i += 1) {
-    const ratio = i / (tickCount - 1)
-    const ts = rangeStart + span * ratio
-    ticks.push({
-      x: labelWidth + trackWidth * ratio,
-      offset: trackWidth * ratio,
-      label: formatAxisTime(ts, crossDay),
-      align: i === 0 ? 'start' : (i === tickCount - 1 ? 'end' : 'middle')
-    })
-  }
-  const nowX = timeToX(now)
-  return {
-    canvasWidth,
-    labelWidth,
-    trackWidth,
-    rangeStart,
-    rangeEnd,
-    nowX,
-    nowOffset: nowX - labelWidth,
-    nowLabel: formatAxisTime(now, false),
-    lanes,
-    cards,
-    ticks,
-    lanesHeight: cursorY
-  }
-}
-
-// 大数据量阈值：子会话超过该数量时，画布自动切换为「岗位聚合泳道总览」（方案 A）
-export const LANE_AGGREGATE_THRESHOLD = 12
-
-// 聚合泳道总览默认参数（像素与时间窗口）
-const AGG_DEFAULTS = {
-  containerWidth: 1440,
-  labelWidth: 0,
-  padRight: 16,
-  laneHeight: 42,
-  minTrackWidth: 200,
-  bucketCount: 10,
-  minSpanMs: 10 * 60 * 1000
-}
-
-// 时间桶范围标签：非跨天 HH:mm–HH:mm；跨天 MM-DD HH:mm–MM-DD HH:mm
-function bucketRangeLabel(start, end, crossDay) {
-  return `${formatAxisTime(start, crossDay)}–${formatAxisTime(end, crossDay)}`
-}
-
-/**
- * 岗位聚合泳道布局（方案 A，2026-12-21 用户确认）：
- * 每个岗位一行固定高度泳道；横轴均分为 bucketCount 个时间桶；
- * 每格统计四态数量与子会话下标（失败→运行中→等待中→已完成排序）；
- * 子会话 ≤ 阈值时画布仍使用卡片时间轴，本函数只负责聚合数据与几何。
- * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
- * @param {object} opts 覆盖参数与 now（当前时间戳，默认 Date.now()）
- * @returns {{canvasWidth:number, labelWidth:number, trackWidth:number, bucketCount:number,
- *   rangeStart:number, rangeEnd:number, maxCount:number,
- *   lanes:Array<{key:string,roleLabel:string,color:string,short:string,count:number,
- *     top:number,height:number,cells:Array<{bucket:number,count:number,completed:number,
- *     running:number,failed:number,waiting:number,items:number[]}>}>,
- *   buckets:Array<{index:number,start:number,end:number,label:string}>,
- *   ticks:Array<{offset:number,label:string,align:string}>, lanesHeight:number}}
- */
-export function layoutAggregatedLanes(children, opts = {}) {
-  const o = { ...AGG_DEFAULTS, ...(opts && typeof opts === 'object' ? opts : {}) }
-  const num = (v, fallback) => (isFiniteNumber(v) && v > 0 ? v : fallback)
-  const containerWidth = Math.max(320, Math.floor(num(o.containerWidth, AGG_DEFAULTS.containerWidth)))
-  const labelWidth = Math.floor(num(o.labelWidth, containerWidth <= 520 ? 96 : 132))
-  const padRight = Math.floor(num(o.padRight, AGG_DEFAULTS.padRight))
-  const laneHeight = Math.floor(num(o.laneHeight, AGG_DEFAULTS.laneHeight))
-  const minTrackWidth = Math.floor(num(o.minTrackWidth, AGG_DEFAULTS.minTrackWidth))
-  const bucketCount = Math.max(2, Math.floor(num(o.bucketCount, AGG_DEFAULTS.bucketCount)))
-  const minSpanMs = num(o.minSpanMs, AGG_DEFAULTS.minSpanMs)
-  const now = isFiniteNumber(o.now) ? o.now : Date.now()
-  const trackWidth = Math.max(minTrackWidth, containerWidth - labelWidth - padRight)
-  const canvasWidth = labelWidth + trackWidth + padRight
-
-  const list = Array.isArray(children)
-    ? children.map((n, index) => ({ n, index })).filter((it) => it.n && typeof it.n === 'object')
-    : []
-  if (list.length === 0) {
-    return {
-      canvasWidth,
-      labelWidth,
-      trackWidth,
-      bucketCount,
-      rangeStart: now,
-      rangeEnd: now + minSpanMs,
-      maxCount: 0,
-      lanes: [],
-      buckets: [],
-      ticks: [],
-      lanesHeight: 0
-    }
-  }
-
-  // 时间范围：与卡片时间轴一致，起点取 min(now, 有效 created)，终点取 max(now, 有效 created, 终态结束)
-  const createdValues = []
-  const endValues = []
-  for (const { n } of list) {
-    const status = GRAPH_STATUS[n.status] ? n.status : 'waiting'
-    if (!isFiniteNumber(n.created)) continue
-    createdValues.push(n.created)
-    if (status === 'running') {
-      endValues.push(now)
-    } else if (status === 'waiting') {
-      endValues.push(n.created)
-    } else if (isFiniteNumber(n.durationMs) && n.durationMs > 0) {
-      endValues.push(n.created + n.durationMs)
-    } else {
-      endValues.push(n.created)
-    }
-  }
-  const rangeStart = Math.min(now, ...createdValues)
-  let rangeEnd = Math.max(now, ...createdValues, ...endValues)
-  if (rangeEnd - rangeStart < minSpanMs) rangeEnd = rangeStart + minSpanMs
-  const span = rangeEnd - rangeStart
-  const crossDay = new Date(rangeStart).toDateString() !== new Date(rangeEnd).toDateString()
-
-  const buckets = []
-  for (let i = 0; i < bucketCount; i += 1) {
-    const start = rangeStart + span * (i / bucketCount)
-    const end = rangeStart + span * ((i + 1) / bucketCount)
-    buckets.push({ index: i, start, end, label: bucketRangeLabel(start, end, crossDay) })
-  }
-
-  // created → 时间桶下标：缺失或非法放首桶；等于范围终点落最后一桶
-  const bucketIndexOf = (ts) => {
-    if (!isFiniteNumber(ts)) return 0
-    const clamped = Math.min(Math.max(ts, rangeStart), rangeEnd)
-    if (clamped === rangeEnd) return bucketCount - 1
-    return Math.min(bucketCount - 1, Math.max(0, Math.floor(((clamped - rangeStart) / span) * bucketCount)))
-  }
-
-  // 按岗位分组：泳道按固定岗位顺序输出，仅包含有子会话的岗位
-  const groupMap = new Map()
-  for (const it of list) {
-    const key = laneKeyOfNode(it.n)
-    if (!groupMap.has(key)) groupMap.set(key, [])
-    groupMap.get(key).push(it)
-  }
-  const orderedKeys = LANE_ROLE_ORDER.filter((k) => groupMap.has(k))
-  const statusOfIndex = new Map(list.map(({ n, index }) => [index, GRAPH_STATUS[n.status] ? n.status : 'waiting']))
-  // 明细排序优先级：失败最前，其次运行中、等待中、已完成
-  const priority = { failed: 0, running: 1, waiting: 2, completed: 3 }
-
-  const lanes = []
-  let maxCount = 0
-  let cursorY = 0
-  for (const key of orderedKeys) {
-    const items = groupMap.get(key)
-    const first = items[0].n
-    const roleLabel = typeof first.roleLabel === 'string' && first.roleLabel
-      ? first.roleLabel
-      : (ROLE_LABELS[key] || ROLE_LABELS.generic)
-    const color = typeof first.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(first.color)
-      ? first.color
-      : (ROLE_COLORS[key] || ROLE_COLORS.generic)
-    const cells = buckets.map((b) => ({
-      bucket: b.index,
-      count: 0,
-      completed: 0,
-      running: 0,
-      failed: 0,
-      waiting: 0,
-      items: []
+    const items = rawItems.map(({ node, index }) => ({
+      index,
+      node,
+      status: GRAPH_STATUS[node.status] ? node.status : 'waiting',
+      activityAt: activityAtOf(node)
     }))
-    for (const { n, index } of items) {
-      const status = GRAPH_STATUS[n.status] ? n.status : 'waiting'
-      const cell = cells[bucketIndexOf(n.created)]
-      cell.count += 1
-      cell[status] += 1
-      cell.items.push(index)
+    // 组内排序：失败→运行中→等待中→已完成；同状态最近活动优先；再按原下标升序
+    items.sort((a, b) => {
+      const pa = STATUS_SORT_PRIORITY[a.status]
+      const pb = STATUS_SORT_PRIORITY[b.status]
+      if (pa !== pb) return pa - pb
+      if (a.activityAt !== b.activityAt) {
+        if (a.activityAt === null) return 1
+        if (b.activityAt === null) return -1
+        return b.activityAt - a.activityAt
+      }
+      return a.index - b.index
+    })
+    const distribution = { completed: 0, running: 0, failed: 0, waiting: 0 }
+    let latestAt = null
+    for (const it of items) {
+      distribution[it.status] += 1
+      if (it.activityAt !== null && (latestAt === null || it.activityAt > latestAt)) latestAt = it.activityAt
+      if (it.status === 'failed' || it.status === 'running') focus.push(it)
     }
-    for (const cell of cells) {
-      cell.items.sort((a, b) => (priority[statusOfIndex.get(a)] - priority[statusOfIndex.get(b)]) || (a - b))
-      if (cell.count > maxCount) maxCount = cell.count
-    }
-    const top = cursorY
-    cursorY += laneHeight
-    lanes.push({
+    groups.push({
       key,
       roleLabel,
       color,
       short: (roleLabel || '通').slice(0, 1),
       count: items.length,
-      top,
-      height: laneHeight,
-      cells
+      distribution,
+      latestAt,
+      latestLabel: latestAt === null ? '' : formatListTime(latestAt, now),
+      items
     })
   }
 
-  // 聚合轴刻度：按轨道宽度自适应 3~6 个，首尾对齐
-  const tickCount = Math.max(3, Math.min(6, Math.floor(trackWidth / 86) + 1))
-  const ticks = []
-  for (let i = 0; i < tickCount; i += 1) {
-    const ratio = i / (tickCount - 1)
-    ticks.push({
-      offset: trackWidth * ratio,
-      label: formatAxisTime(rangeStart + span * ratio, crossDay),
-      align: i === 0 ? 'start' : (i === tickCount - 1 ? 'end' : 'middle')
-    })
-  }
+  // 异常置顶排序：失败优先于运行中；同状态最近活动优先；再按原下标升序
+  focus.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'failed' ? -1 : 1
+    if (a.activityAt !== b.activityAt) {
+      if (a.activityAt === null) return 1
+      if (b.activityAt === null) return -1
+      return b.activityAt - a.activityAt
+    }
+    return a.index - b.index
+  })
 
+  // 默认展开岗位：首个含失败的岗位 → 首个含运行中的岗位 → 首个岗位
+  const defaultGroup = groups.find((g) => g.distribution.failed > 0)
+    || groups.find((g) => g.distribution.running > 0)
+    || groups[0]
   return {
-    canvasWidth,
-    labelWidth,
-    trackWidth,
-    bucketCount,
-    rangeStart,
-    rangeEnd,
-    maxCount,
-    lanes,
-    buckets,
-    ticks,
-    lanesHeight: cursorY
+    groups,
+    focus,
+    defaultExpandedKey: defaultGroup ? defaultGroup.key : '',
+    visibleLimit
   }
 }

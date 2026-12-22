@@ -1,17 +1,17 @@
 <!--
   SessionGraphPage：会话全屏关系流程图页（路由 /session-graph?sessionId=xxx）
-  - 结构：顶部栏（返回 · 标题与根会话信息 · 可点击四态统计 · 刷新状态 · 手动刷新）+
-    关系图画布（SessionGraphCanvas：根会话行；子会话 ≤ 12 个显示岗位泳道卡片时间轴，
-    超过 12 个自动切换为岗位聚合泳道总览 + 时间桶下钻明细）+ 状态图例
-  - 状态筛选：顶部四态统计为可点击按钮（2026-12-21 方案二 + 方案 A），点击只看该状态子会话，
-    其余卡片/聚合段与泳道变淡；点击「子会话 N」或再次点击已选状态恢复全部
+  - 结构：顶部栏（返回 · 标题与根会话信息 · 首席技术官会话按钮 · 可点击四态统计 · 刷新状态 · 手动刷新）+
+    关系图画布（SessionGraphCanvas 方案 D：根会话行 + 异常置顶区 + 岗位树形折叠清单）+ 状态图例
+  - 状态筛选：顶部四态统计为可点击按钮，点击只看该状态子会话，其余岗位/异常卡/子会话行变淡；
+    点击「子会话 N」或再次点击已选状态恢复全部
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
     session.get（根会话）/ session.list({ parentID, limit: 100 })（子会话）/
     session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
-  - 抽屉：点击任一节点（含首席技术官根节点）打开 SubSessionDialog 右侧宽抽屉（只读消息流 + 文件清单）；
-    点文件 chip 弹出 FileDiffDialog
+  - 抽屉：点击任一节点或子会话行打开 SubSessionDialog 右侧宽抽屉（只读消息流 + 文件清单）；
+    点文件 chip 弹出 FileDiffDialog；顶部「首席技术官会话」按钮打开 SessionConversationDrawer 续聊抽屉
+    （2026-12-22 用户要求，复用工作台会话抽屉，支持消息流、自动刷新、续聊输入与可点选项）
   - 筛选：图谱头顶胶囊按钮直接点击切换首席技术官今日任务（2026-12-21 用户要求，不用下拉；
     口径同首页首席技术官 agent 卡片展示任务：不区分是否运行，按最后运行时间倒序）
   - 边界：无 sessionId 自动定位默认任务（运行中/今日任务优先），无结果显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
@@ -39,6 +39,16 @@
           </span>
           <span v-else class="sg-root-meta">子会话关系与实时任务流转</span>
         </div>
+        <el-button
+          size="small"
+          class="sg-cto-chat-btn"
+          :disabled="!ctoChatSessionId"
+          :title="ctoChatSessionId ? '打开首席技术官会话，可续聊与点选选项' : '当前根会话不是首席技术官会话'"
+          @click="openCtoChat"
+        >
+          <el-icon><ChatDotRound /></el-icon>
+          <span>首席技术官会话</span>
+        </el-button>
       </div>
 
       <div class="sg-topbar-right">
@@ -160,14 +170,24 @@
         <SessionGraphCanvas :graph="graph" :status-filter="statusFilter" :now="nowTs" @open-node="openNode" @open-file="openFile" />
       </div>
       <div class="sg-legend">
-        <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中 · 延伸至现在并流光</span>
-        <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成 · 绿色对勾</span>
-        <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 红色告警「需处理」</span>
-        <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中 · 虚线占位</span>
-        <span class="sg-legend-item sg-legend-tip">横轴为派发时间，同岗位子会话落在同一泳道；子会话超过 12 个时自动聚合为时间柱，点击时间柱查看明细</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 「需处理」进入异常置顶区</span>
+        <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中</span>
+        <span class="sg-legend-item sg-legend-tip">点击岗位展开或收起，展开后默认显示 5 条并可展开其余；点击子会话或异常卡打开详情；顶部状态统计可筛选并置灰</span>
       </div>
     </template>
 
+    <!-- 首席技术官会话抽屉（2026-12-22 用户要求）：复用工作台会话抽屉，支持续聊输入与可点选项 -->
+    <SessionConversationDrawer
+      v-model="ctoChatVisible"
+      :session-id="ctoChatSessionId"
+      :session-title="rootNode ? rootNode.title : ''"
+      :session-time="rootNode ? (rootNode.created || 0) : 0"
+      :directory="rootDirectory"
+      leader-name="首席技术官"
+      :leader-agent-id="CTO_AGENT_ID"
+    />
     <!-- 子会话详情弹窗（只读消息流 + 文件清单）；node 取打开时快照，轮询不再扰动弹窗 -->
     <SubSessionDialog v-model="dialogVisible" :node="dialogNode" />
     <!-- 文件差异弹窗（节点文件 chips 触发） -->
@@ -178,7 +198,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Connection, Loading } from '@element-plus/icons-vue'
+import { ArrowLeft, ChatDotRound, Connection, Loading } from '@element-plus/icons-vue'
 import { getOpencodeClient } from '../../api/client.js'
 import {
   GRAPH_STATUS,
@@ -195,6 +215,7 @@ import {
 import SessionGraphCanvas from './SessionGraphCanvas.vue'
 import SubSessionDialog from './SubSessionDialog.vue'
 import FileDiffDialog from './FileDiffDialog.vue'
+import SessionConversationDrawer from '../workbench/SessionConversationDrawer.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -239,6 +260,8 @@ const dialogVisible = ref(false)
 const dialogNode = ref(null)
 const diffVisible = ref(false)
 const diffFile = ref(null)
+// 首席技术官会话抽屉开关（2026-12-22 用户要求：复用工作台续聊抽屉）
+const ctoChatVisible = ref(false)
 
 // 请求序号守卫：切会话或新请求发出后，旧响应丢弃
 let reqSeq = 0
@@ -336,11 +359,26 @@ function toggleStatusFilter(status) {
 function setStatusFilter(status) {
   statusFilter.value = GRAPH_STATUS[status] ? status : 'all'
 }
-const rootDirName = computed(() => {
+// 根会话项目目录（完整路径，兼容字符串与对象两种 location 形状）
+const rootDirectory = computed(() => {
   const loc = rootInfo.value?.location
   const dir = typeof loc === 'string' ? loc : (loc && typeof loc === 'object' ? (loc.directory || '') : '')
-  return directoryName(dir)
+  return typeof dir === 'string' ? dir : ''
 })
+const rootDirName = computed(() => directoryName(rootDirectory.value))
+
+// 首席技术官会话按钮可用的根会话 id：仅根节点为首席技术官且 id 非空时可用
+const ctoChatSessionId = computed(() => {
+  const r = rootNode.value
+  if (!r || r.roleKey !== 'cto' || typeof r.id !== 'string' || !r.id) return ''
+  return r.id
+})
+
+// 打开首席技术官会话抽屉
+function openCtoChat() {
+  if (!ctoChatSessionId.value) return
+  ctoChatVisible.value = true
+}
 
 // 弹窗绑定节点：打开时保存快照，避免每 5 秒轮询替换 node 引用影响弹窗内容与滚动位置
 function snapshotNode(node) {
@@ -544,6 +582,7 @@ function resetState() {
   dialogNode.value = null
   diffVisible.value = false
   diffFile.value = null
+  ctoChatVisible.value = false
 }
 
 function openNode(node) {
@@ -606,6 +645,20 @@ onBeforeUnmount(() => {
 }
 .sg-back-btn {
   flex-shrink: 0;
+}
+/* 首席技术官会话按钮：金色岗位主色，放在标题区右侧 */
+.sg-cto-chat-btn {
+  flex-shrink: 0;
+  margin-left: 6px;
+  border-color: #e6cf8f;
+  color: #8a6508;
+  background: #fffaf0;
+}
+.sg-cto-chat-btn:hover:not(.is-disabled),
+.sg-cto-chat-btn:focus-visible:not(.is-disabled) {
+  border-color: #b8860b;
+  color: #7a5906;
+  background: #fff4dc;
 }
 .sg-title-block {
   display: flex;

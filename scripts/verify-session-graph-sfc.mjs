@@ -1,6 +1,6 @@
 // 会话关系图页 SFC 契约校验（Node 直跑，@vue/compiler-sfc；无服务依赖）
 // 运行方式：node scripts/verify-session-graph-sfc.mjs
-// 覆盖：6 个新组件编译零错误 + 契约断言（岗位动效 / 节点 / 画布 / 两个弹窗 / 页面）；
+// 覆盖：6 个组件编译零错误 + 契约断言（岗位动效 / 节点 / 画布 / 两个弹窗 / 页面）；
 //       App.vue 与 router 编译零错误 + 路由与菜单高亮；无 sessionId 自动定位默认任务；关系图入口迁至首页员工事项头部
 import { readFileSync } from 'node:fs'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
@@ -66,7 +66,6 @@ function inspectSfc(relPath) {
 
 const fx = inspectSfc('src/components/session/AgentRoleFx.vue')
 const node = inspectSfc('src/components/session/SessionGraphNode.vue')
-const laneCard = inspectSfc('src/components/session/SessionGraphLaneCard.vue')
 const canvas = inspectSfc('src/components/session/SessionGraphCanvas.vue')
 const diff = inspectSfc('src/components/session/FileDiffDialog.vue')
 const sub = inspectSfc('src/components/session/SubSessionDialog.vue')
@@ -84,7 +83,6 @@ const routerSrc = (() => {
 
 assert(fx.exists && fx.errors.length === 0, 'AgentRoleFx.vue 存在且 parse + compileScript + compileTemplate 零错误')
 assert(node.exists && node.errors.length === 0, 'SessionGraphNode.vue 存在且编译零错误')
-assert(laneCard.exists && laneCard.errors.length === 0, 'SessionGraphLaneCard.vue 存在且编译零错误')
 assert(canvas.exists && canvas.errors.length === 0, 'SessionGraphCanvas.vue 存在且编译零错误')
 assert(diff.exists && diff.errors.length === 0, 'FileDiffDialog.vue 存在且编译零错误')
 assert(sub.exists && sub.errors.length === 0, 'SubSessionDialog.vue 存在且编译零错误')
@@ -195,79 +193,17 @@ assert(
   '节点标题行展示创建时间（时间线顺序依据）'
 )
 
-// ===== SessionGraphLaneCard：岗位泳道子会话卡契约 =====
-
-assert(
-  /class="lane-card"/.test(laneCard.tpl) && /:class="'status-' \+ status"/.test(laneCard.tpl),
-  '泳道卡片根元素 class=lane-card 并按状态输出 status-<状态> class'
-)
-assert(
-  /role="button"/.test(laneCard.tpl) && /tabindex="0"/.test(laneCard.tpl)
-    && /@click="onOpen"/.test(laneCard.tpl)
-    && /@keydown\.enter\.prevent="onOpen"/.test(laneCard.tpl)
-    && /@keydown\.space\.prevent="onOpen"/.test(laneCard.tpl),
-  '泳道卡片可点击且支持 Enter / Space 键盘打开'
-)
-assert(
-  /function onOpen\(\) \{[\s\S]{0,40}emit\('open', props\.node\)[\s\S]{0,20}\}/.test(laneCard.src)
-    && /defineEmits\(\['open'\]\)/.test(laneCard.src),
-  '泳道卡片 onOpen 触发 open 事件携带节点'
-)
-assert(
-  /class="lane-card-shimmer"/.test(laneCard.tpl) && /status === 'running'/.test(laneCard.tpl)
-    && /@keyframes lane-card-shimmer/.test(laneCard.src)
-    && /lane-card\.status-running/.test(laneCard.src),
-  '运行中泳道卡片带底部流光与蓝色描边'
-)
-assert(
-  /需处理/.test(laneCard.tpl) && /status === 'failed'/.test(laneCard.tpl)
-    && /lane-card\.status-failed/.test(laneCard.src),
-  '失败泳道卡片带「需处理」标记与红色样式'
-)
-assert(
-  /GRAPH_STATUS\[s\] \? s : 'waiting'/.test(laneCard.src)
-    && /lane-card\.status-waiting/.test(laneCard.src),
-  '泳道卡片非法状态兜底 waiting 且带虚线样式'
-)
-assert(
-  /fileCount/.test(laneCard.src) && /\{\{ fileCount \}\} 文件/.test(laneCard.tpl),
-  '泳道卡片展示生成文件数'
-)
-assert(
-  /prefers-reduced-motion: reduce/.test(laneCard.src) && /animation: none !important/.test(laneCard.src),
-  '泳道卡片遵守 prefers-reduced-motion'
-)
-
-// ===== SessionGraphCanvas：岗位泳道时间轴（方案二，2026-12-21） =====
+// ===== SessionGraphCanvas：岗位树形折叠清单 + 异常置顶（方案 D，2026-12-22） =====
 
 assert(
   /import SessionGraphNode from '\.\/SessionGraphNode\.vue'/.test(canvas.src)
-    && /import SessionGraphLaneCard from '\.\/SessionGraphLaneCard\.vue'/.test(canvas.src)
-    && /import \{ layoutSessionLanes, layoutAggregatedLanes, LANE_AGGREGATE_THRESHOLD, GRAPH_STATUS, formatDuration \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
-  '画布引入卡片/聚合两种布局、阈值、状态与耗时格式化'
+    && !/SessionGraphLaneCard/.test(canvas.src)
+    && /import \{ buildRoleGroups, GRAPH_STATUS, formatDuration, formatListTime \} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src),
+  '画布引入 SessionGraphNode 与 buildRoleGroups/GRAPH_STATUS/formatDuration/formatListTime，移除泳道卡片依赖'
 )
 assert(
-  /layoutSessionLanes\(children\.value, \{/.test(canvas.src)
-    && /containerWidth: measuredWidth\.value > 0 \? measuredWidth\.value : 1440/.test(canvas.src)
-    && /now: nowMs\.value/.test(canvas.src),
-  '画布卡片时间轴用纯函数 layoutSessionLanes 计算（传入容器宽度与当前时间）'
-)
-assert(
-  /children\.value\.length > LANE_AGGREGATE_THRESHOLD/.test(canvas.src)
-    && /layoutAggregatedLanes\(children\.value, \{/.test(canvas.src)
-    && /containerWidth: measuredWidth\.value > 0 \? measuredWidth\.value : 1440/.test(canvas.src),
-  '子会话超过阈值时用 layoutAggregatedLanes 计算聚合泳道布局'
-)
-assert(
-  /ResizeObserver/.test(canvas.src) && /wrapRef/.test(canvas.src) && /measuredWidth/.test(canvas.src),
-  '画布监听容器宽度（ResizeObserver）实时重算布局'
-)
-assert(
-  /statusFilter: \{ type: String, default: 'all' \}/.test(canvas.src)
-    && /function isDimStatus\(status\)/.test(canvas.src)
-    && /if \(filter === 'all' \|\| !GRAPH_STATUS\[filter\]\) return false/.test(canvas.src)
-    && /return status !== filter/.test(canvas.src),
-  '画布按 statusFilter 将不匹配状态的卡片置灰'
+  /const view = computed\(\(\) => buildRoleGroups\(children\.value, \{ now: nowMs\.value \}\)\)/.test(canvas.src),
+  '画布用纯函数 buildRoleGroups 计算岗位树形分组、异常置顶与默认展开岗位'
 )
 assert(
   /<SessionGraphNode\s+v-if="rootNode"\s+:node="rootNode"\s+:is-root="true"/.test(canvas.tpl)
@@ -280,101 +216,96 @@ assert(
   '根会话行右侧渲染完成进度分段条'
 )
 assert(
-  /v-for="\(tick, i\) in layout\.ticks"/.test(canvas.tpl) && /class="sg-tick"/.test(canvas.tpl)
-    && /class="sg-now-flag"/.test(canvas.tpl),
-  '时间轴渲染刻度与「现在」时刻标签'
+  /v-if="view\.focus\.length > 0"/.test(canvas.tpl) && /class="sg-focus"/.test(canvas.tpl)
+    && /需处理与运行中/.test(canvas.tpl) && /v-for="it in view\.focus"/.test(canvas.tpl)
+    && /class="sg-focus-card"/.test(canvas.tpl) && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl),
+  '异常置顶区列出失败与运行中子会话，点击异常卡透传 open-node'
 )
 assert(
-  /v-for="lane in layout\.lanes"/.test(canvas.tpl) && /class="sg-lane"/.test(canvas.tpl)
-    && /:class="\{ 'is-dim': laneDim\(lane\) \}"/.test(canvas.tpl),
-  '岗位泳道按 layout.lanes 渲染且无匹配状态的泳道变淡'
+  /'is-dim': isDimStatus\(it\.status\)/.test(canvas.tpl) && /class="sg-focus-sub"/.test(canvas.tpl),
+  '异常卡按状态筛选置灰并展示失败/运行中数量'
 )
 assert(
-  /v-for="card in layout\.cards"/.test(canvas.tpl)
-    && /<SessionGraphLaneCard :node="children\[card\.index\]" @open="\(n\) => emit\('open-node', n\)" \/>/.test(canvas.tpl),
-  '子会话卡片按 layout.cards 绝对定位并由 SessionGraphLaneCard 渲染，点击透传 open-node'
+  /按岗位查看子会话/.test(canvas.tpl) && /v-for="g in view\.groups"/.test(canvas.tpl)
+    && /class="sg-group"/.test(canvas.tpl) && /:class="\{ 'is-open': isOpen\(g\.key\), 'is-dim': isGroupDim\(g\) \}"/.test(canvas.tpl),
+  '岗位清单按 view.groups 渲染并回显展开态与状态筛选置灰态'
 )
 assert(
-  /:class="\{ 'is-dim': isDimStatus\(card\.status\) \}"/.test(canvas.tpl),
-  '不匹配状态筛选的子会话卡片置灰'
+  /class="sg-group-head"/.test(canvas.tpl) && /:aria-expanded="isOpen\(g\.key\)"/.test(canvas.tpl)
+    && /@click="toggleGroup\(g\.key\)"/.test(canvas.tpl),
+  '岗位行可点击展开/收起并输出 aria-expanded'
 )
 assert(
-  /class="sg-now-line"/.test(canvas.tpl) && /layout\.nowX/.test(canvas.tpl),
-  '泳道区渲染贯穿泳道的「现在」时刻线'
+  /class="sg-dist"/.test(canvas.tpl) && /v-for="seg in distSegs\(g\)"/.test(canvas.tpl)
+    && /isDimStatus\(seg\.key\)/.test(canvas.tpl) && /STATUS_BAR_COLORS\[seg\.key\]/.test(canvas.tpl),
+  '岗位行渲染四态分布迷你条并按状态筛选置灰分段'
 )
 assert(
-  /animationDelay: Math\.min\(card\.index, 16\) \* 45 \+ 'ms'/.test(canvas.tpl)
-    && /@keyframes sg-node-in/.test(canvas.src),
-  '子会话卡片按时间顺序错峰入场'
-)
-// 方案 A：聚合泳道总览与时间桶下钻（2026-12-21 用户确认）
-assert(
-  /v-else-if="isAggregated"/.test(canvas.tpl)
-    && /v-for="\(tick, i\) in aggregated\.ticks"/.test(canvas.tpl)
-    && /v-for="lane in aggregated\.lanes"/.test(canvas.tpl)
-    && /class="sg-agg-lanes"/.test(canvas.tpl),
-  '子会话超过阈值时渲染聚合泳道视图与聚合时间刻度轴'
+  /groupCountsText\(g\)/.test(canvas.tpl) && /g\.count \}\} 个子会话/.test(canvas.tpl)
+    && /v-if="g\.latestLabel"/.test(canvas.tpl) && /最近 \{\{ g\.latestLabel \}\}/.test(canvas.tpl),
+  '岗位行展示子会话数量、四态数量文案与最近活动时间'
 )
 assert(
-  /v-for="cell in lane\.cells"/.test(canvas.tpl)
-    && /class="sg-agg-cell"/.test(canvas.tpl)
-    && /:disabled="cell\.count === 0"/.test(canvas.tpl)
-    && /@click="selectCell\(lane, cell\)"/.test(canvas.tpl),
-  '每个时间桶渲染为可点击单元格，空桶禁用点击'
+  /v-if="isOpen\(g\.key\)"/.test(canvas.tpl) && /v-for="it in visibleRows\(g\)"/.test(canvas.tpl)
+    && /class="sg-row"/.test(canvas.tpl) && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl),
+  '展开岗位后按 visibleRows 渲染子会话行，点击透传 open-node'
 )
 assert(
-  /'is-sel': isSelectedCell\(lane\.key, cell\.bucket\)/.test(canvas.tpl)
-    && /'is-dim': isCellDim\(cell\)/.test(canvas.tpl),
-  '时间桶单元格回显选中态与状态筛选置灰态'
+  /class="sg-row-dot"/.test(canvas.tpl) && /statusFlag\(it\.status\)/.test(canvas.tpl)
+    && /rowMeta\(it\)/.test(canvas.tpl),
+  '子会话行展示状态圆点、需处理/运行中标记与耗时文件时间文案'
 )
 assert(
-  /class="sg-agg-bar"/.test(canvas.tpl)
-    && /cell\.completed/.test(canvas.tpl) && /cell\.running/.test(canvas.tpl)
-    && /cell\.failed/.test(canvas.tpl) && /cell\.waiting/.test(canvas.tpl)
-    && /isDimStatus\('completed'\)/.test(canvas.tpl),
-  '时间桶堆叠柱按四态数量分段并为不匹配状态段置灰'
+  /v-if="g\.count > view\.visibleLimit"/.test(canvas.tpl) && /@click="toggleShowAll\(g\.key\)"/.test(canvas.tpl)
+    && /展开其余 /.test(canvas.tpl) && /收起子会话/.test(canvas.tpl),
+  '超出默认可见上限时展示「展开其余 N 个子会话」并支持收起'
 )
 assert(
-  /class="sg-drill"/.test(canvas.tpl)
-    && /v-if="selectedCellData && selectedLane && selectedBucket"/.test(canvas.tpl)
-    && /v-for="it in selectedItems"/.test(canvas.tpl)
-    && /@click="emit\('open-node', it\.node\)"/.test(canvas.tpl),
-  '选中时间桶后右侧明细面板列出子会话并可点击触发 open-node'
+  /function visibleRows\(group\)[\s\S]{0,260}slice\(0, view\.value\.visibleLimit\)/.test(canvas.src)
+    && /function toggleGroup\(key\)/.test(canvas.src) && /function toggleShowAll\(key\)/.test(canvas.src),
+  '画布提供展开/收起与可见行截断函数'
 )
 assert(
-  /const selectedCell = ref\(null\)/.test(canvas.src)
-    && /function selectCell\(lane, cell\)/.test(canvas.src)
-    && /function isSelectedCell\(laneKey, bucket\)/.test(canvas.src)
-    && /function aggBarHeight\(cell\)/.test(canvas.src)
-    && /function aggCellTitle\(lane, cell\)/.test(canvas.src),
-  '画布提供时间桶选中状态、切换函数与柱高/提示文案计算'
+  /const expandedKeys = ref\(\[\]\)/.test(canvas.src) && /const showAllMap = ref\(\{\}\)/.test(canvas.src)
+    && /function applyDefaultExpanded\(\)/.test(canvas.src)
+    && /watch\(\s*\(\) => rootNode\.value\?\.id \|\| ''/.test(canvas.src),
+  '画布维护展开岗位与展开全部状态，根会话切换时重置并应用默认展开'
 )
 assert(
-  /function aggLaneDim\(lane\)/.test(canvas.src)
-    && /function isCellDim\(cell\)/.test(canvas.src)
-    && /function itemMeta\(node, status\)/.test(canvas.src),
-  '聚合视图按状态筛选淡化泳道与时间桶，并提供明细耗时文案'
+  /function isDimStatus\(status\)/.test(canvas.src)
+    && /if \(filter === 'all' \|\| !GRAPH_STATUS\[filter\]\) return false/.test(canvas.src)
+    && /return status !== filter/.test(canvas.src)
+    && /function isGroupDim\(group\)/.test(canvas.src),
+  '画布按 statusFilter 置灰不匹配岗位、异常卡与子会话行'
 )
 assert(
-  /\.sg-agg-cell\s*\{/.test(canvas.src) && /\.sg-drill\s*\{/.test(canvas.src)
-    && /prefers-reduced-motion: reduce/.test(canvas.src),
-  '聚合视图时间桶与明细面板样式已补齐并保留动效降级规则'
+  /function focusMeta\(it\)[\s\S]{0,240}需处理/.test(canvas.src)
+    && /function rowMeta\(it\)[\s\S]{0,800}formatListTime\(activityAt, nowMs\.value\)/.test(canvas.src)
+    && /function statusFlag\(status\)/.test(canvas.src),
+  '画布提供异常卡副文案、子会话行副文案与状态标记计算'
 )
 assert(
-  /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl),
-  '无子会话显示空态提示「当前会话暂未派发子会话」'
+  /const emit = defineEmits\(\['open-node', 'open-file'\]\)/.test(canvas.src)
+    && /const props = defineProps\(\{[\s\S]{0,160}graph:[\s\S]{0,260}statusFilter:[\s\S]{0,120}now:/.test(canvas.src),
+  '画布 defineProps / defineEmits 契约保持不变'
 )
 assert(
-  /const emit = defineEmits\(\['open-node', 'open-file'\]\)/.test(canvas.src),
-  '画布 defineEmits 声明 open-node / open-file'
+  /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl)
+    && /按岗位收纳到下方清单/.test(canvas.tpl),
+  '无子会话显示空态提示'
 )
 assert(
-  /const props = defineProps\(\{[\s\S]{0,160}graph:[\s\S]{0,260}statusFilter:[\s\S]{0,120}now:/.test(canvas.src),
-  '画布 props 声明 graph / statusFilter / now'
+  /\.sg-focus\s*\{/.test(canvas.src) && /\.sg-group\s*\{/.test(canvas.src) && /\.sg-group-body\s*\{/.test(canvas.src)
+    && /\.sg-row\s*\{/.test(canvas.src) && /\.sg-expand\s*\{/.test(canvas.src),
+  '异常置顶区、岗位折叠行与展开区样式已补齐'
 )
 assert(
   /prefers-reduced-motion: reduce/.test(canvas.src) && /animation: none !important/.test(canvas.src),
   '画布遵守 prefers-reduced-motion 并关闭动画'
+)
+assert(
+  !/ResizeObserver/.test(canvas.src) && !/layoutSessionLanes|layoutAggregatedLanes/.test(canvas.src),
+  '画布移除旧泳道布局与容器宽度测量'
 )
 assert(
   /v-html/.test(canvas.tpl) === false,
@@ -593,13 +524,10 @@ assert(
   '切换会话或离开时重置状态筛选为全部'
 )
 assert(
-  /运行中 · 延伸至现在并流光/.test(page.tpl) && /失败 · 红色告警「需处理」/.test(page.tpl)
-    && /横轴为派发时间，同岗位子会话落在同一泳道/.test(page.tpl),
-  '图例文案更新为岗位泳道时间轴四态口径'
-)
-assert(
-  /子会话超过 12 个时自动聚合为时间柱，点击时间柱查看明细/.test(page.tpl),
-  '图例提示大数据量自动聚合为时间柱并可点击查看明细'
+  /失败 · 「需处理」进入异常置顶区/.test(page.tpl)
+    && /点击岗位展开或收起，展开后默认显示 5 条并可展开其余/.test(page.tpl)
+    && !/横轴为派发时间/.test(page.tpl),
+  '图例文案更新为岗位树形折叠清单与异常置顶口径'
 )
 assert(
   /<SubSessionDialog v-model="dialogVisible" :node="dialogNode" \/>/.test(page.tpl)
@@ -622,6 +550,37 @@ assert(
 assert(
   /v-html/.test(page.tpl) === false,
   '页面不新增 v-html（文本全部插值渲染）'
+)
+
+// ===== 首席技术官会话按钮（2026-12-22 用户要求） =====
+
+assert(
+  /import SessionConversationDrawer from '\.\.\/workbench\/SessionConversationDrawer\.vue'/.test(page.src)
+    && /<SessionConversationDrawer[\s\S]{0,260}v-model="ctoChatVisible"[\s\S]{0,260}:session-id="ctoChatSessionId"/.test(page.tpl)
+    && /leader-name="首席技术官"/.test(page.tpl) && /:leader-agent-id="CTO_AGENT_ID"/.test(page.tpl),
+  '页面引入并挂载 SessionConversationDrawer 用于首席技术官会话续聊'
+)
+assert(
+  /const ctoChatVisible = ref\(false\)/.test(page.src)
+    && /const ctoChatSessionId = computed\(\(\) => \{[\s\S]{0,180}r\.roleKey !== 'cto'/.test(page.src)
+    && /function openCtoChat\(\)[\s\S]{0,120}ctoChatVisible\.value = true/.test(page.src),
+  '页面维护首席技术官会话抽屉开关与可用根会话 id，打开函数校验后置开'
+)
+assert(
+  /class="sg-cto-chat-btn"/.test(page.tpl) && /:disabled="!ctoChatSessionId"/.test(page.tpl)
+    && /@click="openCtoChat"/.test(page.tpl) && /首席技术官会话/.test(page.tpl)
+    && /ChatDotRound/.test(page.src),
+  '顶部栏新增「首席技术官会话」按钮，非首席技术官根会话时禁用'
+)
+assert(
+  /:session-title="rootNode \? rootNode\.title : ''"/.test(page.tpl)
+    && /:directory="rootDirectory"/.test(page.tpl)
+    && /const rootDirectory = computed\(\(\) => \{/.test(page.src),
+  '会话抽屉绑定根会话标题与项目目录'
+)
+assert(
+  /function resetState\(\)[\s\S]{0,1600}ctoChatVisible\.value = false/.test(page.src),
+  '切换会话或离开时关闭首席技术官会话抽屉'
 )
 
 // ===== 任务筛选：首席技术官今日任务（2026-12-21 新增；口径同首页首席技术官 agent 卡片展示任务） =====

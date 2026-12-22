@@ -1,7 +1,7 @@
 // 会话关系图纯函数断言（Node 直跑，无测试框架，与项目 verify-*.mjs 同风格）
 // 运行方式：node scripts/verify-session-graph.mjs
 // 覆盖：状态判定四态与优先级、字段归一容错、耗时与格式化、图谱构建与排序统计、
-//       文件挂载、补丁解析（行分类/截断/空）、布局坐标与连线、岗位映射与兜底
+//       文件挂载、补丁解析（行分类/截断/空）、岗位树形分组与异常置顶、岗位映射与兜底
 import {
   GRAPH_STATUS,
   sessionStatusOf,
@@ -11,10 +11,10 @@ import {
   durationOf,
   formatDuration,
   parseDiffPatch,
-  layoutSessionLanes,
-  layoutAggregatedLanes,
-  LANE_AGGREGATE_THRESHOLD,
-  formatAxisTime,
+  buildRoleGroups,
+  ROLE_GROUP_ORDER,
+  GROUP_VISIBLE_LIMIT,
+  formatListTime,
   roleKeyOfAgent,
   roleFxOfAgent,
   roleLabelOfAgent,
@@ -162,162 +162,89 @@ const emptyPatch = parseDiffPatch('')
 assert(emptyPatch.lines.length === 0 && !emptyPatch.truncated && emptyPatch.additions === 0 && emptyPatch.deletions === 0, '空补丁返回空结果')
 assert(parseDiffPatch(null).lines.length === 0 && parseDiffPatch(undefined).lines.length === 0, '非法补丁不崩')
 
-// ===== 用例 7：岗位泳道时间轴布局计算 =====
+// ===== 用例 7：岗位树形折叠清单（方案 D，2026-12-22 用户确认）=====
 
 const DAY_BASE = new Date(2026, 11, 21, 14, 0, 0).getTime()
 const MIN = 60 * 1000
 
-const laneNode = (over) => ({
+const treeNode = (over = {}) => ({
   id: 'x', title: '任务', status: 'completed', roleKey: 'frontend', roleLabel: '前端工程师', color: '#409EFF',
-  created: DAY_BASE, durationMs: 5 * MIN, files: [],
+  created: DAY_BASE, updated: DAY_BASE + 2 * MIN, durationMs: 5 * MIN, files: [],
   ...over
 })
 
-const e0 = layoutSessionLanes([], { now: DAY_BASE })
-assert(e0.lanes.length === 0 && e0.cards.length === 0 && e0.ticks.length === 0 && e0.lanesHeight === 0, '0 子会话无泳道无卡片无刻度')
-assert(typeof e0.canvasWidth === 'number' && e0.canvasWidth >= e0.trackWidth && e0.labelWidth > 0, '0 子会话返回合法画布宽度组成')
-assert(layoutSessionLanes(null).lanes.length === 0 && layoutSessionLanes('x').cards.length === 0, '非法 children 按空集合处理不崩')
+assert(ROLE_GROUP_ORDER.join(',') === 'architect,frontend,backend,tester,dba,git_admin,generic', '岗位固定顺序常量正确')
+assert(GROUP_VISIBLE_LIMIT === 5, '岗位展开默认可见行数固定为 5')
 
-// 同岗位归同一泳道；固定岗位顺序
-const env1 = layoutSessionLanes([
-  laneNode({ id: 'b1', status: 'completed', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE + 1 * MIN, durationMs: 4 * MIN }),
-  laneNode({ id: 'f1', status: 'completed', created: DAY_BASE + 2 * MIN, durationMs: 4 * MIN }),
-  laneNode({ id: 'f2', status: 'completed', created: DAY_BASE + 20 * MIN, durationMs: 5 * MIN })
-], { now: DAY_BASE + 30 * MIN, containerWidth: 1200 })
-assert(env1.lanes.length === 2 && env1.lanes[0].key === 'frontend' && env1.lanes[1].key === 'backend', '按固定岗位顺序排泳道（前端在后端前）')
-assert(env1.lanes[0].count === 2 && env1.lanes[1].count === 1, '同岗位子会话归入同一泳道且计数正确')
-assert(env1.cards.length === 3, '每张子会话卡生成一条布局')
-assert(env1.cards.every((c) => c.x >= env1.labelWidth && c.x + c.w <= env1.labelWidth + env1.trackWidth + 0.001), '所有卡片不越出时间轴轨道')
-const laneF1 = env1.cards.find((c) => c.index === 1)
-const laneF2 = env1.cards.find((c) => c.index === 2)
-assert(laneF2.x > laneF1.x, '同泳道后创建子会话横向位置更靠右')
-assert(env1.lanesHeight === env1.lanes.reduce((sum, l) => sum + l.height, 0), '总泳道高度等于各泳道高度之和')
-assert(env1.nowX >= env1.labelWidth && env1.nowX <= env1.labelWidth + env1.trackWidth, '「现在」时刻线落在轨道内')
+const treeEmpty = buildRoleGroups([], { now: DAY_BASE })
+assert(treeEmpty.groups.length === 0 && treeEmpty.focus.length === 0 && treeEmpty.defaultExpandedKey === ''
+  && treeEmpty.visibleLimit === GROUP_VISIBLE_LIMIT, '空子会话返回空岗位/异常区与默认可见上限')
+assert(buildRoleGroups(null).groups.length === 0 && buildRoleGroups('x').focus.length === 0, '非法 children 按空集合处理不崩')
+assert(buildRoleGroups([null, 'x', 1]).groups.length === 0, '数组内非对象元素被跳过')
 
-// 未知岗位归 generic 泳道
-const envG = layoutSessionLanes([laneNode({ roleKey: 'unknown', roleLabel: '', color: 'bad' })], { now: DAY_BASE + 10 * MIN })
-assert(envG.lanes.length === 1 && envG.lanes[0].key === 'generic', '未知 roleKey 归入 generic 泳道')
-assert(envG.lanes[0].roleLabel === '通用代理' && /^#[0-9a-fA-F]{6}$/.test(envG.lanes[0].color), '未知岗位文案与配色回退通用代理')
-
-// 运行中：右缘延伸到 nowX，now 增大而延伸
-const anchor = laneNode({ id: 'a1', status: 'completed', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE, durationMs: 60 * MIN })
-const runningNode2 = laneNode({ id: 'r2', status: 'running', created: DAY_BASE + 30 * MIN, durationMs: 0 })
-const runA = layoutSessionLanes([anchor, runningNode2], { now: DAY_BASE + 40 * MIN, containerWidth: 1200 })
-const runB = layoutSessionLanes([anchor, runningNode2], { now: DAY_BASE + 50 * MIN, containerWidth: 1200 })
-const runCardA = runA.cards.find((c) => c.index === 1)
-const runCardB = runB.cards.find((c) => c.index === 1)
-assert(Math.abs((runCardA.x + runCardA.w) - runA.nowX) < 0.5, '运行中卡片右缘对齐「现在」时刻线')
-assert(Math.abs((runCardB.x + runCardB.w) - runB.nowX) < 0.5 && runCardB.w > runCardA.w, '运行中卡片随 now 增大同步向右延伸')
-
-// 最小跨度扩展
-const shortSpan = layoutSessionLanes([laneNode({ created: DAY_BASE, durationMs: MIN })], { now: DAY_BASE + 2 * MIN })
-assert(shortSpan.rangeEnd - shortSpan.rangeStart === 600000, '时间跨度不足 10 分钟按 10 分钟铺开')
-
-// 同泳道重叠换行
-const overlap = layoutSessionLanes([
-  laneNode({ id: 'w1', status: 'waiting', created: DAY_BASE, durationMs: null }),
-  laneNode({ id: 'w2', status: 'waiting', created: DAY_BASE + MIN, durationMs: null })
-], { now: DAY_BASE + 20 * MIN, containerWidth: 1200 })
-assert(overlap.cards[0].row === 0 && overlap.cards[1].row === 1, '同泳道时间重叠卡片换行排布')
-assert(overlap.lanes[0].height > 76, '换行后泳道高度随之增高')
-assert(overlap.cards.every((c) => c.x + c.w <= overlap.labelWidth + overlap.trackWidth + 0.001), '等待中卡片不越出轨道右边界')
-
-// 刻度与时间格式化
-assert(env1.ticks.length === 6, '时间轴生成 6 个刻度')
-assert(env1.ticks[0].align === 'start' && env1.ticks[5].align === 'end' && env1.ticks[2].align === 'middle', '刻度首尾与中间对齐方式')
-assert(env1.ticks.every((t, i) => i === 0 || t.offset > env1.ticks[i - 1].offset), '刻度从左到右递增')
-assert(env1.ticks[0].label === '14:01', '刻度标签按 HH:mm 格式展示（起点取最早子会话时间）')
-assert(formatAxisTime(DAY_BASE, false) === '14:00', 'formatAxisTime 非跨天返回 HH:mm')
-const crossA = new Date(2026, 11, 21, 23, 50, 0).getTime()
-const crossB = new Date(2026, 11, 22, 0, 10, 0).getTime()
-const crossEnv = layoutSessionLanes([laneNode({ created: crossA, durationMs: 20 * MIN })], { now: crossB })
-assert(crossEnv.ticks[0].label === '12-21 23:50' && crossEnv.ticks[5].label === '12-22 00:10', '跨天时间跨度刻度带月-日')
-assert(formatAxisTime(NaN) === '' && formatAxisTime(null) === '', 'formatAxisTime 非法入参返回空串')
-
-// 窄容器横向滚动与非法字段兜底
-const narrow = layoutSessionLanes([laneNode({})], { containerWidth: 500, now: DAY_BASE + 10 * MIN })
-assert(narrow.trackWidth === 560 && narrow.canvasWidth === 132 + 560 + 16, '容器过窄时轨道保持最小宽度并产生横向滚动')
-const noCreatedLane = layoutSessionLanes([laneNode({ created: null, status: 'completed' })], { now: DAY_BASE })
-assert(noCreatedLane.cards[0].x === noCreatedLane.labelWidth && noCreatedLane.lanes.length === 1, 'created 缺失的卡片落在轨道最左端')
-const badStatus = layoutSessionLanes([laneNode({ status: 'unknown' })], { now: DAY_BASE + 10 * MIN })
-assert(badStatus.cards[0].status === 'waiting', '非法状态按 waiting 兜底参与布局')
-
-// ===== 用例 7B：大数据量聚合泳道布局（方案 A，2026-12-21 用户确认）=====
-
-const aggNode = (over = {}) => ({
-  id: 'agg', title: '聚合任务', status: 'completed', roleKey: 'frontend', roleLabel: '前端工程师',
-  color: '#409EFF', created: DAY_BASE + 5 * MIN, durationMs: 2 * MIN, files: [], ...over
-})
-
-assert(LANE_AGGREGATE_THRESHOLD === 12, '聚合阈值常量固定为 12 个子会话')
-
-const aggEmpty = layoutAggregatedLanes([], { now: DAY_BASE })
-assert(
-  aggEmpty.lanes.length === 0 && aggEmpty.buckets.length === 0 && aggEmpty.ticks.length === 0
-    && aggEmpty.lanesHeight === 0 && aggEmpty.maxCount === 0,
-  '聚合布局空入参返回空泳道/时间桶/刻度'
-)
-assert(
-  layoutAggregatedLanes(null).lanes.length === 0 && layoutAggregatedLanes('x').buckets.length === 0,
-  '聚合布局非法 children 按空集合处理不崩'
-)
-assert(
-  typeof aggEmpty.canvasWidth === 'number' && aggEmpty.canvasWidth >= aggEmpty.trackWidth
-    && aggEmpty.labelWidth > 0,
-  '聚合布局空入参仍返回合法画布尺寸组成'
-)
-
-// 岗位固定顺序、时间桶映射、四态计数与最大单桶数量
-const aggNow = DAY_BASE + 60 * MIN
-const aggItems = [
-  aggNode({ id: 'f1', created: DAY_BASE + 1 * MIN }),
-  aggNode({ id: 'f2', status: 'failed', created: DAY_BASE + 2 * MIN }),
-  aggNode({ id: 'b1', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE + 3 * MIN }),
-  aggNode({ id: 'f3', status: 'running', created: DAY_BASE + 25 * MIN, durationMs: 0 }),
-  aggNode({ id: 'b2', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', status: 'waiting', created: DAY_BASE + 45 * MIN })
+// 岗位分组、固定顺序、四态分布与异常置顶排序
+const treeNow = DAY_BASE + 30 * MIN
+const treeInput = [
+  treeNode({ id: 'ar1', status: 'completed', roleKey: 'architect', roleLabel: '架构师', color: '#8B5CF6', created: DAY_BASE + 1 * MIN, updated: DAY_BASE + 2 * MIN }),
+  treeNode({ id: 'f1', status: 'completed', created: DAY_BASE + 2 * MIN, updated: DAY_BASE + 4 * MIN }),
+  treeNode({ id: 'f2', status: 'failed', created: DAY_BASE + 3 * MIN, updated: DAY_BASE + 8 * MIN }),
+  treeNode({ id: 'f3', status: 'running', created: DAY_BASE + 4 * MIN, updated: DAY_BASE + 12 * MIN, durationMs: 0 }),
+  treeNode({ id: 'f4', status: 'waiting', created: null, updated: null }),
+  treeNode({ id: 'b1', status: 'running', roleKey: 'backend', roleLabel: '后端工程师', color: '#67C23A', created: DAY_BASE + 6 * MIN, updated: DAY_BASE + 18 * MIN, durationMs: 2 * MIN }),
+  treeNode({ id: 'f5', status: 'weird', created: DAY_BASE + 7 * MIN, updated: DAY_BASE + 9 * MIN })
 ]
-const agg = layoutAggregatedLanes(aggItems, { now: aggNow, containerWidth: 1200 })
-assert(agg.lanes.length === 2 && agg.lanes[0].key === 'frontend' && agg.lanes[1].key === 'backend', '聚合泳道按固定岗位顺序输出（前端在后端前）')
-assert(agg.lanes[0].count === 3 && agg.lanes[1].count === 2, '聚合泳道子会话计数正确')
-assert(agg.bucketCount === 10 && agg.buckets.length === 10 && agg.lanes.every((l) => l.cells.length === 10), '聚合时间轴默认固定 10 个时间桶')
-assert(agg.maxCount === 2, '最大单桶数量统计正确（用于柱高缩放）')
-assert(agg.lanesHeight === agg.lanes.length * 42 && agg.lanes.every((l) => l.height === 42), '聚合泳道固定行高且总高度正确')
+const treeBefore = JSON.stringify(treeInput)
+const tree = buildRoleGroups(treeInput, { now: treeNow })
+assert(JSON.stringify(treeInput) === treeBefore, 'buildRoleGroups 不修改入参数组')
+assert(tree.groups.length === 3 && tree.groups[0].key === 'architect' && tree.groups[1].key === 'frontend'
+  && tree.groups[2].key === 'backend', '按固定岗位顺序输出分组（架构师→前端→后端，仅保留有子会话岗位）')
+const frontGroup = tree.groups[1]
+const backGroup = tree.groups[2]
+assert(frontGroup.count === 5 && backGroup.count === 1 && tree.groups[0].count === 1, '各岗位子会话计数正确')
+assert(frontGroup.distribution.completed === 1 && frontGroup.distribution.failed === 1
+  && frontGroup.distribution.running === 1 && frontGroup.distribution.waiting === 2,
+  '四态分布计数正确，非法状态按 waiting 兜底')
+assert(frontGroup.roleLabel === '前端工程师' && frontGroup.short === '前' && frontGroup.color === '#409EFF', '岗位名/头像字符/主色取自节点')
+assert(frontGroup.items.map((it) => it.index).join(',') === '2,3,6,4,1',
+  '组内明细按失败→运行中→等待中→已完成排序，同状态最近活动优先，缺失时间排后')
+assert(tree.focus.map((it) => it.index).join(',') === '2,5,3'
+  && tree.focus.every((it) => it.status === 'failed' || it.status === 'running'),
+  '异常置顶区仅含失败与运行中，失败在前且同状态最近活动优先')
+assert(tree.defaultExpandedKey === 'frontend', '默认展开首个含失败子会话的岗位')
+assert(frontGroup.latestAt === DAY_BASE + 12 * MIN && frontGroup.latestLabel === '14:12', '岗位最近活动时间取组内活动最大值并格式化')
+assert(backGroup.latestLabel === '14:18' && tree.groups[0].latestLabel === '14:02', '各岗位最近活动标签分别计算')
 
-const aggFrontCells = agg.lanes[0].cells
-assert(aggFrontCells[0].count === 2 && aggFrontCells[0].completed === 1 && aggFrontCells[0].failed === 1, 'created 映射到时间桶并累加四态计数')
-assert(aggFrontCells[0].items.length === 2 && aggFrontCells[0].items[0] === 1 && aggFrontCells[0].items[1] === 0, '时间桶明细按失败优先于已完成排序')
-assert(aggFrontCells[4].running === 1 && agg.lanes[1].cells[7].waiting === 1, '运行中与等待中按 created 落入对应时间桶')
-assert(aggFrontCells.filter((c) => c.count === 0).length === 8, '空时间桶计数为 0 且保留占位')
+// 未知岗位、非法颜色与缺失时间兜底
+const treeFallback = buildRoleGroups([
+  treeNode({ roleKey: 'unknown', roleLabel: '', color: 'bad', status: 'weird', created: null, updated: null })
+], { now: DAY_BASE })
+assert(treeFallback.groups.length === 1 && treeFallback.groups[0].key === 'generic', '未知岗位归入 generic 分组')
+assert(treeFallback.groups[0].roleLabel === '通用代理' && /^#[0-9a-fA-F]{6}$/.test(treeFallback.groups[0].color), '未知岗位文案与配色回退通用代理')
+assert(treeFallback.groups[0].distribution.waiting === 1 && treeFallback.groups[0].latestAt === null
+  && treeFallback.groups[0].latestLabel === '', '非法状态按 waiting 兜底，缺失时间 latestAt 为 null 且标签为空串')
 
-// 未知岗位、非法状态、缺失 created 与非法颜色兜底
-const aggFallback = layoutAggregatedLanes([
-  aggNode({ roleKey: 'unknown', roleLabel: '', color: 'bad', status: 'weird', created: null })
-], { now: DAY_BASE + 10 * MIN })
-assert(aggFallback.lanes.length === 1 && aggFallback.lanes[0].key === 'generic', '未知岗位归入 generic 泳道')
-assert(aggFallback.lanes[0].roleLabel === '通用代理' && /^#[0-9a-fA-F]{6}$/.test(aggFallback.lanes[0].color), '未知岗位文案与配色回退通用代理')
-assert(
-  aggFallback.lanes[0].cells[0].count === 1 && aggFallback.lanes[0].cells[0].waiting === 1,
-  '非法状态按 waiting 兜底且缺失 created 落入首个时间桶'
-)
+// 默认展开优先级与可见上限
+const onlyCompleted = buildRoleGroups([treeNode({ id: 'c1', roleKey: 'tester', roleLabel: '测试工程师' })], {})
+assert(onlyCompleted.defaultExpandedKey === 'tester', '无失败/运行中时默认展开首个岗位')
+const withRunning = buildRoleGroups([
+  treeNode({ id: 'c1', roleKey: 'architect', roleLabel: '架构师', status: 'completed' }),
+  treeNode({ id: 'r1', roleKey: 'backend', roleLabel: '后端工程师', status: 'running' })
+], {})
+assert(withRunning.defaultExpandedKey === 'backend', '无失败时默认展开首个含运行中子会话的岗位')
+const limited = buildRoleGroups(treeInput, { now: treeNow, visibleLimit: 3 })
+assert(limited.visibleLimit === 3, '可见上限可由参数覆盖')
+assert(buildRoleGroups(treeInput, { visibleLimit: 0 }).visibleLimit === GROUP_VISIBLE_LIMIT
+  && buildRoleGroups(treeInput, { visibleLimit: NaN }).visibleLimit === GROUP_VISIBLE_LIMIT,
+  '非法可见上限回退默认 5')
 
-// 时间桶标签与刻度
-assert(/^\d{2}:\d{2}–\d{2}:\d{2}$/.test(agg.buckets[0].label), '非跨天时间桶标签为 HH:mm–HH:mm')
-assert(agg.ticks.length === 6 && agg.ticks[0].align === 'start' && agg.ticks[5].align === 'end' && agg.ticks[2].align === 'middle', '宽容器聚合轴生成 6 个刻度且首尾对齐')
-assert(agg.ticks.every((t, i) => i === 0 || t.offset > agg.ticks[i - 1].offset), '聚合轴刻度从左到右递增')
-const aggCrossA = new Date(2026, 11, 21, 23, 50, 0).getTime()
-const aggCrossB = new Date(2026, 11, 22, 0, 10, 0).getTime()
-const aggCross = layoutAggregatedLanes([aggNode({ created: aggCrossA, durationMs: 20 * MIN })], { now: aggCrossB, containerWidth: 1200 })
-assert(/^\d{2}-\d{2} \d{2}:\d{2}–\d{2}-\d{2} \d{2}:\d{2}$/.test(aggCross.buckets[0].label), '跨天时间桶标签带月-日')
-assert(aggCross.ticks[0].label === '12-21 23:50' && aggCross.ticks[5].label === '12-22 00:10', '跨天聚合轴刻度标签带月-日')
-
-// 最短跨度与窄容器自适应
-const aggShort = layoutAggregatedLanes([aggNode({ created: DAY_BASE, durationMs: MIN })], { now: DAY_BASE + 2 * MIN })
-assert(aggShort.rangeEnd - aggShort.rangeStart === 600000, '聚合时间跨度不足 10 分钟按 10 分钟铺开')
-const aggNarrow = layoutAggregatedLanes(aggItems, { now: aggNow, containerWidth: 360 })
-assert(aggNarrow.labelWidth === 96 && aggNarrow.trackWidth === 248 && aggNarrow.canvasWidth === 360, '窄容器自动收窄岗位列并保持画布不超宽')
-assert(aggNarrow.ticks.length === 3, '窄容器聚合轴自动减少为 3 个刻度')
-const aggTiny = layoutAggregatedLanes(aggItems, { now: aggNow, containerWidth: 100 })
-assert(aggTiny.canvasWidth === 320 && aggTiny.trackWidth === 208, '容器宽度下限 320 且轨道保持最小 200px')
+// 列表时间格式化
+assert(formatListTime(DAY_BASE + 12 * MIN, DAY_BASE + 30 * MIN) === '14:12', '同自然日格式化为 HH:mm')
+const nextDay = new Date(2026, 11, 22, 0, 10, 0).getTime()
+const prevLate = new Date(2026, 11, 21, 23, 50, 0).getTime()
+assert(formatListTime(prevLate, nextDay) === '12-21 23:50', '跨自然日格式化为 MM-DD HH:mm')
+assert(formatListTime(NaN) === '' && formatListTime(null, nextDay) === '', '非法时间返回空串')
+const crossTree = buildRoleGroups([treeNode({ created: prevLate, updated: prevLate })], { now: nextDay })
+assert(crossTree.groups[0].latestLabel === '12-21 23:50', '岗位最近活动标签跨天带月-日')
 
 // ===== 用例 8：岗位映射 =====
 
