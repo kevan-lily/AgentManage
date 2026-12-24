@@ -95,9 +95,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { buildChoiceReply } from '../../utils/sessionMarkdown.js'
 import { OuNode } from '../../utils/openuiRender.js'
+import { isDarkNow, onThemeChange } from '../../utils/theme.js'
 
 const props = defineProps({
   // 单条消息（buildMessageFlow 产物：含 flow 与 choices）
@@ -206,6 +207,15 @@ function onSubmitMulti() {
 }
 
 // ===== mermaid 懒加载与逐节点渲染（失败降级原始代码块，不吞内容） =====
+// mermaid 主题跟随 html.dark：mermaid 自身读不到 CSS 变量，按 isDarkNow() 动态取值（夜间 dark、白天 default）
+function mermaidTheme() {
+  return isDarkNow() ? 'dark' : 'default'
+}
+// 按当前主题初始化 mermaid：首次加载与主题切换重画前都走这里
+function applyMermaidTheme(mermaid) {
+  // startOnLoad false：由我们按节点手动 render；securityLevel strict 防脚本注入
+  mermaid.initialize({ startOnLoad: false, theme: mermaidTheme(), securityLevel: 'strict' })
+}
 let mermaidPromise = null
 
 function loadMermaid() {
@@ -213,8 +223,7 @@ function loadMermaid() {
     mermaidPromise = import('mermaid')
       .then((mod) => {
         const mermaid = mod.default
-        // startOnLoad false：由我们按节点手动 render；securityLevel strict 防脚本注入
-        mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' })
+        applyMermaidTheme(mermaid)
         return mermaid
       })
       .catch((e) => {
@@ -261,8 +270,29 @@ async function renderMermaidBlocks() {
   }
 }
 
+// 主题切换后按新主题重画：重新 initialize，清空已画节点的 dataset.rendered，再整体重跑渲染（失败降级逻辑不变）
+async function rerenderMermaidWithTheme() {
+  const box = rootRef.value
+  if (!box) return
+  const mermaid = await loadMermaid()
+  if (!mermaid) return
+  applyMermaidTheme(mermaid)
+  for (const node of box.querySelectorAll('.md-mermaid')) {
+    if (node.dataset.rendered === '1') delete node.dataset.rendered
+  }
+  renderMermaidBlocks()
+}
+// 订阅系统明暗切换：mermaid 图实时跟随重画（组件卸载时清理订阅，防止泄漏）
+let disposeThemeChange = null
 onMounted(() => {
   nextTick(renderMermaidBlocks)
+  disposeThemeChange = onThemeChange(() => {
+    rerenderMermaidWithTheme()
+  })
+})
+onBeforeUnmount(() => {
+  if (typeof disposeThemeChange === 'function') disposeThemeChange()
+  disposeThemeChange = null
 })
 
 // 消息内容或隐藏开关变化后补画新出现的 mermaid 节点
@@ -291,8 +321,8 @@ function formatClock(ts) {
   padding: 10px 12px;
   border-radius: 10px;
   margin-bottom: 10px;
-  border: 1px solid #e5e7eb;
-  background: #f9fafb;
+  border: 1px solid var(--am-border);
+  background: var(--am-bg-soft);
 }
 .msg-item.user {
   background: #eff6ff;
@@ -377,7 +407,7 @@ function formatClock(ts) {
   padding: 4px 10px;
   border-left: 3px solid #cbd5e1;
   color: #64748b;
-  background: #fff;
+  background: var(--am-bg-card);
 }
 .msg-markdown :deep(table) {
   border-collapse: collapse;
@@ -409,7 +439,7 @@ function formatClock(ts) {
   padding: 6px;
   border: 1px dashed #cbd5e1;
   border-radius: 8px;
-  background: #fff;
+  background: var(--am-bg-card);
   overflow-x: auto;
   min-height: 40px;
 }
@@ -457,15 +487,14 @@ function formatClock(ts) {
 .seg-tool-une {
   color: #dc2626;
 }
-@media (prefers-color-scheme: dark) {
-  .seg-reasoning {
-    background: #111827;
-    border-left-color: #374151;
-    color: #94a3b8;
-  }
-  .seg-tool {
-    color: #9ca3af;
-  }
+/* 夜间适配改由 html.dark 类驱动（不再依赖系统媒体查询），与全局主题口径一致 */
+html.dark .seg-reasoning {
+  background: #111827;
+  border-left-color: #374151;
+  color: #94a3b8;
+}
+html.dark .seg-tool {
+  color: #9ca3af;
 }
 
 /* 可点选项：按钮式卡片，推荐项左侧蓝条 */
@@ -491,7 +520,7 @@ function formatClock(ts) {
   padding: 7px 10px;
   border: 1px solid #d8e6fb;
   border-radius: 8px;
-  background: #fff;
+  background: var(--am-bg-card);
   color: var(--el-text-color-primary);
   cursor: pointer;
   transition: border-color 0.2s, box-shadow 0.2s;
@@ -530,6 +559,37 @@ function formatClock(ts) {
   color: var(--el-text-color-placeholder);
   margin-top: 4px;
 }
+
+/* ===== 夜间模式补充覆盖（html.dark 类驱动）：处理残余浅色底，白天原值不变；
+   深底代码块 pre/openui-raw-code 的 #1f2430 底与 #e6e6e6 浅字为固定深色区，保留不动 ===== */
+/* 用户消息气泡：蓝系浅底转半透明暗色 */
+html.dark .msg-item.user {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+html.dark .msg-markdown :deep(code) {
+  background: var(--am-bg-hover);
+}
+html.dark .msg-markdown :deep(blockquote) {
+  border-left-color: var(--am-border-soft);
+  color: var(--am-text-muted);
+}
+html.dark .msg-markdown :deep(th),
+html.dark .msg-markdown :deep(td) {
+  border-color: var(--am-border-soft);
+}
+html.dark .msg-markdown :deep(th) {
+  background: var(--am-bg-hover);
+}
+html.dark .msg-markdown :deep(a) {
+  color: #93c5fd;
+}
+html.dark .md-mermaid {
+  border-color: var(--am-border-soft);
+}
+html.dark .choice-btn {
+  border-color: rgba(59, 130, 246, 0.35);
+}
 </style>
 
 <style>
@@ -540,7 +600,7 @@ function formatClock(ts) {
   padding: 8px 10px;
   border: 1px dashed #cbd5e1;
   border-radius: 8px;
-  background: #fff;
+  background: var(--am-bg-card);
   overflow-x: auto;
 }
 .session-msg-flow .openui-head {
@@ -668,5 +728,34 @@ function formatClock(ts) {
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ===== 夜间模式覆盖（html.dark 类驱动）：openui 预览区残余浅色底，白天原值不变；
+   openui-raw-code 深底代码块保留不动 ===== */
+html.dark .session-msg-flow .md-openui {
+  border-color: var(--am-border-soft);
+}
+html.dark .session-msg-flow .openui-head,
+html.dark .session-msg-flow .md-openui .ou-stat-label,
+html.dark .session-msg-flow .openui-raw-summary {
+  color: var(--am-text-muted);
+}
+html.dark .session-msg-flow .openui-body,
+html.dark .session-msg-flow .md-openui .ou-card-head,
+html.dark .session-msg-flow .md-openui .ou-stat-value {
+  color: var(--am-text);
+}
+html.dark .session-msg-flow .md-openui .ou-card,
+html.dark .session-msg-flow .md-openui .ou-stat {
+  border-color: var(--am-border-soft);
+  background: var(--am-bg-soft);
+}
+html.dark .session-msg-flow .md-openui .ou-text code {
+  background: var(--am-bg-hover);
+}
+html.dark .session-msg-flow .md-openui .ou-unknown {
+  background: var(--am-bg-hover);
+  border-color: var(--am-border-soft);
+  color: var(--am-text-muted);
 }
 </style>

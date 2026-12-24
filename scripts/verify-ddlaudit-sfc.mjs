@@ -163,6 +163,53 @@ if (mod && typeof mod.firstMatchSnippet === 'function') {
   fail('firstMatchSnippet 不可导入或不是函数（review Important 2 要求纯函数导出）')
 }
 
+// ---------- 3c. SQL 提取纯函数：从命令提取真正执行的 SQL 语句 ----------
+if (mod && typeof mod.extractSqlStatementsFromCommand === 'function' && typeof mod.ddlSqlStatements === 'function' && typeof mod.ddlDisplaySummary === 'function') {
+  pass('extractSqlStatementsFromCommand / ddlSqlStatements / ddlDisplaySummary 可从普通 <script> 块独立导入')
+  const { extractSqlStatementsFromCommand, ddlSqlStatements, ddlDisplaySummary } = mod
+  // 场景一：hk_otc.py 多命令 -q "..." 提取出两条 SELECT/SHOW
+  const hk = 'cd /x && python3 scripts/hk_otc.py scalar -q "SELECT 1" && python3 scripts/hk_otc.py query -q "SHOW CREATE TABLE otc_settlement_asset"'
+  const hkSql = extractSqlStatementsFromCommand(hk)
+  assert(
+    hkSql.length === 2 && hkSql[0] === 'SELECT 1' && hkSql[1] === 'SHOW CREATE TABLE otc_settlement_asset',
+    `hk_otc.py -q 提取 SQL：实际 ${JSON.stringify(hkSql)}`
+  )
+  // 场景二：DML 语句（UPDATE SET / INSERT INTO / DELETE FROM）照常提取
+  const dml = 'mysql -h db -e "UPDATE otc_settlement_asset SET amount = 1 WHERE id = 2; DELETE FROM t WHERE id = 3;"'
+  const dmlSql = extractSqlStatementsFromCommand(dml)
+  assert(
+    dmlSql.length === 2 && dmlSql[0].startsWith('UPDATE') && dmlSql[1].startsWith('DELETE FROM'),
+    `DML 命令提取 SQL：实际 ${JSON.stringify(dmlSql)}`
+  )
+  // 场景三：python .execute / ddl 变量赋值提取（含单引号 SQL、引号内分号不误拆）
+  const py = 'python3 -c "from hk_otc import connect\nddl = \'CREATE TEMPORARY TABLE t (id INT)\'\ncur.execute(ddl)\ncur.execute(\'SELECT id FROM t WHERE name = \\\'a;b\\\'\')"'
+  const pySql = extractSqlStatementsFromCommand(py)
+  assert(
+    pySql.length === 2 && pySql[0] === 'CREATE TEMPORARY TABLE t (id INT)' && pySql[1].startsWith('SELECT id FROM t'),
+    `python 命令提取 SQL 且按命令顺序排列：实际 ${JSON.stringify(pySql)}`
+  )
+  // 场景四：grep/sed 文件检索不返回 SQL（避免误把搜索词当执行 SQL）
+  const grep = 'grep -rn "CREATE TABLE" --include="*.sql" bitv-otc-boot/src/main/resources/db/migration/'
+  const grepSql = extractSqlStatementsFromCommand(grep)
+  assert(grepSql.length === 0, `grep 检索不提取 SQL：实际 ${JSON.stringify(grepSql)}`)
+  // 场景五：ddlSqlStatements 优先用插件落盘 sqlStatements，旧条目回退命令提取
+  const stored = ddlSqlStatements({ sqlStatements: ['ALTER TABLE t ADD c INT'], command: 'mysql -e "DROP TABLE x"' })
+  assert(stored.length === 1 && stored[0] === 'ALTER TABLE t ADD c INT',
+    `ddlSqlStatements 优先落盘字段：实际 ${JSON.stringify(stored)}`)
+  const legacy = ddlSqlStatements({ command: 'mysql -e "SELECT 1"' })
+  assert(legacy.length === 1 && legacy[0] === 'SELECT 1', `ddlSqlStatements 旧条目回退命令提取：实际 ${JSON.stringify(legacy)}`)
+  // 场景六：ddlDisplaySummary 有 SQL 展示 SQL，多条带条数；无 SQL 回退命令片段
+  const summary = ddlDisplaySummary({ sqlStatements: ['SELECT 1', 'SELECT 2'] })
+  assert(summary.includes('SELECT 1') && summary.includes('共 2 条'), `ddlDisplaySummary 多条 SQL 摘要：实际 ${JSON.stringify(summary)}`)
+  const fallbackSummary = ddlDisplaySummary({ command: 'grep -rn "CREATE TABLE" x.sql', matched: ['CREATE TABLE'] })
+  assert(fallbackSummary.includes('CREATE TABLE'), `ddlDisplaySummary 无 SQL 回退命令片段：实际 ${JSON.stringify(fallbackSummary)}`)
+  // 场景七：空命令与非法入参宽容
+  assert(ddlSqlStatements(null).length === 0 && extractSqlStatementsFromCommand('').length === 0,
+    'SQL 提取空入参返回空数组')
+} else {
+  fail('SQL 提取纯函数未导出（extractSqlStatementsFromCommand / ddlSqlStatements / ddlDisplaySummary）')
+}
+
 // ---------- 4. defineExpose({ refresh }) ----------
 assert(/defineExpose\(\s*\{\s*refresh\s*\}\s*\)/.test(source), 'defineExpose({ refresh }) 暴露刷新方法')
 

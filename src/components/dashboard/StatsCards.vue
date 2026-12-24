@@ -114,10 +114,10 @@ onMounted(async () => {
   position: relative;
   padding: 20px;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--am-mask);
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  border: 1px solid var(--am-border-soft);
+  box-shadow: 0 4px 16px var(--am-shadow);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
   height: 120px;
@@ -172,7 +172,7 @@ onMounted(async () => {
 .stat-value {
   font-size: 24px;
   font-weight: 700;
-  color: #1f2937;
+  color: var(--am-text);
   line-height: 1.2;
   display: flex;
   align-items: baseline;
@@ -182,12 +182,12 @@ onMounted(async () => {
 .stat-suffix {
   font-size: 14px;
   font-weight: 500;
-  color: #6b7280;
+  color: var(--am-text-secondary);
 }
 
 .stat-label {
   font-size: 13px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   margin-top: 4px;
 }
 

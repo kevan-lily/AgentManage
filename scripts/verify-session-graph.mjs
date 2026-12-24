@@ -4,6 +4,7 @@
 //       文件挂载、补丁解析（行分类/截断/空）、任务级时间线排列与排序、岗位映射与兜底
 import {
   GRAPH_STATUS,
+  ctoStatusOf,
   sessionStatusOf,
   buildSessionGraph,
   attachFiles,
@@ -30,7 +31,11 @@ import {
   listRunningRoleTasks,
   listRoleTasks,
   listAllRoleTasks,
-  pickDefaultRoleTask
+  pickDefaultRoleTask,
+  projectNameOfDirectory,
+  buildTaskActiveRoleMap,
+  taskSheetDescriptionOf,
+  taskBriefOfRows
 } from '../src/utils/sessionGraph.js'
 
 let passCount = 0
@@ -64,6 +69,23 @@ assert(sessionStatusOf({}, {}) === 'waiting', '缺 id → waiting')
 assert(sessionStatusOf({ ...base }, null) === 'waiting', 'activeMap 为 null 不崩')
 assert(GRAPH_STATUS.running.label === '运行中' && GRAPH_STATUS.completed.label === '已完成'
   && GRAPH_STATUS.failed.label === '失败' && GRAPH_STATUS.waiting.label === '等待中', '四态中文元数据齐备')
+assert(GRAPH_STATUS.executing.label === '执行中' && GRAPH_STATUS.dispatching.label === '下发任务执行中',
+  '首席技术官复合状态元数据：执行中 / 下发任务执行中')
+
+// ===== 用例 1b：首席技术官复合状态（2026-12-23 用户口径） =====
+assert(ctoStatusOf('running', []) === 'executing', 'ctoStatusOf：当前 agent 执行中 → 执行中（即使无子任务）')
+assert(ctoStatusOf('running', ['completed']) === 'executing', 'ctoStatusOf：当前 agent 执行中优先于子任务状态')
+assert(ctoStatusOf('completed', []) === 'completed', 'ctoStatusOf：当前 agent 完成且无子任务 → 已完成')
+assert(ctoStatusOf('completed', ['completed', 'completed']) === 'completed', 'ctoStatusOf：当前 agent 与全部子任务完成 → 已完成')
+assert(ctoStatusOf('completed', ['completed', 'running']) === 'dispatching', 'ctoStatusOf：当前已完成、子任务运行中 → 下发任务执行中')
+assert(ctoStatusOf('completed', ['waiting']) === 'dispatching', 'ctoStatusOf：当前已完成、子任务等待中 → 下发任务执行中')
+assert(ctoStatusOf('completed', ['completed', 'failed']) === 'failed', 'ctoStatusOf：当前已完成但子任务有失败 → 不标已完成（失败）')
+assert(ctoStatusOf('failed', ['running']) === 'failed', 'ctoStatusOf：当前 agent 失败保留失败状态')
+assert(ctoStatusOf('waiting', []) === 'waiting', 'ctoStatusOf：当前 agent 等待中保留等待中')
+assert(ctoStatusOf(['completed', 'running'], []) === 'executing', 'ctoStatusOf：多条根会话任一执行中 → 执行中')
+assert(ctoStatusOf(['completed', 'completed'], ['running']) === 'dispatching', 'ctoStatusOf：多条根会话全完成、子任务处理中 → 下发任务执行中')
+assert(ctoStatusOf(['completed', 'completed'], ['completed']) === 'completed', 'ctoStatusOf：多条根会话与子任务全部完成 → 已完成')
+assert(ctoStatusOf([], []) === 'waiting', 'ctoStatusOf：无根会话 → 等待中（不崩溃）')
 
 // ===== 用例 2：文件归一 =====
 
@@ -120,6 +142,23 @@ const graph = buildSessionGraph({
 })
 assert(JSON.stringify(childrenInput) === childrenBefore, 'buildSessionGraph 不修改入参数组')
 assert(graph.root && graph.root.roleKey === 'cto' && graph.root.fx === 'cto' && graph.root.roleLabel === '首席技术官', '根节点岗位映射正确')
+assert(graph.root.status === 'completed' && graph.root.ctoStatus === 'dispatching',
+  '首席技术官根节点：自身已完成但子任务运行/等待中 → ctoStatus=dispatching（下发任务执行中）')
+const ctoDoneGraph = buildSessionGraph({
+  root: { id: 'root', agent: 'lizhengkai_skill', outcome: 'succeeded', time: { created: 500, idle: 9000 } },
+  children: [{ id: 'c1', agent: 'frontend_dev', outcome: 'succeeded', time: { created: 600, idle: 9000 } }],
+  now: 10000
+})
+assert(ctoDoneGraph.root.ctoStatus === 'completed', '首席技术官根节点：与子任务均完成 → ctoStatus=completed（已完成）')
+const ctoBusyGraph = buildSessionGraph({
+  root: { id: 'root', agent: 'lizhengkai_skill', time: { created: 500 } },
+  children: [{ id: 'c1', agent: 'frontend_dev', outcome: 'succeeded', time: { created: 600, idle: 9000 } }],
+  activeMap: { root: { type: 'running' } },
+  now: 10000
+})
+assert(ctoBusyGraph.root.ctoStatus === 'executing', '首席技术官根节点：自身执行中 → ctoStatus=executing（执行中）')
+const nonCtoGraph = buildSessionGraph({ root: { id: 'r2', agent: 'frontend_dev', outcome: 'succeeded' }, children: [], now: 10000 })
+assert(nonCtoGraph.root.ctoStatus === undefined, '非首席技术官根节点不写 ctoStatus')
 assert(graph.children.map((n) => n.id).join(',') === 'c1,c4,c2,c3,c5', '子节点按 created 升序、同值按 id 升序、缺失排最后')
 assert(graph.children[0].created === null || typeof graph.children[0].created === 'number', 'created 数值或 null')
 assert(graph.children[3].status === 'running', 'activeMap 命中节点为 running')
@@ -611,6 +650,171 @@ assert(
 assert(
   JSON.stringify(lastRows) === lastRowsBefore,
   '最后一次会话内容选择不修改入参数组'
+)
+
+// ===== 项目名口径与任务活跃子会话岗位映射（2026-12-23 方案 A 追加需求） =====
+
+assert(
+  projectNameOfDirectory('/Users/lizhengkai/Desktop/WorkStation/AgentManangeUI') === 'AgentManangeUI'
+    && projectNameOfDirectory('/Users/a/proj/') === 'proj'
+    && projectNameOfDirectory('C:\\work\\bitex-otc') === 'bitex-otc',
+  'projectNameOfDirectory 取目录末段名（兼容末尾斜杠与反斜杠）'
+)
+assert(
+  projectNameOfDirectory('') === '' && projectNameOfDirectory(null) === ''
+    && projectNameOfDirectory(123) === '' && projectNameOfDirectory('/') === ''
+    && projectNameOfDirectory('/a/./b/..') === 'b',
+  'projectNameOfDirectory 非法入参/根目录回退空串，忽略 . 与 .. 段'
+)
+const roleTaskWithDir = listAllRoleTasks(
+  [{
+    id: 't-dir',
+    title: '带项目目录任务',
+    agent: 'lizhengkai_skill',
+    time: { created: 1000, updated: 2000 },
+    location: { directory: '/Users/lizhengkai/Desktop/WorkStation/AgentManangeUI' }
+  }],
+  {},
+  'lizhengkai_skill',
+  5000
+)
+assert(
+  roleTaskWithDir.length === 1 && roleTaskWithDir[0].directory === '/Users/lizhengkai/Desktop/WorkStation/AgentManangeUI',
+  'listAllRoleTasks 任务项携带会话 location.directory'
+)
+const roleTaskNoDir = listAllRoleTasks(
+  [{ id: 't-nodir', title: '无目录', agent: 'lizhengkai_skill', time: { created: 1000, updated: 2000 } }],
+  {},
+  'lizhengkai_skill',
+  5000
+)
+assert(
+  roleTaskNoDir.length === 1 && roleTaskNoDir[0].directory === '',
+  '会话缺少 location 时 directory 归一为空串'
+)
+
+const activeRoleMap = buildTaskActiveRoleMap(
+  [
+    { id: 'p1', agent: 'lizhengkai_skill', time: { created: 100, updated: 100 } },
+    { id: 'c-done', parentID: 'p1', agent: 'backend_dev', time: { created: 110, updated: 900 }, outcome: 'succeeded' },
+    { id: 'c-run', parentID: 'p1', agent: 'frontend_dev', time: { created: 120, updated: 200 }, time2: null },
+    { id: 'p2', agent: 'lizhengkai_skill', time: { created: 100, updated: 100 } },
+    { id: 'c-old', parentID: 'p2', agent: 'db_admin', time: { created: 110, updated: 300 }, outcome: 'succeeded' },
+    { id: 'c-new', parentID: 'p2', agent: 'penetration_test', time: { created: 120, updated: 800 }, outcome: 'succeeded' },
+    { id: 'p3', agent: 'lizhengkai_skill', time: { created: 100, updated: 100 } },
+    { id: 'c-tie-a', parentID: 'p3', agent: 'db_admin', time: { created: 400, updated: 500 }, outcome: 'succeeded' },
+    { id: 'c-tie-b', parentID: 'p3', agent: 'git_admin', time: { created: 500 }, outcome: 'succeeded' },
+    { id: 'self-parent', parentID: 'self-parent', agent: 'backend_dev', time: { created: 1, updated: 1 } },
+    { id: 'no-parent', agent: 'backend_dev', time: { created: 1, updated: 1 } },
+    null,
+    'bad'
+  ],
+  { 'c-run': { type: 'running' } }
+)
+assert(
+  activeRoleMap.p1 && activeRoleMap.p1.roleKey === 'frontend' && activeRoleMap.p1.sessionID === 'c-run',
+  '同一任务多个子会话时运行中子会话优先取岗位'
+)
+assert(
+  activeRoleMap.p2 && activeRoleMap.p2.roleKey === 'tester' && activeRoleMap.p2.sessionID === 'c-new',
+  '无运行中子会话时取最新更新的子会话岗位'
+)
+assert(
+  activeRoleMap.p3 && activeRoleMap.p3.sessionID === 'c-tie-a' && activeRoleMap.p3.roleKey === 'dba',
+  '子会话活动时间相同时按 id 升序取第一条岗位'
+)
+assert(
+  !Object.prototype.hasOwnProperty.call(activeRoleMap, 'self-parent')
+    && !Object.prototype.hasOwnProperty.call(activeRoleMap, 'no-parent')
+    && !Object.prototype.hasOwnProperty.call(activeRoleMap, ''),
+  '自引用、缺 parentID 与非法项不进入岗位映射'
+)
+assert(
+  Object.getPrototypeOf(activeRoleMap) === null,
+  '岗位映射使用 null 原型对象，避免父任务 id 命中原型链键'
+)
+assert(
+  JSON.stringify(buildTaskActiveRoleMap(null, null)) === '{}'
+    && JSON.stringify(buildTaskActiveRoleMap([{ id: '', parentID: 'p' }], {})) === '{}',
+  '岗位映射对非法入参安全兜底为空映射'
+)
+assert(
+  buildTaskActiveRoleMap(
+    [{ id: 'c1', parentID: 'p', agent: 'unknown_agent', time: { created: 1, updated: 2 } }],
+    {}
+  ).p.roleKey === '',
+  '未识别 agent 的子会话岗位 key 回退空串（调用方再回退首席技术官）'
+)
+assert(
+  listAllRoleTasks(
+    [{ id: 'p', agent: 'lizhengkai_skill', time: { created: 1, updated: 2 } }],
+    {},
+    'lizhengkai_skill',
+    10
+  )[0].directory === '',
+  '目录字段缺失不影响任务列表原有字段'
+)
+
+// ===== 用例：任务说明提取（根会话首条用户消息里的任务描述）=====
+
+const taskSheet = [
+  '请按下方任务单执行，队长负责拆解调度，队员按各自岗位职责承接子任务。',
+  '',
+  '# 任务单：会话关系图优化',
+  '',
+  '- 队员：lizhengkai_skill、frontend_dev',
+  '',
+  '## 任务描述',
+  '',
+  '把顶部任务说明改为当前任务本身的说明。',
+  '第二行要求也要保留。',
+  '',
+  '## 执行建议',
+  '',
+  '- 队长负责拆解与调度'
+].join('\n')
+
+assert(
+  taskSheetDescriptionOf(taskSheet) === '把顶部任务说明改为当前任务本身的说明。\n第二行要求也要保留。',
+  '任务单「## 任务描述」段提取到下一个标题前（保留段内换行）'
+)
+assert(
+  taskSheetDescriptionOf('## 任务描述\r\n\r\nWindows 换行也要识别\r\n\r\n## 执行建议\r\n- x') === 'Windows 换行也要识别',
+  '任务描述提取兼容 CRLF 换行'
+)
+assert(
+  taskSheetDescriptionOf('## 任务描述') === '' && taskSheetDescriptionOf('') === '' && taskSheetDescriptionOf(null) === '',
+  '任务描述段为空/无段/非字符串返回空串'
+)
+assert(
+  taskBriefOfRows([
+    { id: 'a1', type: 'assistant', time: { created: 1 }, content: [{ type: 'text', text: '助手先说话' }] },
+    { id: 'u1', type: 'user', time: { created: 2 }, content: [{ type: 'text', text: taskSheet }] },
+    { id: 'u2', type: 'user', time: { created: 3 }, content: [{ type: 'text', text: '后续追问' }] }
+  ]) === '把顶部任务说明改为当前任务本身的说明。\n第二行要求也要保留。',
+  '任务说明取首条 user 消息的任务描述（跳过助手消息与后续用户追问）'
+)
+assert(
+  taskBriefOfRows([{ id: 'u1', type: 'user', time: { created: 2 }, text: taskSheet }]) === '把顶部任务说明改为当前任务本身的说明。\n第二行要求也要保留。',
+  '任务说明兼容新接口扁平 text 字段的消息形态'
+)
+assert(
+  taskBriefOfRows([{ id: 'u1', type: 'user', time: { created: 2 }, content: [{ type: 'text', text: '直接提问没有任务单结构' }] }]) === '直接提问没有任务单结构',
+  '首条用户消息没有任务描述段时回退整条正文'
+)
+assert(
+  taskBriefOfRows([{ id: 'u1', type: 'user', time: { created: 2 }, content: [{ type: 'text', text: '## 任务描述\n\n## 执行建议\n- x' }] }]).startsWith('## 任务描述'),
+  '任务描述段为空时回退整条首条消息正文'
+)
+assert(
+  taskBriefOfRows([{ id: 'a1', type: 'assistant', content: [{ type: 'text', text: '只有助手消息' }] }]) === ''
+    && taskBriefOfRows([{ id: 'u1', type: 'user', content: [{ type: 'text', text: '   ' }] }]) === ''
+    && taskBriefOfRows([]) === '' && taskBriefOfRows(null) === '' && taskBriefOfRows('bad') === '',
+  '无 user 消息/空白正文/非法入参的任务说明返回空串'
+)
+assert(
+  lastMessageOf([{ id: 'm-v2', type: 'assistant', time: { created: 1 }, text: '新接口正文' }])?.text === '新接口正文',
+  'lastMessageOf 兼容新接口扁平 text 字段'
 )
 
 console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)

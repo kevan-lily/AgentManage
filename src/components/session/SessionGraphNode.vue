@@ -1,6 +1,6 @@
 <!--
   SessionGraphNode：会话关系图节点卡片（根会话大卡 / 子会话常规卡共用）
-  - 左列：AvatarIcon（岗位头像，运行中 working 弹跳）+ AgentRoleFx（岗位专属装饰动效）
+  - 左列：RoleAvatar 岗位色头像卡片（运行中 working 弹跳）+ AgentRoleFx（岗位专属装饰动效）
   - 中列：标题、岗位名标签、状态徽章（运行中脉动点 / 已完成对勾 / 失败叉 / 等待中时钟）、耗时
   - 底部：生成文件 chips（最多展示 4 个，其余 +N；点击 stopPropagation 触发 open-file）
   - 根节点与子节点整卡均可点击（role=button，点击 / Enter / Space 触发 open，查看会话抽屉）
@@ -8,7 +8,7 @@
 <template>
   <div
     class="sg-node"
-    :class="[isRoot ? 'is-root' : 'is-child', 'status-' + status, { 'fx-host': true }]"
+    :class="[isRoot ? 'is-root' : 'is-child', 'status-' + displayStatus, { 'fx-host': true }]"
     :style="{ '--role-color': roleColor }"
     role="button"
     tabindex="0"
@@ -21,13 +21,13 @@
     <span class="sg-node-bar" />
 
     <div class="sg-node-avatar" :class="{ 'is-root-avatar': isRoot }">
-      <AvatarIcon
+      <RoleAvatar
         :role-key="node?.roleKey || ''"
         :agent-name="node?.agent || ''"
         :size="isRoot ? 56 : 34"
-        :working="status === 'running'"
+        :working="isWorkingLike"
       />
-      <AgentRoleFx :fx="node?.fx || 'generic'" :color="roleColor" :active="status === 'running'" />
+      <AgentRoleFx :fx="node?.fx || 'generic'" :color="roleColor" :active="isWorkingLike" />
     </div>
 
     <div class="sg-node-main">
@@ -37,8 +37,8 @@
       </div>
       <div class="sg-node-meta">
         <span class="sg-role-tag">{{ roleLabelText }}</span>
-        <span class="sg-status" :class="'st-' + status">
-          <span v-if="status === 'running'" class="st-dot" />
+        <span class="sg-status" :class="'st-' + displayStatus">
+          <span v-if="isWorkingLike" class="st-dot" />
           <span v-else class="st-icon" aria-hidden="true">{{ statusIcon }}</span>
           <span class="st-text">{{ statusLabel }}</span>
         </span>
@@ -61,13 +61,13 @@
     </div>
 
     <!-- 状态标识装饰：运行中顶部扫光条（不改结构，不参与交互） -->
-    <span v-if="status === 'running'" class="sg-running-sheen" aria-hidden="true" />
+    <span v-if="isWorkingLike" class="sg-running-sheen" aria-hidden="true" />
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import AvatarIcon from '../workbench/AvatarIcon.vue'
+import RoleAvatar from '../workbench/RoleAvatar.vue'
 import AgentRoleFx from './AgentRoleFx.vue'
 import { GRAPH_STATUS, ROLE_COLORS, formatDuration } from '../../utils/sessionGraph.js'
 
@@ -86,10 +86,21 @@ const status = computed(() => {
   return GRAPH_STATUS[s] ? s : 'waiting'
 })
 
-const statusLabel = computed(() => (GRAPH_STATUS[status.value]?.label || '等待中'))
+// 展示状态：首席技术官根节点用复合状态 ctoStatus（执行中 / 下发任务执行中 / 已完成），其余用自身状态
+const displayStatus = computed(() => {
+  const c = props.node?.ctoStatus
+  if (props.isRoot && typeof c === 'string' && GRAPH_STATUS[c]) return c
+  return status.value
+})
+
+// 运行中动效判定：子节点 running 与首席技术官根节点 executing 都展示打字动效与扫光
+const isWorkingLike = computed(() => displayStatus.value === 'running' || displayStatus.value === 'executing')
+
+const statusLabel = computed(() => (GRAPH_STATUS[displayStatus.value]?.label || '等待中'))
 const statusIcon = computed(() => {
-  if (status.value === 'completed') return '✓'
-  if (status.value === 'failed') return '✕'
+  if (displayStatus.value === 'completed') return '✓'
+  if (displayStatus.value === 'failed') return '✕'
+  if (displayStatus.value === 'dispatching') return '↻'
   return '◌'
 })
 
@@ -150,8 +161,8 @@ function onFile(f) {
   height: 100%;
   box-sizing: border-box;
   padding: 12px 14px 12px 16px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border);
   border-radius: 12px;
   overflow: hidden;
   transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
@@ -264,6 +275,8 @@ function onFile(f) {
   font-weight: 500;
 }
 .sg-status.st-running { color: #2563eb; }
+.sg-status.st-executing { color: #2563eb; }
+.sg-status.st-dispatching { color: #d97706; }
 .sg-status.st-completed { color: #16a34a; }
 .sg-status.st-failed { color: #dc2626; }
 .sg-status.st-waiting { color: #6b7280; }
@@ -304,9 +317,9 @@ function onFile(f) {
   align-items: center;
   gap: 4px;
   padding: 1px 6px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 6px;
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   color: #374151;
   font-size: 11px;
   line-height: 18px;
@@ -315,7 +328,7 @@ function onFile(f) {
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 .sg-file-chip:hover {
-  background: #fff;
+  background: var(--am-bg-card);
   border-color: var(--role-color);
   color: #111827;
 }
@@ -340,9 +353,14 @@ function onFile(f) {
 }
 
 /* 状态动效：运行中边框描边 + 扫光；失败入场抖动一次；等待虚线慢呼吸 */
-.sg-node.status-running {
+.sg-node.status-running,
+.sg-node.status-executing {
   border-color: rgba(37, 99, 235, 0.55);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+}
+.sg-node.status-dispatching {
+  border-color: rgba(217, 119, 6, 0.5);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.08);
 }
 .sg-node.status-completed {
   border-color: rgba(22, 163, 74, 0.45);
@@ -394,5 +412,10 @@ function onFile(f) {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：等待态浅灰虚线边转变量色，白天原值不变 ===== */
+html.dark .sg-node.status-waiting {
+  border-color: var(--am-border-soft);
 }
 </style>

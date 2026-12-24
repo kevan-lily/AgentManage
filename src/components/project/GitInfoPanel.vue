@@ -349,14 +349,13 @@ defineExpose({ refresh })
   color: #fca5a5;
 }
 
-/* 深色模式适配 */
-@media (prefers-color-scheme: dark) {
-  .git-status-card {
-    background: linear-gradient(135deg, #2d3748 0%, #1a202c 100%);
-  }
+/* 夜间模式：主题由 html.dark 类驱动；状态卡为彩色渐变体系（深色渐变 + 半透明白覆盖），
+   按设计约定不在 --am-* 语义变量层内，夜间专属值原样保留，仅切换触发方式 */
+html.dark .git-status-card {
+  background: linear-gradient(135deg, #2d3748 0%, #1a202c 100%);
+}
 
-  .status-item {
-    background: rgba(255, 255, 255, 0.1);
-  }
+html.dark .status-item {
+  background: rgba(255, 255, 255, 0.1);
 }
 </style>

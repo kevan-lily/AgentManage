@@ -125,7 +125,7 @@ const generateClaudeMd = () => {
 }
 
 .claude-preview {
-  background: #f5f7fa;
+  background: var(--am-bg-hover); /* 白天 #f5f7fa 与原值一致，夜间随主题切换 */
   padding: 16px;
   border-radius: 4px;
   font-size: 13px;

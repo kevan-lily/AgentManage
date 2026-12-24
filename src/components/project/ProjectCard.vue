@@ -74,7 +74,7 @@ const relativeActive = computed(() => {
 
 .project-card:hover {
   transform: translateY(-4px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 8px 24px var(--am-shadow); /* 白天 0.12 统一为常规阴影 0.08（映射表 rgba(0,0,0,0.0x)→--am-shadow），夜间加深至 0.5 */
 }
 
 .card-content {
@@ -133,10 +133,8 @@ const relativeActive = computed(() => {
   color: #9ca3af;
 }
 
-/* 深色模式适配 */
-@media (prefers-color-scheme: dark) {
-  .project-name {
-    color: #f9fafb;
-  }
+/* 夜间模式：主题由 html.dark 类驱动，引用 --am-* 语义变量 */
+html.dark .project-name {
+  color: var(--am-text);
 }
 </style>

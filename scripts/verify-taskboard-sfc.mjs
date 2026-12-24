@@ -390,6 +390,17 @@ if (mod) {
     if (!qtMiss.includes('执行方式')) pass('buildTaskMd 缺 quickTrack 字段时同样不产出执行方式行（旧卡兼容）')
     else fail('buildTaskMd 缺 quickTrack 字段时仍产出执行方式行')
 
+    // --- buildTaskMd 自动交付行（2026-12-23 方案 B）：autoDeliver=true 元信息段明示自动交付，false/缺省不输出（旧结构不变） ---
+    const adOn = build({ ...cardData, autoDeliver: true })
+    if (adOn.includes('- 自动交付：开（改完并测试验证通过后，由 git_admin 自动提交、打 tag 并推送）')) pass('buildTaskMd autoDeliver=true 产出自动交付行（验收通过后自动提交/打 tag/推送）')
+    else fail('buildTaskMd autoDeliver=true 缺「- 自动交付：开（改完并测试验证通过后，由 git_admin 自动提交、打 tag 并推送）」行')
+    const adOff = build({ ...cardData, autoDeliver: false })
+    if (!adOff.includes('自动交付')) pass('buildTaskMd autoDeliver=false 不产出自动交付行（旧结构不变）')
+    else fail('buildTaskMd autoDeliver=false 仍产出自动交付行')
+    const adMiss = build(cardData)
+    if (!adMiss.includes('自动交付')) pass('buildTaskMd 缺 autoDeliver 字段时同样不产出自动交付行（旧卡兼容）')
+    else fail('buildTaskMd 缺 autoDeliver 字段时仍产出自动交付行')
+
     // --- formatSize 人读大小（导出纯函数） ---
     const size = mod.formatSize
     if (typeof size !== 'function') {
@@ -846,6 +857,30 @@ if (cardSetup.includes('quickTrack: draftQuickTrack.value === true')) pass('buil
 else fail('buildInput 未显式携带 quickTrack（须 quickTrack: draftQuickTrack.value === true）')
 if (cardTpl.includes('card.quickTrack === true') && cardTpl.includes('summary-quick') && cardTpl.includes('⚡ 小任务')) pass('摘要卡含小任务徽章（⚡ 小任务，quickTrack 严格布尔条件，taskboard 列表标识）')
 else fail('摘要卡缺小任务徽章（须 v-if="card.quickTrack === true" 的 summary-quick「⚡ 小任务」标记）')
+
+// 12.5.4 自动交付勾选（2026-12-23 方案 B）：抽屉勾选框 → 草稿 → 保存 / 预览 / 导出 / 会话快照全链路带 autoDeliver
+if (cardTpl.includes('自动交付（提交+打 tag+推送）') && /v-model="draftAutoDeliver"/.test(cardTpl)) pass('编辑抽屉含「自动交付（提交+打 tag+推送）」勾选框并绑定 draftAutoDeliver')
+else fail('编辑抽屉缺「自动交付（提交+打 tag+推送）」勾选框或未绑定 draftAutoDeliver')
+if (cardSetup.includes('const draftAutoDeliver = ref(props.card.autoDeliver === true)')) pass('draftAutoDeliver 草稿初始值按严格布尔（card.autoDeliver === true，脏值容错）')
+else fail('draftAutoDeliver 草稿初始值口径不对（须 ref(props.card.autoDeliver === true)）')
+if (cardSetup.includes('if (draftAutoDeliver.value === (prev?.autoDeliver === true)) {') && cardSetup.includes('draftAutoDeliver.value = next.autoDeliver === true')) pass('autoDeliver 草稿 watch 跟随规则存在（用户没动过才跟随服务端值，与 quickTrack 同构）')
+else fail('autoDeliver 草稿缺 watch 跟随规则（须 draftAutoDeliver.value === (prev?.autoDeliver === true) 判定后跟随 next.autoDeliver === true）')
+if (cardSetup.includes('autoDeliver: draftAutoDeliver.value === true')) pass('buildInput 显式携带 autoDeliver 布尔（undefined 键不落盘，插件归一铁律）')
+else fail('buildInput 未显式携带 autoDeliver（须 autoDeliver: draftAutoDeliver.value === true）')
+{
+  const promptIdx = cardSetup.indexOf('const promptText = computed(')
+  const promptBody = promptIdx === -1 ? '' : cardSetup.slice(promptIdx, cardSetup.indexOf('\n})', promptIdx))
+  if (promptBody.includes('autoDeliver: draftAutoDeliver.value === true')) pass('promptText 任务单预览显式带入 autoDeliver 草稿（未保存勾选也反映到预览与派发）')
+  else fail('promptText 未显式带入 autoDeliver 草稿（任务单预览/派发会丢草稿勾选）')
+  const exportIdx = cardSetup.indexOf('async function onExport()')
+  const exportBody = exportIdx === -1 ? '' : cardSetup.slice(exportIdx, cardSetup.indexOf('\n}', exportIdx))
+  if (exportBody.includes('buildTaskMd(') && exportBody.includes('autoDeliver: draftAutoDeliver.value === true')) pass('onExport 导出任务单显式带入 autoDeliver 草稿（导出与发起一致）')
+  else fail('onExport 未显式带入 autoDeliver 草稿（导出任务单与草稿不一致）')
+  const convIdx = cardSetup.indexOf('const conversationTaskCard = computed(')
+  const convBody = convIdx === -1 ? '' : cardSetup.slice(convIdx, cardSetup.indexOf('\n}))', convIdx))
+  if (convBody.includes('autoDeliver: draftAutoDeliver.value === true')) pass('conversationTaskCard 只读快照带入 autoDeliver 草稿（供会话抽屉按需展示）')
+  else fail('conversationTaskCard 缺 autoDeliver 草稿字段')
+}
 
 // 12.6 附件 RPC 门面（api/client.js）：三个方法与插件侧 RPC 名一致
 const clientSource = readFileSync(join(root, 'src/api/client.js'), 'utf-8')

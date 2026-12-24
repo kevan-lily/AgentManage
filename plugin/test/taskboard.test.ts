@@ -111,6 +111,48 @@ describe("saveTaskCard：新建与更新", () => {
     const list = await listTaskCards(taskboardPath)
     expect(list.find((c) => c.id === card.id)?.quickTrack).toBe(true)
   })
+  it("autoDeliver 布尔字段落盘保真：保存 true 落盘读回均为 true（2026-12-23 方案 B）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const card = await saveTaskCard(taskboardPath, makeInput({ autoDeliver: true }))
+    expect(card.autoDeliver).toBe(true)
+    const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
+    expect(onDisk.cards[0].autoDeliver).toBe(true)
+    const list = await listTaskCards(taskboardPath)
+    expect(list.find((c) => c.id === card.id)?.autoDeliver).toBe(true)
+  })
+  it("autoDeliver 新建未传：落盘为 false（不落 undefined，RPC 编码不接受 undefined 值键）", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const card = await saveTaskCard(taskboardPath, makeInput({}))
+    expect(card.autoDeliver).toBe(false)
+    const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
+    expect(onDisk.cards[0].autoDeliver).toBe(false)
+    expect("autoDeliver" in onDisk.cards[0]).toBe(true)
+  })
+  it("autoDeliver 更新：显式传 false 覆盖为 false，不传时保留卡上既有值", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const created = await saveTaskCard(taskboardPath, makeInput({ autoDeliver: true }))
+    // 不传 autoDeliver 的更新：保留既有 true
+    const kept = await saveTaskCard(taskboardPath, {
+      id: created.id,
+      title: created.title,
+      description: created.description,
+      leader: created.leader,
+      members: created.members,
+    })
+    expect(kept.autoDeliver).toBe(true)
+    // 显式传 false 的更新：覆盖为 false 并落盘
+    const turnedOff = await saveTaskCard(taskboardPath, {
+      id: created.id,
+      title: created.title,
+      description: created.description,
+      leader: created.leader,
+      members: created.members,
+      autoDeliver: false,
+    })
+    expect(turnedOff.autoDeliver).toBe(false)
+    const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
+    expect(onDisk.cards.find((c) => c.id === created.id)?.autoDeliver).toBe(false)
+  })
   it("id 显式传 null 视同缺省：走创建分支返回带新 uuid 的完整卡（JSON 无法表达 undefined，前端显式 id:null 必须与缺省同语义）", async () => {
     const taskboardPath = makeTempTaskboardPath()
     // id 类型声明是 string|undefined，但 JSON 反序列化运行时会给出 null，用断言模拟真实入参

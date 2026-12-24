@@ -2,43 +2,43 @@
   SessionGraphPage：会话全屏关系流程图页（路由 /session-graph?sessionId=xxx）
   - 结构：顶部栏（返回 · 标题与根会话信息 · 首席技术官会话按钮 · 可点击四态统计 · 刷新状态 · 手动刷新）+
     关系图画布（SessionGraphCanvas 任务级时间线：根会话行 + 每个任务一个时间节点 + 下方任务详情卡）+ 状态图例
+  - 工作台嵌入（2026-12-23）：传 embedded 属性隐藏「返回」按钮，路由会话参数写入当前工作台路径；
+    顶部「任务说明」点击后在内联面板展开全文（不遮挡画布），再次点击/收起按钮/Esc 收起
   - 状态筛选：顶部四态统计为可点击按钮，点击只看该状态子会话，其余时间站点/明细卡变淡；
     点击「子会话 N」或再次点击已选状态恢复全部
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
     session.get（根会话）/ session.list({ parentID, limit: 100 })（子会话）/
     session.active（运行中映射）/ session.diff（每个子会话的生成文件差异，按 time.updated 缓存）/
-    message.list（根会话最新一条带正文消息，随轮询实时更新根会话行；运行中子会话最新消息，供时间线气泡实时展示）
+    message.list（根会话最新一条带正文消息，随轮询实时更新根会话行；根会话首条用户消息：任务单里的任务描述，
+    供顶部「任务说明」；运行中子会话最新消息，供时间线气泡实时展示）
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
   - 抽屉：点击子会话节点打开 SubSessionDialog 只读抽屉（消息流 + 文件清单）；
     点击首席技术官根节点或顶部「首席技术官会话」按钮打开 SessionConversationDrawer 续聊抽屉
     （2026-12-22 用户要求：与首页卡片会话抽屉保持一致，支持消息流、自动刷新、续聊输入与可点选项）；
+    2026-12-23 用户要求：点击运行中任务节点旁气泡同样打开 SessionConversationDrawer，
+    按气泡所属任务会话自动拉消息并定位到最新一条；
     点文件 chip 弹出 FileDiffDialog
-  - 筛选：图谱头顶胶囊按钮直接点击切换首席技术官全部任务（2026-12-22 用户要求：时间线看的是这个任务的所有时间轨迹，
-    不只是今日任务；不用下拉，不区分是否运行，按最后运行时间倒序；默认展示最近更新的 10 条，其余点击「点击更多」展开）
+  - 筛选：图谱头顶直接点击切换首席技术官全部任务（2026-12-22 用户要求：时间线看的是这个任务的所有时间轨迹，
+    不只是今日任务；不用下拉，不区分是否运行，按最后运行时间倒序；默认展示最近更新的 10 条，其余点击「展开全部」展开）；
+    2026-12-23 方案 A 改版：横向任务卡片轨道，卡片含状态竖条 + 活跃子会话岗位色头像卡片 + 标题 + 项目名 + 状态与时间，
+    两端箭头控制横滑；展开态改为换行网格展示全部
   - 边界：无 sessionId 自动定位默认任务（今日任务优先），无结果显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
 -->
 <template>
-  <div class="sg-page">
-    <!-- 顶部栏 -->
+  <div class="sg-page" :class="{ 'is-embedded': props.embedded }">
+    <!-- 顶部栏（2026-12-23 优化：标题改会话名称并去掉首席技术官标识；任务说明取当前会话首条用户消息里的任务描述） -->
     <div class="sg-topbar">
       <div class="sg-topbar-left">
-        <el-button size="small" class="sg-back-btn" @click="goBack">
+        <el-button v-if="!props.embedded" size="small" class="sg-back-btn" @click="goBack">
           <el-icon><ArrowLeft /></el-icon>
           <span>返回</span>
         </el-button>
         <div class="sg-title-block">
           <div class="sg-title-row">
-            <span class="sg-page-title">会话关系图</span>
-            <span
-              v-if="rootNode"
-              class="sg-root-role"
-              :style="{ '--role-color': rootNode.color }"
-            >{{ rootNode.roleLabel }}</span>
+            <span class="sg-page-title" :title="rootNode ? rootNode.title : '会话关系图'">{{ rootNode ? rootNode.title : '会话关系图' }}</span>
           </div>
-          <span v-if="rootNode" class="sg-root-meta" :title="rootNode.title">
-            {{ rootNode.title }}<template v-if="rootDirName"> · {{ rootDirName }}</template>
-          </span>
+          <span v-if="rootNode" class="sg-root-meta" :title="rootDirName">{{ rootDirName || '子会话关系与实时任务流转' }}</span>
           <span v-else class="sg-root-meta">子会话关系与实时任务流转</span>
         </div>
         <el-button
@@ -53,52 +53,23 @@
         </el-button>
       </div>
 
+      <!-- 任务说明：点击后在顶栏下方内联展开全文面板（不遮挡画布；无说明时按钮置灰） -->
+      <button
+        v-if="sessionId"
+        type="button"
+        class="sg-task-brief"
+        :class="{ 'is-open': taskBriefExpanded, 'is-empty': !taskBrief }"
+        :aria-expanded="taskBriefExpanded"
+        :disabled="!taskBrief"
+        :title="taskBrief ? (taskBriefExpanded ? '点击收起任务说明全文' : '点击展开任务说明全文') : '当前会话暂无任务说明'"
+        @click="toggleTaskBrief"
+      >
+        <span class="sg-task-brief-label">任务说明</span>
+        <span class="sg-task-brief-text">{{ taskBriefText }}</span>
+        <span class="sg-task-brief-toggle" aria-hidden="true">{{ taskBriefExpanded ? '收起' : '展开' }}</span>
+      </button>
+
       <div class="sg-topbar-right">
-        <div v-if="hasLoaded" class="sg-stats" role="group" aria-label="按状态筛选子会话">
-          <button
-            type="button"
-            class="sg-stat sg-stat-total"
-            :class="{ 'is-active': statusFilter === 'all' }"
-            :aria-pressed="statusFilter === 'all'"
-            @click="setStatusFilter('all')"
-          >子会话 {{ stats.total }}</button>
-          <button
-            type="button"
-            class="sg-stat st-running"
-            :class="{ 'is-active': statusFilter === 'running' }"
-            :aria-pressed="statusFilter === 'running'"
-            @click="toggleStatusFilter('running')"
-          >
-            <i class="sg-stat-dot" />{{ GRAPH_STATUS.running.label }} {{ stats.running }}
-          </button>
-          <button
-            type="button"
-            class="sg-stat st-completed"
-            :class="{ 'is-active': statusFilter === 'completed' }"
-            :aria-pressed="statusFilter === 'completed'"
-            @click="toggleStatusFilter('completed')"
-          >
-            <i class="sg-stat-dot" />{{ GRAPH_STATUS.completed.label }} {{ stats.completed }}
-          </button>
-          <button
-            type="button"
-            class="sg-stat st-failed"
-            :class="{ 'is-active': statusFilter === 'failed' }"
-            :aria-pressed="statusFilter === 'failed'"
-            @click="toggleStatusFilter('failed')"
-          >
-            <i class="sg-stat-dot" />{{ GRAPH_STATUS.failed.label }} {{ stats.failed }}
-          </button>
-          <button
-            type="button"
-            class="sg-stat st-waiting"
-            :class="{ 'is-active': statusFilter === 'waiting' }"
-            :aria-pressed="statusFilter === 'waiting'"
-            @click="toggleStatusFilter('waiting')"
-          >
-            <i class="sg-stat-dot" />{{ GRAPH_STATUS.waiting.label }} {{ stats.waiting }}
-          </button>
-        </div>
         <span class="sg-refresh-info" :class="{ 'is-error': !!refreshError }">
           <template v-if="refreshError">{{ refreshError }}</template>
           <template v-else>
@@ -112,6 +83,15 @@
           @click="onManualRefresh"
         >刷新</el-button>
       </div>
+    </div>
+
+    <!-- 任务说明全文：点击任务说明条后内联展开，再次点击/收起按钮/Esc 收起，不遮挡关系图画布 -->
+    <div v-if="taskBriefExpanded && taskBrief" class="sg-task-brief-panel" role="region" aria-label="任务说明全文">
+      <div class="sg-task-brief-panel-head">
+        <span class="sg-task-brief-label">任务说明</span>
+        <button type="button" class="sg-task-brief-collapse" @click="collapseTaskBrief">收起</button>
+      </div>
+      <div class="sg-task-brief-full" tabindex="0">{{ taskBrief }}</div>
     </div>
 
     <!-- 缺少会话标识：自动定位默认任务（运行中首席技术官任务优先，其次最近创建的首席技术官会话） -->
@@ -142,36 +122,93 @@
 
     <!-- 关系流程画布 -->
     <template v-else-if="hasLoaded">
-      <!-- 岗位任务筛选（2026-12-21 用户要求，2026-12-22 改为全部时间轨迹）：图谱头顶直接点击切换首席技术官全部任务（不区分是否运行，按最后运行时间倒序） -->
+      <!-- 岗位任务筛选（2026-12-21 用户要求，2026-12-22 改为全部时间轨迹）：
+           2026-12-23 方案 A 改版为横向任务卡片轨道：状态竖条 + 岗位色头像卡片 + 标题 + 项目名 + 状态与时间，
+           默认展示最近 10 条、右侧按钮展开全部并改为换行网格，两端箭头控制横向滚动 -->
       <div class="sg-task-filter">
         <div class="sg-task-filter-head">
           <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
           <span class="sg-task-filter-title">首席技术官 · 全部任务</span>
-          <span class="sg-task-filter-count">{{ roleTasks.length }}</span>
-        </div>
-        <div v-if="taskOptions.length > 0" class="sg-task-chips" role="group" aria-label="首席技术官全部任务">
+          <span class="sg-task-filter-count">{{ projectFilteredTaskOptions.length }}</span>
           <button
-            v-for="t in visibleTaskOptions"
-            :key="t.id"
+            v-if="projectFilteredTaskOptions.length > TASK_VISIBLE_LIMIT"
             type="button"
-            class="sg-task-chip"
-            :class="{ 'is-active': t.id === selectedTaskId, 'is-running': t.running }"
-            :aria-pressed="t.id === selectedTaskId"
-            :title="t.title + ' · ' + t.metaText + '（点击切换关系图）'"
-            @click="onPickTask(t.id)"
-          >
-            <span v-if="t.running" class="sg-task-chip-dot" aria-hidden="true" />
-            <span class="sg-task-chip-title">{{ t.title }}</span>
-            <span class="sg-task-chip-meta">{{ t.metaText }}</span>
-          </button>
-          <button
-            v-if="taskOptions.length > TASK_VISIBLE_LIMIT"
-            type="button"
-            class="sg-task-more"
+            class="sg-task-toggle"
             :aria-expanded="taskExpanded"
-            :title="taskExpanded ? '收起任务列表' : '展开其余 ' + (taskOptions.length - TASK_VISIBLE_LIMIT) + ' 条任务'"
+            :title="taskExpanded ? '收起任务列表（只看最近 10 条）' : '展开全部 ' + projectFilteredTaskOptions.length + ' 条任务'"
             @click="toggleTaskMore"
-          >{{ taskExpanded ? '收起' : '点击更多（还有 ' + (taskOptions.length - TASK_VISIBLE_LIMIT) + ' 条）' }}</button>
+          >{{ taskExpanded ? '收起' : '展开全部 ' + projectFilteredTaskOptions.length + ' 条' }}</button>
+        </div>
+        <!-- 项目过滤（2026-12-23 优化）：按任务卡项目名过滤任务卡片列表 -->
+        <div v-if="taskOptions.length > 0" class="sg-project-filter">
+          <span class="sg-project-filter-label">项目过滤</span>
+          <el-select
+            v-model="projectFilter"
+            size="small"
+            class="sg-project-select"
+            placeholder="全部项目"
+            aria-label="按项目过滤任务"
+          >
+            <el-option label="全部项目" value="" />
+            <el-option v-for="name in projectOptions" :key="name" :label="name" :value="name" />
+          </el-select>
+        </div>
+        <div v-if="taskOptions.length > 0" class="sg-task-track-wrap">
+          <button
+            v-if="!taskExpanded && canScrollLeft"
+            type="button"
+            class="sg-task-arrow is-left"
+            aria-label="向左滚动任务"
+            title="向左滚动"
+            @click="scrollTrack(-1)"
+          >‹</button>
+          <div
+            ref="trackRef"
+            class="sg-task-track"
+            :class="{ 'is-expanded': taskExpanded }"
+            role="group"
+            aria-label="首席技术官全部任务"
+            @scroll.passive="updateTrackArrows"
+            @wheel="onTrackWheel"
+          >
+            <button
+              v-for="t in visibleTaskOptions"
+              :key="t.id"
+              type="button"
+              class="sg-task-card"
+              :class="['st-' + t.statusKey, { 'is-active': t.id === selectedTaskId, 'is-running': t.running }]"
+              :aria-pressed="t.id === selectedTaskId"
+              :title="t.title + ' · ' + t.roleLabel + ' · ' + t.metaText + '（点击切换关系图）'"
+              @click="onPickTask(t.id)"
+            >
+              <span class="sg-task-bar" aria-hidden="true" />
+              <RoleAvatar
+                class="sg-task-avatar-card"
+                :role-key="t.roleKey"
+                :agent-name="t.agent"
+                :size="40"
+              />
+              <span class="sg-task-card-body">
+                <span class="sg-task-card-title">{{ t.title }}</span>
+                <span v-if="t.projectName" class="sg-task-card-project">
+                  <el-icon :size="11"><Folder /></el-icon>{{ t.projectName }}
+                </span>
+                <span class="sg-task-card-meta">
+                  <span class="sg-task-pill">{{ t.statusLabel }}</span>
+                  <span class="sg-task-card-time">{{ t.timeText }}</span>
+                </span>
+              </span>
+            </button>
+          </div>
+          <button
+            v-if="!taskExpanded && canScrollRight"
+            type="button"
+            class="sg-task-arrow is-right"
+            aria-label="向右滚动任务"
+            title="向右滚动"
+            @click="scrollTrack(1)"
+          >›</button>
+          <div v-if="!taskExpanded && canScrollRight" class="sg-task-track-fade" aria-hidden="true" />
         </div>
         <span v-else class="sg-task-filter-hint">暂无首席技术官任务</span>
       </div>
@@ -183,28 +220,79 @@
           :now="nowTs"
           :root-latest-message="rootLatestMessage"
           :task-latest-messages="taskLatestMessages"
+          :directory="rootDirectory"
           @open-node="openNode"
           @open-file="openFile"
-        />
+          @open-bubble="openBubbleSession"
+        >
+          <template #root-stats>
+            <div v-if="hasLoaded" class="sg-stats" role="group" aria-label="按状态筛选子会话">
+              <button
+                type="button"
+                class="sg-stat sg-stat-total"
+                :class="{ 'is-active': statusFilter === 'all' }"
+                :aria-pressed="statusFilter === 'all'"
+                @click="setStatusFilter('all')"
+              >子会话 {{ stats.total }}</button>
+              <button
+                type="button"
+                class="sg-stat st-running"
+                :class="{ 'is-active': statusFilter === 'running' }"
+                :aria-pressed="statusFilter === 'running'"
+                @click="toggleStatusFilter('running')"
+              >
+                <i class="sg-stat-dot" />{{ GRAPH_STATUS.running.label }} {{ stats.running }}
+              </button>
+              <button
+                type="button"
+                class="sg-stat st-completed"
+                :class="{ 'is-active': statusFilter === 'completed' }"
+                :aria-pressed="statusFilter === 'completed'"
+                @click="toggleStatusFilter('completed')"
+              >
+                <i class="sg-stat-dot" />{{ GRAPH_STATUS.completed.label }} {{ stats.completed }}
+              </button>
+              <button
+                type="button"
+                class="sg-stat st-failed"
+                :class="{ 'is-active': statusFilter === 'failed' }"
+                :aria-pressed="statusFilter === 'failed'"
+                @click="toggleStatusFilter('failed')"
+              >
+                <i class="sg-stat-dot" />{{ GRAPH_STATUS.failed.label }} {{ stats.failed }}
+              </button>
+              <button
+                type="button"
+                class="sg-stat st-waiting"
+                :class="{ 'is-active': statusFilter === 'waiting' }"
+                :aria-pressed="statusFilter === 'waiting'"
+                @click="toggleStatusFilter('waiting')"
+              >
+                <i class="sg-stat-dot" />{{ GRAPH_STATUS.waiting.label }} {{ stats.waiting }}
+              </button>
+            </div>
+          </template>
+        </SessionGraphCanvas>
       </div>
       <div class="sg-legend">
         <span class="sg-legend-item"><i class="lg-dot lg-running" />运行中</span>
         <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成</span>
         <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 节点上下分层排列，头像为执行岗位</span>
         <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中</span>
-        <span class="sg-legend-item sg-legend-tip">点击任务节点或时间点查看下方任务详情；点击详情卡小眼睛查看任务会话；顶部状态统计可筛选并置灰</span>
+        <span class="sg-legend-item sg-legend-tip">点击任务节点或时间点查看下方任务详情；点击详情卡小眼睛查看任务会话；点击运行中气泡打开会话抽屉并定位当前会话；首席技术官根节点状态按「执行中 / 下发任务执行中 / 已完成」展示；顶部状态统计可筛选并置灰</span>
       </div>
     </template>
 
-    <!-- 首席技术官会话抽屉（2026-12-22 用户要求）：复用工作台会话抽屉，支持续聊输入与可点选项 -->
+    <!-- 会话抽屉（2026-12-22 用户要求：首席技术官会话续聊抽屉）；
+         2026-12-23 用户要求：点击运行中任务气泡同样打开此抽屉，自动定位到气泡对应的任务会话 -->
     <SessionConversationDrawer
-      v-model="ctoChatVisible"
-      :session-id="ctoChatSessionId"
-      :session-title="rootNode ? rootNode.title : ''"
-      :session-time="rootNode ? (rootNode.created || 0) : 0"
+      v-model="chatVisible"
+      :session-id="chatSessionId"
+      :session-title="chatSessionTitle"
+      :session-time="chatSessionTime"
       :directory="rootDirectory"
-      leader-name="首席技术官"
-      :leader-agent-id="CTO_AGENT_ID"
+      :leader-name="chatLeaderName"
+      :leader-agent-id="chatLeaderAgentId"
       @session-activity="onCtoActivity"
     />
     <!-- 子会话详情弹窗（只读消息流 + 文件清单）；node 取打开时快照，轮询不再扰动弹窗 -->
@@ -215,21 +303,26 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ChatDotRound, Connection, Loading } from '@element-plus/icons-vue'
+import { ArrowLeft, ChatDotRound, Connection, Folder, Loading } from '@element-plus/icons-vue'
 import { getOpencodeClient } from '../../api/client.js'
 import {
   GRAPH_STATUS,
   ROLE_COLORS,
+  ROLE_LABELS,
   CTO_AGENT_ID,
   buildSessionGraph,
+  buildTaskActiveRoleMap,
+  projectNameOfDirectory,
+  roleKeyOfAgent,
   attachFiles,
   normalizeFiles,
   toSessionList,
   listAllRoleTasks,
   pickDefaultRoleTask,
   lastMessageOf,
+  taskBriefOfRows,
   sessionStatusOf,
   formatDuration
 } from '../../utils/sessionGraph.js'
@@ -237,6 +330,12 @@ import SessionGraphCanvas from './SessionGraphCanvas.vue'
 import SubSessionDialog from './SubSessionDialog.vue'
 import FileDiffDialog from './FileDiffDialog.vue'
 import SessionConversationDrawer from '../workbench/SessionConversationDrawer.vue'
+import RoleAvatar from '../workbench/RoleAvatar.vue'
+
+const props = defineProps({
+  // embedded：嵌入工作台模式（隐藏返回按钮；路由会话参数写入当前工作台路径）
+  embedded: { type: Boolean, default: false }
+})
 
 const route = useRoute()
 const router = useRouter()
@@ -245,6 +344,8 @@ const router = useRouter()
 const POLL_MS = 5000
 // 子会话拉取上限
 const CHILD_LIMIT = 100
+// 根会话首条用户消息拉取：只取 1 条（order=asc），解析任务单里的任务描述供顶部「任务说明」
+const BRIEF_MSG_LIMIT = '1'
 // 根会话最新消息拉取：最近 8 条里取最新带正文的一条（与消息解析口径一致）
 const ROOT_MSG_LIMIT = '8'
 const ROOT_MSG_MAX_CHARS = 600
@@ -283,6 +384,12 @@ const taskLatestMessages = ref({})
 const childrenRaw = ref([])
 const allSessions = ref([])
 const activeMap = ref({})
+// 当前会话任务说明（根会话首条用户消息里的任务描述）：按会话 id 缓存，取到后不再重复拉取
+const taskBrief = ref('')
+// 任务说明已取到的会话 id（空串 = 尚未取到有效内容，下轮轮询继续尝试）
+let taskBriefSessionId = ''
+// 任务说明全文面板是否展开（点击任务说明条切换；不遮画布的顶栏下方内联面板）
+const taskBriefExpanded = ref(false)
 const filesById = ref({})
 const nowTs = ref(Date.now())
 // 子会话状态筛选（顶部四态统计点击切换）：'all' | 'running' | 'completed' | 'failed' | 'waiting'
@@ -293,10 +400,18 @@ const dialogVisible = ref(false)
 const dialogNode = ref(null)
 const diffVisible = ref(false)
 const diffFile = ref(null)
-// 首席技术官会话抽屉开关（2026-12-22 用户要求：复用工作台续聊抽屉）
-const ctoChatVisible = ref(false)
-// 任务胶囊是否展开全部（默认只展示最近更新的 10 条）
+// 会话抽屉开关与目标（2026-12-23 扩展：气泡点击也可打开）
+const chatVisible = ref(false)
+// 抽屉目标子会话节点快照：null = 根会话（首席技术官）；非空 = 被点击气泡对应的任务会话
+const chatNode = ref(null)
+// 任务卡片是否展开全部（默认只展示最近更新的 10 条，展开后换行网格展示全部）
 const taskExpanded = ref(false)
+// 项目过滤：空串 = 全部项目；选项取当前任务列表里出现过的项目名
+const projectFilter = ref('')
+// 任务卡片轨道滚动状态：左/右箭头按该方向是否可滚动显示
+const trackRef = ref(null)
+const canScrollLeft = ref(false)
+const canScrollRight = ref(false)
 
 // 请求序号守卫：切会话或新请求发出后，旧响应丢弃
 let reqSeq = 0
@@ -319,6 +434,10 @@ const graph = computed(() => {
 })
 
 const rootNode = computed(() => graph.value.root)
+
+// 任务说明正文：当前会话首条用户消息里的任务描述，未取到显示占位
+const taskBriefText = computed(() => taskBrief.value || '暂无任务说明')
+
 const stats = computed(() => graph.value.stats || { total: 0, running: 0, completed: 0, failed: 0, waiting: 0 })
 
 // 首席技术官全部任务（2026-12-22 用户要求：时间线看的是这个任务的所有时间轨迹，不只是今日任务）：
@@ -330,29 +449,90 @@ const roleTasks = computed(() => listAllRoleTasks(
   nowTs.value
 ))
 
-// 任务胶囊候选：全部首席技术官任务按最后运行时间倒序；当前查看的任务不在列表时也按活动时间并入，避免选中项空白
+// 任务活跃子会话岗位映射：任务卡头像展示该任务活跃子会话的岗位，无子会话时回退任务自身岗位
+const activeRoleByTask = computed(() => buildTaskActiveRoleMap(allSessions.value, activeMap.value))
+
+// 任务头像岗位 key：优先活跃子会话岗位，其次任务自身 agent 岗位，兜底首席技术官
+function taskRoleKeyOf(task) {
+  const id = task && typeof task.id === 'string' ? task.id : ''
+  const map = activeRoleByTask.value
+  if (id && map && map[id] && map[id].roleKey) return map[id].roleKey
+  return roleKeyOfAgent(task && task.agent) || 'cto'
+}
+
+// 根任务复合状态 → 卡片四态样式 key（executing / dispatching 归入 running）
+function statusKeyOfRoot(status) {
+  if (status === 'running' || status === 'executing' || status === 'dispatching') return 'running'
+  return GRAPH_STATUS[status] ? status : 'waiting'
+}
+
+// 任务卡片候选：全部首席技术官任务按最后运行时间倒序；当前查看的任务不在列表时也按活动时间并入，避免选中项空白。
+// 2026-12-23 方案 A：新增 statusKey / statusLabel / timeText / directory / projectName / roleKey / roleLabel
 const taskOptions = computed(() => {
-  const options = roleTasks.value.map((t) => ({
-    id: t.id,
-    title: t.title,
-    running: t.status === 'running',
-    activityAt: t.activityAt,
-    metaText: t.status === 'running'
-      ? (t.durationMs !== null ? `执行中 · 已运行 ${formatDuration(t.durationMs)}` : '执行中')
-      : `${t.statusLabel} · ${formatTaskTime(t.activityAt)}`
-  }))
+  const options = roleTasks.value.map((t) => {
+    const running = t.status === 'running'
+    const roleKey = taskRoleKeyOf(t)
+    const directory = typeof t.directory === 'string' ? t.directory : ''
+    return {
+      id: t.id,
+      title: t.title,
+      agent: typeof t.agent === 'string' ? t.agent : '',
+      running,
+      statusKey: GRAPH_STATUS[t.status] ? t.status : 'waiting',
+      statusLabel: running ? '执行中' : t.statusLabel,
+      timeText: running
+        ? (t.durationMs !== null ? `已运行 ${formatDuration(t.durationMs)}` : '执行中')
+        : formatTaskTime(t.activityAt),
+      activityAt: t.activityAt,
+      directory,
+      projectName: projectNameOfDirectory(directory),
+      roleKey,
+      roleLabel: ROLE_LABELS[roleKey] || ROLE_LABELS.generic,
+      metaText: running
+        ? (t.durationMs !== null ? `执行中 · 已运行 ${formatDuration(t.durationMs)}` : '执行中')
+        : `${t.statusLabel} · ${formatTaskTime(t.activityAt)}`
+    }
+  })
   const root = rootNode.value
   const rootId = root && typeof root.id === 'string' ? root.id : ''
+  // 2026-12-23：首席技术官根任务展示复合状态（执行中 / 下发任务执行中 / 已完成）
+  const rootStatus = root ? (root.ctoStatus || root.status) : ''
+  const rootLabel = GRAPH_STATUS[rootStatus]?.label || ''
+  const rootBusy = rootStatus === 'running' || rootStatus === 'executing' || rootStatus === 'dispatching'
+  if (root && rootId && rootLabel) {
+    const hit = options.find((o) => o.id === rootId)
+    if (hit) {
+      hit.running = rootBusy
+      hit.statusKey = statusKeyOfRoot(rootStatus)
+      hit.statusLabel = rootLabel
+      hit.timeText = rootBusy
+        ? (typeof root.durationMs === 'number' && Number.isFinite(root.durationMs)
+          ? `已运行 ${formatDuration(root.durationMs)}`
+          : '执行中')
+        : formatTaskTime(hit.activityAt)
+      hit.metaText = `${rootLabel} · ${formatTaskTime(hit.activityAt)}`
+    }
+  }
   if (root && rootId && root.roleKey === 'cto' && !options.some((o) => o.id === rootId)) {
-    const statusLabel = GRAPH_STATUS[root.status]?.label || '等待中'
+    const statusLabel = rootLabel || '等待中'
     const activityAt = typeof root.updated === 'number' && Number.isFinite(root.updated)
       ? root.updated
       : (typeof root.created === 'number' && Number.isFinite(root.created) ? root.created : 0)
+    const directory = rootDirectory.value
+    const roleKey = taskRoleKeyOf({ id: rootId, agent: root.agent })
     options.push({
       id: rootId,
       title: root.title,
-      running: root.status === 'running',
+      agent: typeof root.agent === 'string' ? root.agent : '',
+      running: rootBusy,
+      statusKey: statusKeyOfRoot(rootStatus),
+      statusLabel,
+      timeText: '当前查看',
       activityAt,
+      directory,
+      projectName: projectNameOfDirectory(directory),
+      roleKey,
+      roleLabel: ROLE_LABELS[roleKey] || ROLE_LABELS.generic,
       metaText: `当前查看 · ${statusLabel}`
     })
     options.sort((a, b) => {
@@ -363,10 +543,36 @@ const taskOptions = computed(() => {
   return options
 })
 
-// 默认只展示最近更新的 10 条任务胶囊，其余点击「点击更多」展开（2026-12-22 用户要求）
+// 项目下拉选项：去重排序当前任务列表里出现过的项目名（无目录的任务不产生空选项）
+const projectOptions = computed(() => {
+  const seen = new Set()
+  const list = []
+  for (const t of taskOptions.value) {
+    const name = t.projectName
+    if (name && !seen.has(name)) {
+      seen.add(name)
+      list.push(name)
+    }
+  }
+  return list.sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+
+// 项目过滤后的任务列表：空串展示全部，否则按任务卡项目名精确匹配
+const projectFilteredTaskOptions = computed(() => {
+  const key = projectFilter.value
+  if (!key) return taskOptions.value
+  return taskOptions.value.filter((t) => t.projectName === key)
+})
+
+// 项目选项变化（任务列表刷新）时：已选项目不再存在则恢复全部项目
+watch(projectOptions, (opts) => {
+  if (projectFilter.value && !opts.includes(projectFilter.value)) projectFilter.value = ''
+})
+
+// 默认只展示最近更新的 10 条任务卡片，其余点「展开全部」展开（2026-12-22 用户要求，2026-12-23 改版保留）
 // 当前查看的任务不在前 10 条时，保留它并替换最后一条，保证选中项始终可见
 const visibleTaskOptions = computed(() => {
-  const list = taskOptions.value
+  const list = projectFilteredTaskOptions.value
   if (taskExpanded.value || list.length <= TASK_VISIBLE_LIMIT) return list
   const head = list.slice(0, TASK_VISIBLE_LIMIT)
   const sid = selectedTaskId.value
@@ -375,9 +581,59 @@ const visibleTaskOptions = computed(() => {
   return active ? head.slice(0, TASK_VISIBLE_LIMIT - 1).concat(active) : head
 })
 
-// 切换任务胶囊展开 / 收起
+// 任务卡片步进宽度：实测首张卡片宽 + 间距 8；无卡片时回退 220 + 8
+function taskCardStep() {
+  const el = trackRef.value
+  const first = el && typeof el.querySelector === 'function' ? el.querySelector('.sg-task-card') : null
+  const width = first && Number.isFinite(first.offsetWidth) && first.offsetWidth > 0 ? first.offsetWidth : 220
+  return width + 8
+}
+
+// 计算左右箭头显隐：依据实际 scrollLeft 与内容宽度，无溢出时都不显示
+function updateTrackArrows() {
+  const el = trackRef.value
+  if (!el) return
+  canScrollLeft.value = el.scrollLeft > 1
+  canScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+}
+
+// 箭头点击：按一张卡片宽度步进滚动；prefers-reduced-motion 下关闭平滑动画
+function scrollTrack(dir) {
+  const el = trackRef.value
+  if (!el) return
+  const reduce = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollBy({ left: dir * taskCardStep(), behavior: reduce ? 'auto' : 'smooth' })
+}
+
+// 折叠态滚轮横滑：竖向滚轮在可横向溢出时转为横向滚动（原生横向滚动交给浏览器）
+function onTrackWheel(e) {
+  if (taskExpanded.value) return
+  const el = trackRef.value
+  if (!el || el.scrollWidth <= el.clientWidth) return
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+  el.scrollLeft += e.deltaY
+  if (typeof e.preventDefault === 'function') e.preventDefault()
+}
+
+// 把当前选中任务卡片滚入可视区（已可见时不滚动）
+function scrollActiveCardIntoView() {
+  const el = trackRef.value
+  if (!el || typeof el.querySelector !== 'function') return
+  const active = el.querySelector('.sg-task-card.is-active')
+  if (active && typeof active.scrollIntoView === 'function') {
+    active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
+
+// 切换任务列表展开 / 收起：收起后恢复单行轨道并同步箭头状态与选中项可见
 function toggleTaskMore() {
   taskExpanded.value = !taskExpanded.value
+  nextTick(() => {
+    updateTrackArrows()
+    scrollActiveCardIntoView()
+  })
 }
 
 // 最后运行时间展示（MM-DD HH:mm）
@@ -395,10 +651,27 @@ const selectedTaskId = computed(() => {
   return taskOptions.value.some((o) => o.id === sid) ? sid : ''
 })
 
+// 写入选中的会话 id 到路由 query（replace 不污染返回历史）：
+// 嵌入工作台时写当前工作台路径并保留其它 query；独立页写 /session-graph
+function replaceSessionQuery(id) {
+  const path = props.embedded ? route.path : '/session-graph'
+  router.replace({ path, query: { ...route.query, sessionId: id } })
+}
+
+// 展开/收起任务说明全文：无任务说明时不展开（按钮已置灰）
+function toggleTaskBrief() {
+  if (!taskBrief.value) return
+  taskBriefExpanded.value = !taskBriefExpanded.value
+}
+
+function collapseTaskBrief() {
+  taskBriefExpanded.value = false
+}
+
 // 切换筛选任务：写入路由 query（replace 不污染返回历史），由 watch(sessionId) 重置并重载关系图
 function onPickTask(id) {
   if (typeof id !== 'string' || !id || id === sessionId.value) return
-  router.replace({ path: '/session-graph', query: { sessionId: id } })
+  replaceSessionQuery(id)
 }
 // 状态筛选：点击某状态只看该状态子会话，再次点击已选状态恢复全部
 function toggleStatusFilter(status) {
@@ -416,7 +689,7 @@ const rootDirectory = computed(() => {
   const dir = typeof loc === 'string' ? loc : (loc && typeof loc === 'object' ? (loc.directory || '') : '')
   return typeof dir === 'string' ? dir : ''
 })
-const rootDirName = computed(() => directoryName(rootDirectory.value))
+const rootDirName = computed(() => projectNameOfDirectory(rootDirectory.value))
 
 // 首席技术官会话按钮可用的根会话 id：仅根节点为首席技术官且 id 非空时可用
 const ctoChatSessionId = computed(() => {
@@ -425,10 +698,53 @@ const ctoChatSessionId = computed(() => {
   return r.id
 })
 
-// 打开首席技术官会话抽屉
+// 会话抽屉当前会话标识：气泡目标非空取子会话 id，否则取首席技术官根会话 id
+const chatSessionId = computed(() => {
+  const n = chatNode.value
+  if (n && typeof n.id === 'string' && n.id) return n.id
+  return ctoChatSessionId.value
+})
+
+// 会话抽屉标题：气泡目标标题，否则根会话标题
+const chatSessionTitle = computed(() => {
+  const n = chatNode.value
+  if (n) return typeof n.title === 'string' ? n.title : ''
+  return rootNode.value ? rootNode.value.title : ''
+})
+
+// 会话抽屉发起时间：气泡目标派发时刻，否则根会话创建时间
+const chatSessionTime = computed(() => {
+  const n = chatNode.value
+  if (n) return Number.isFinite(n.created) ? n.created : 0
+  return rootNode.value && Number.isFinite(rootNode.value.created) ? rootNode.value.created : 0
+})
+
+// 会话抽屉队长展示名：气泡目标显示执行岗位 agent，根会话显示首席技术官
+const chatLeaderName = computed(() => {
+  const n = chatNode.value
+  if (n) return n.agent || n.roleLabel || ''
+  return '首席技术官'
+})
+
+// 会话抽屉队长 agent id：气泡目标取节点 agent，根会话取首席技术官 id
+const chatLeaderAgentId = computed(() => {
+  const n = chatNode.value
+  if (n && typeof n.agent === 'string' && n.agent) return n.agent
+  return CTO_AGENT_ID
+})
+
+// 打开首席技术官会话抽屉（chatNode 置空保证目标是根会话）
 function openCtoChat() {
   if (!ctoChatSessionId.value) return
-  ctoChatVisible.value = true
+  chatNode.value = null
+  chatVisible.value = true
+}
+
+// 点击运行中任务气泡：记录目标子会话快照并打开抽屉，抽屉按该 sessionId 自动拉消息并定位到最新一条
+function openBubbleSession(node) {
+  if (!node || typeof node.id !== 'string' || !node.id) return
+  chatNode.value = snapshotNode(node)
+  chatVisible.value = true
 }
 
 // 续聊抽屉发送成功并重拉消息后立刻刷新根会话最新消息，不必等下一轮 5 秒轮询
@@ -444,12 +760,6 @@ function snapshotNode(node) {
     ...node,
     files: Array.isArray(node.files) ? [...node.files] : []
   }
-}
-
-function directoryName(dir) {
-  const normalized = String(dir || '').replace(/\\/g, '/').replace(/\/+$/, '')
-  const parts = normalized.split('/').filter(Boolean)
-  return parts.length > 0 ? parts[parts.length - 1] : ''
 }
 
 function clockOf(ts) {
@@ -547,12 +857,20 @@ async function loadGraph({ initial = false, manual = false } = {}) {
       console.warn('[SessionGraphPage] 根会话最新消息读取失败:', e?.message || e)
       return null
     })
-    const [rootRes, childrenRes, activeRes, sessionsRes, rootMsgRes] = await Promise.all([
+    // 任务说明：根会话首条用户消息只取一次并缓存；尚未取到（含新会话刚创建）时每轮重试，失败保留旧值
+    const briefPromise = (taskBriefSessionId !== sid || !taskBrief.value)
+      ? client.message.list({ sessionID: sid, limit: BRIEF_MSG_LIMIT, order: 'asc' }).catch((e) => {
+          console.warn('[SessionGraphPage] 根会话首条用户消息读取失败，任务说明暂缺:', e?.message || e)
+          return null
+        })
+      : Promise.resolve(null)
+    const [rootRes, childrenRes, activeRes, sessionsRes, rootMsgRes, briefRes] = await Promise.all([
       client.session.get({ sessionID: sid }),
       client.session.list({ parentID: sid, limit: CHILD_LIMIT }),
       client.session.active(),
       sessionsPromise,
-      rootMsgPromise
+      rootMsgPromise,
+      briefPromise
     ])
     if (seq !== reqSeq || sessionId.value !== sid) return
     const root = rootRes?.data ?? rootRes
@@ -578,6 +896,17 @@ async function loadGraph({ initial = false, manual = false } = {}) {
         ? rootMsgRes.data
         : (Array.isArray(rootMsgRes) ? rootMsgRes : [])
       rootLatestMessage.value = lastMessageOf(msgRows, ROOT_MSG_MAX_CHARS)
+    }
+    // 任务说明：首条用户消息解析出任务描述才入缓存（空结果下轮继续尝试；失败保留旧值）
+    if (briefRes !== null) {
+      const briefRows = Array.isArray(briefRes?.data)
+        ? briefRes.data
+        : (Array.isArray(briefRes) ? briefRes : [])
+      const brief = taskBriefOfRows(briefRows)
+      if (brief) {
+        taskBrief.value = brief
+        taskBriefSessionId = sid
+      }
     }
     childrenRaw.value = children
     if (sessionsRes !== null) allSessions.value = toSessionList(sessionsRes)
@@ -647,7 +976,7 @@ async function resolveDefaultSession() {
     activeMap.value = map
     const picked = pickDefaultRoleTask(sessions, map, CTO_AGENT_ID, Date.now())
     if (seq !== reqSeq || !picked) return
-    router.replace({ path: '/session-graph', query: { sessionId: picked } })
+    replaceSessionQuery(picked)
   } catch (e) {
     if (seq !== reqSeq) return
     resolveError.value = '默认会话加载失败：' + (e?.message || e)
@@ -672,6 +1001,9 @@ function resetState() {
   statusFilter.value = 'all'
   rootInfo.value = null
   rootLatestMessage.value = null
+  taskBrief.value = ''
+  taskBriefSessionId = ''
+  taskBriefExpanded.value = false
   taskLatestMessages.value = {}
   childrenRaw.value = []
   activeMap.value = {}
@@ -681,8 +1013,11 @@ function resetState() {
   dialogNode.value = null
   diffVisible.value = false
   diffFile.value = null
-  ctoChatVisible.value = false
+  chatVisible.value = false
+  chatNode.value = null
   taskExpanded.value = false
+  canScrollLeft.value = false
+  canScrollRight.value = false
 }
 
 function openNode(node) {
@@ -717,9 +1052,61 @@ watch(
   { immediate: true }
 )
 
+// 任务卡片轨道：数量 / 展开态 / 选中项 / 数据加载完成后重算箭头显隐，并把选中卡片滚入视口
+watch(
+  [
+    () => taskOptions.value.length,
+    () => visibleTaskOptions.value.length,
+    () => taskExpanded.value,
+    () => selectedTaskId.value,
+    () => hasLoaded.value
+  ],
+  () => {
+    nextTick(() => {
+      updateTrackArrows()
+      scrollActiveCardIntoView()
+    })
+  }
+)
+
+// 窗口尺寸变化时重算箭头显隐（轨道是否溢出可能随宽度改变）
+function onWindowResize() {
+  updateTrackArrows()
+}
+
+// Esc 收起任务说明全文面板
+function onKeydown(e) {
+  if (e.key === 'Escape' && taskBriefExpanded.value) taskBriefExpanded.value = false
+}
+
+// 轨道容器尺寸监听：数据加载 / 展开收起导致轨道宽变化时重算箭头显隐
+let trackObserver = null
+watch(trackRef, (el) => {
+  if (trackObserver) {
+    trackObserver.disconnect()
+    trackObserver = null
+  }
+  updateTrackArrows()
+  if (el && typeof ResizeObserver === 'function') {
+    trackObserver = new ResizeObserver(() => updateTrackArrows())
+    trackObserver.observe(el)
+  }
+})
+
+onMounted(() => {
+  window.addEventListener('resize', onWindowResize, { passive: true })
+  window.addEventListener('keydown', onKeydown)
+})
+
 onBeforeUnmount(() => {
   stopPolling()
   reqSeq += 1
+  window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('keydown', onKeydown)
+  if (trackObserver) {
+    trackObserver.disconnect()
+    trackObserver = null
+  }
 })
 </script>
 
@@ -727,6 +1114,10 @@ onBeforeUnmount(() => {
 .sg-page {
   width: 100%;
   padding: 0 0 24px;
+}
+/* 嵌入工作台：去掉页尾留白，与上下模块保持 16px 栅格间距 */
+.sg-page.is-embedded {
+  padding-bottom: 0;
 }
 
 /* 顶部栏 */
@@ -738,8 +1129,8 @@ onBeforeUnmount(() => {
   gap: 10px 16px;
   padding: 12px 16px;
   margin-bottom: 14px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border);
   border-radius: 12px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
@@ -776,20 +1167,115 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .sg-page-title {
   font-size: 16px;
   font-weight: 600;
   color: #1f2937;
+  max-width: 420px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.sg-root-role {
-  padding: 1px 8px;
+/* 任务说明：顶部栏中间展示当前会话任务描述摘要，点击在顶栏下方内联展开全文 */
+.sg-task-brief {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid #f1e4c3;
+  border-radius: 8px;
+  background: #fffdf7;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.sg-task-brief:hover:not(:disabled),
+.sg-task-brief:focus-visible:not(:disabled),
+.sg-task-brief.is-open {
+  border-color: #d9bf83;
+  background: #fffaf0;
+}
+.sg-task-brief:focus-visible {
+  outline: 2px solid #b8860b;
+  outline-offset: 1px;
+}
+.sg-task-brief:disabled,
+.sg-task-brief.is-empty {
+  cursor: default;
+  opacity: 0.78;
+}
+.sg-task-brief-toggle {
+  flex: none;
+  font-size: 11px;
+  color: #8a6508;
+  white-space: nowrap;
+}
+.sg-task-brief-label {
+  flex: none;
+  padding: 1px 7px;
   border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--role-color, #b8860b);
-  background: color-mix(in srgb, var(--role-color, #b8860b) 12%, #fff);
-  border: 1px solid color-mix(in srgb, var(--role-color, #b8860b) 35%, #fff);
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a6508;
+  background: #fdf6e3;
+  white-space: nowrap;
+}
+.sg-task-brief-text {
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  line-height: 18px;
+  color: #4b5563;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 任务说明全文内联面板：位于顶栏下方、占正常文档流，不遮挡画布 */
+.sg-task-brief-panel {
+  margin-bottom: 14px;
+  padding: 10px 14px 12px;
+  border: 1px solid #f1e4c3;
+  border-radius: 10px;
+  background: #fffdf7;
+}
+.sg-task-brief-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.sg-task-brief-collapse {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: #8a6508;
+  cursor: pointer;
+}
+.sg-task-brief-collapse:hover,
+.sg-task-brief-collapse:focus-visible {
+  text-decoration: underline;
+}
+.sg-task-brief-full {
+  max-height: 200px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 22px;
+  color: #374151;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.sg-task-brief-full:focus-visible {
+  outline: 2px solid #b8860b;
+  outline-offset: 2px;
 }
 .sg-root-meta {
   max-width: 560px;
@@ -826,7 +1312,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   background: #f3f4f6;
   color: #4b5563;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   cursor: pointer;
   transition: box-shadow 0.15s ease, border-color 0.15s ease, filter 0.15s ease;
 }
@@ -843,7 +1329,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent);
 }
 .sg-stat-total {
-  background: #fff;
+  background: var(--am-bg-card);
   color: #374151;
 }
 .sg-stat.st-running {
@@ -862,9 +1348,9 @@ onBeforeUnmount(() => {
   border-color: #fecaca;
 }
 .sg-stat.st-waiting {
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   color: #6b7280;
-  border-color: #e5e7eb;
+  border-color: var(--am-border);
 }
 .sg-stat-dot {
   width: 6px;
@@ -890,13 +1376,13 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 56px 24px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border);
   border-radius: 12px;
   text-align: center;
 }
 .sg-state-icon {
-  color: #909399;
+  color: var(--am-text-muted);
 }
 .sg-state-title {
   font-size: 15px;
@@ -914,21 +1400,38 @@ onBeforeUnmount(() => {
   color: #b91c1c;
 }
 
-/* 岗位任务筛选条（图谱头顶）：直接点击切换首席技术官全部任务 */
+/* 岗位任务筛选条（图谱头顶）：2026-12-23 方案 A 改版为横向任务卡片轨道 */
+/* 项目过滤行：任务卡片轨道上方 */
+.sg-project-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sg-project-filter-label {
+  flex: none;
+  font-size: 12px;
+  color: #6b7280;
+  white-space: nowrap;
+}
+.sg-project-select {
+  width: 180px;
+  max-width: 100%;
+}
+
 .sg-task-filter {
   display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  padding: 10px 14px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
   margin-bottom: 12px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border);
   border-radius: 12px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .sg-task-filter-head {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   height: 30px;
@@ -955,93 +1458,212 @@ onBeforeUnmount(() => {
   color: #92400e;
   background: #fef3c7;
 }
-.sg-task-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 320px;
-}
-.sg-task-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  height: 30px;
+.sg-task-toggle {
+  margin-left: auto;
+  height: 26px;
   padding: 0 10px;
-  border: 1px solid #e5e7eb;
-  border-radius: 999px;
-  background: #f9fafb;
+  border: 1px solid var(--am-border);
+  border-radius: 8px;
+  background: var(--am-bg-card);
   color: #4b5563;
+  font: inherit;
   font-size: 12px;
-  line-height: 18px;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-}
-.sg-task-chip:hover {
-  border-color: #d4b25c;
-  background: #fffbeb;
-  color: #374151;
-}
-.sg-task-chip:focus-visible {
-  outline: 2px solid #b8860b;
-  outline-offset: 1px;
-}
-.sg-task-chip.is-active {
-  border-color: #b8860b;
-  background: #fdf6e3;
-  color: #7c5c08;
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(184, 134, 11, 0.18);
-}
-.sg-task-more {
-  display: inline-flex;
-  align-items: center;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px dashed #d1c090;
-  border-radius: 999px;
-  background: #fffdf7;
-  color: #92400e;
-  font-size: 12px;
-  line-height: 18px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
-.sg-task-more:hover,
-.sg-task-more:focus-visible {
+.sg-task-toggle:hover,
+.sg-task-toggle:focus-visible {
   border-color: #b8860b;
   background: #fdf6e3;
   color: #7c5c08;
 }
-.sg-task-chip-dot {
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #2563eb;
-  animation: sg-chip-pulse 1.4s ease-out infinite;
-}
-.sg-task-chip-title {
+.sg-task-track-wrap {
+  position: relative;
   min-width: 0;
+}
+.sg-task-track {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 12px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.sg-task-track::-webkit-scrollbar {
+  display: none;
+}
+/* 展开态：不限横向滚动，换行网格展示全部任务 */
+.sg-task-track.is-expanded {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  padding-bottom: 8px;
+  row-gap: 14px;
+}
+/* 任务卡片：状态色竖条 + 岗位色头像卡片 + 标题 / 项目名 / 状态与时间 */
+.sg-task-card {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 220px;
+  min-height: 78px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px 8px 13px;
+  border: 1px solid var(--am-border);
+  border-radius: 12px;
+  background: var(--am-bg-card);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.sg-task-card:hover,
+.sg-task-card:focus-visible {
+  border-color: #d4b25c;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+}
+.sg-task-card:focus-visible {
+  outline: 2px solid #b8860b;
+  outline-offset: 1px;
+}
+.sg-task-card.is-active {
+  border-color: #b8860b;
+  background: #fdf6e3;
+  box-shadow: 0 2px 8px rgba(184, 134, 11, 0.22);
+  z-index: 1;
+}
+/* 选中卡片底部朝下小三角：指向下方关系图 */
+.sg-task-card.is-active::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: #fdf6e3;
+  border-right: 1px solid #b8860b;
+  border-bottom: 1px solid #b8860b;
+  transform: rotate(45deg);
+}
+.sg-task-bar {
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 3px;
+  background: #94a3b8;
+}
+.sg-task-card.st-running .sg-task-bar { background: #2563eb; }
+.sg-task-card.st-completed .sg-task-bar { background: #22c55e; }
+.sg-task-card.st-failed .sg-task-bar { background: #ef4444; }
+.sg-task-card.st-waiting .sg-task-bar { background: #94a3b8; }
+.sg-task-avatar-card {
+  flex: none;
+}
+.sg-task-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sg-task-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #374151;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.sg-task-chip-meta {
-  flex-shrink: 0;
+.sg-task-card.st-failed .sg-task-card-title { color: #b91c1c; }
+.sg-task-card.is-active .sg-task-card-title { color: #7c5c08; }
+.sg-task-card-project {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
-  font-weight: 400;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sg-task-card-project .el-icon {
+  flex: none;
+  opacity: 0.7;
+}
+.sg-task-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+}
+.sg-task-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  background: #f1f5f9;
+  color: #475569;
+}
+.sg-task-card.st-running .sg-task-pill { background: #dbeafe; color: #1d4ed8; }
+.sg-task-card.st-completed .sg-task-pill { background: #dcfce7; color: #15803d; }
+.sg-task-card.st-failed .sg-task-pill { background: #fee2e2; color: #b91c1c; }
+.sg-task-card.st-waiting .sg-task-pill { background: #f1f5f9; color: #475569; }
+.sg-task-card-time {
+  font-size: 11px;
   color: #9ca3af;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.sg-task-chip.is-running .sg-task-chip-meta {
-  color: #2563eb;
+/* 右侧渐变遮罩（仅在可向右滚动时显示）与圆形箭头按钮 */
+.sg-task-track-fade {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 10px;
+  width: 76px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), var(--am-bg-card) 62%);
+  pointer-events: none;
 }
-.sg-task-chip.is-active .sg-task-chip-meta {
-  color: #92702a;
+.sg-task-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  margin-top: -6px;
+  transform: translateY(-50%);
+  padding: 0;
+  border: 1px solid var(--am-border);
+  border-radius: 50%;
+  background: var(--am-bg-card);
+  color: #6b7280;
+  font-size: 16px;
+  line-height: 22px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
 }
+.sg-task-arrow:hover,
+.sg-task-arrow:focus-visible {
+  border-color: #b8860b;
+  color: #7c5c08;
+}
+.sg-task-arrow.is-left { left: 2px; }
+.sg-task-arrow.is-right { right: 2px; }
 .sg-task-filter-hint {
   display: inline-flex;
   align-items: center;
@@ -1049,10 +1671,11 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #9ca3af;
 }
-@keyframes sg-chip-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45); }
-  70% { box-shadow: 0 0 0 5px rgba(37, 99, 235, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+
+@media (max-width: 640px) {
+  .sg-task-card {
+    width: 196px;
+  }
 }
 
 /* 画布滚动区 */
@@ -1098,8 +1721,186 @@ onBeforeUnmount(() => {
   .sg-page .is-loading {
     animation: none !important;
   }
-  .sg-task-chip-dot {
-    animation: none !important;
+  .sg-task-card,
+  .sg-task-toggle,
+  .sg-task-arrow {
+    transition: none !important;
   }
+}
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底/浅色状态 pill，白天原值不变 ===== */
+/* 顶栏 CTO 会话按钮：米黄底转琥珀暗底 */
+html.dark .sg-cto-chat-btn {
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-cto-chat-btn:hover:not(.is-disabled),
+html.dark .sg-cto-chat-btn:focus-visible:not(.is-disabled) {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.22);
+}
+html.dark .sg-page-title {
+  color: var(--am-text);
+}
+/* 任务说明条与展开面板：米黄系转琥珀半透明 */
+html.dark .sg-task-brief {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-task-brief:hover:not(:disabled),
+html.dark .sg-task-brief:focus-visible:not(:disabled),
+html.dark .sg-task-brief.is-open {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.22);
+}
+html.dark .sg-task-brief-toggle {
+  color: #fcd34d;
+}
+html.dark .sg-task-brief-label {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-task-brief-text {
+  color: var(--am-text-secondary);
+}
+html.dark .sg-task-brief-panel {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-task-brief-collapse {
+  color: #fcd34d;
+}
+html.dark .sg-task-brief-full {
+  color: var(--am-text);
+}
+html.dark .sg-root-meta {
+  color: var(--am-text-muted);
+}
+/* 四态统计徽章转半透明暗色 pill */
+html.dark .sg-stat {
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-stat-total {
+  color: var(--am-text);
+}
+html.dark .sg-stat.st-running {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.35);
+}
+html.dark .sg-stat.st-completed {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.35);
+}
+html.dark .sg-stat.st-failed {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+html.dark .sg-stat.st-waiting {
+  color: var(--am-text-muted);
+}
+html.dark .sg-refresh-info {
+  color: var(--am-text-muted);
+}
+html.dark .sg-refresh-info.is-error {
+  color: #fcd34d;
+}
+html.dark .sg-state-title {
+  color: var(--am-text);
+}
+html.dark .sg-state-desc {
+  color: var(--am-text-muted);
+}
+html.dark .sg-state-card.is-error .sg-state-title {
+  color: #fca5a5;
+}
+/* 任务筛选条：琥珀计数徽章与切换按钮 */
+html.dark .sg-project-filter-label {
+  color: var(--am-text-muted);
+}
+html.dark .sg-task-filter-head {
+  color: var(--am-text);
+}
+html.dark .sg-task-filter-count {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-task-toggle {
+  color: var(--am-text-secondary);
+}
+html.dark .sg-task-toggle:hover,
+html.dark .sg-task-toggle:focus-visible {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+/* 任务卡片：选中态琥珀底与三角指针 */
+html.dark .sg-task-card:hover,
+html.dark .sg-task-card:focus-visible {
+  border-color: rgba(245, 158, 11, 0.5);
+}
+html.dark .sg-task-card.is-active {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-task-card.is-active::after {
+  background: rgba(245, 158, 11, 0.16);
+  border-right-color: rgba(245, 158, 11, 0.5);
+  border-bottom-color: rgba(245, 158, 11, 0.5);
+}
+html.dark .sg-task-card-title {
+  color: var(--am-text);
+}
+html.dark .sg-task-card.st-failed .sg-task-card-title {
+  color: #fca5a5;
+}
+html.dark .sg-task-card.is-active .sg-task-card-title {
+  color: #fcd34d;
+}
+html.dark .sg-task-card-project {
+  color: var(--am-text-muted);
+}
+/* 任务卡状态 pill 转半透明暗色 */
+html.dark .sg-task-pill {
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-task-card.st-running .sg-task-pill {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+html.dark .sg-task-card.st-completed .sg-task-pill {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+html.dark .sg-task-card.st-failed .sg-task-pill {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+html.dark .sg-task-card.st-waiting .sg-task-pill {
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-task-card-time {
+  color: var(--am-text-muted);
+}
+html.dark .sg-task-arrow {
+  color: var(--am-text-muted);
+}
+html.dark .sg-task-arrow:hover,
+html.dark .sg-task-arrow:focus-visible {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+html.dark .sg-task-filter-hint {
+  color: var(--am-text-muted);
+}
+html.dark .sg-legend {
+  color: var(--am-text-muted);
 }
 </style>

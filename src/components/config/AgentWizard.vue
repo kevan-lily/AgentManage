@@ -22,7 +22,7 @@
         :class="{ 'is-active': roleKey === role.key }"
         @click="roleKey = role.key"
       >
-        <AvatarIcon :role-key="role.key" :agent-name="''" :size="44" />
+        <RoleAvatar :role-key="role.key" :agent-name="''" :size="44" />
         <div class="role-name">
           <span>{{ role.name }}</span>
           <span class="role-icon">{{ role.icon }}</span>
@@ -166,7 +166,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { AGENT_ROLES, DEFAULT_ROLE } from '../../constants/agentRoles.js'
-import AvatarIcon from '../workbench/AvatarIcon.vue'
+import RoleAvatar from '../workbench/RoleAvatar.vue'
 
 const props = defineProps({
   // v-model 显隐开关（AgentEditor 接 create 事件置 true）

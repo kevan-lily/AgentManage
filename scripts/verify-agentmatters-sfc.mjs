@@ -344,14 +344,14 @@ const templateSrc = descriptor.template?.content ?? ''
 assert(templateSrc.includes('el-radio-group'), '模板含 el-radio-group（今日/近7天切换）')
 assert(/el-radio(-button)?\b/.test(templateSrc), '模板含 el-radio 或 el-radio-button 选项')
 assert(templateSrc.includes('SessionConversationDrawer'), '模板含 SessionConversationDrawer（会话详情抽屉，2026-12-16 替换空内容的 SessionMessagesDialog）')
-assert(templateSrc.includes('AvatarIcon'), '模板含 AvatarIcon（员工头像）')
+assert(templateSrc.includes('RoleAvatar'), '模板含 RoleAvatar（岗位色头像卡片）')
 assert(/import\s+SessionConversationDrawer\s+from\s+'\.\.\/workbench\/SessionConversationDrawer\.vue'/.test(setupSrc),
   "import 路径正确: '../workbench/SessionConversationDrawer.vue'")
 // 旧组件防回潮：简报侧不得再引用 SessionMessagesDialog（其 defineProps 漏声明 modelValue，内容恒空）
 assert(!templateSrc.includes('SessionMessagesDialog') && !setupSrc.includes('SessionMessagesDialog'),
   '不再引用 SessionMessagesDialog（防回潮：该组件 watch 守卫恒真导致内容恒空）')
-assert(/import\s+AvatarIcon\s+from\s+'\.\.\/workbench\/AvatarIcon\.vue'/.test(setupSrc),
-  "import 路径正确: '../workbench/AvatarIcon.vue'")
+assert(/import\s+RoleAvatar\s+from\s+'\.\.\/workbench\/RoleAvatar\.vue'/.test(setupSrc),
+  "import 路径正确: '../workbench/RoleAvatar.vue'")
 assert(/import\s*\{[^}]*matchRole[^}]*\}\s*from\s+'\.\.\/\.\.\/constants\/agentRoles\.js'/.test(setupSrc),
   "import 路径正确: matchRole from '../../constants/agentRoles.js'")
 assert(/matchRole\s*\(/.test(setupSrc), 'matchRole 在组件内被实际调用（岗位徽章）')
@@ -440,9 +440,23 @@ assert(templateSrc.includes('el-tag') && templateSrc.includes("'success'") && te
 assert(templateSrc.includes('工作中') && templateSrc.includes('空闲'),
   '岗位 tag title 状态文案：工作中 / 空闲（谁在干活一眼可见）')
 assert(/:working="g\.working"/.test(templateSrc),
-  'AvatarIcon 传 :working="g.working"（工作中的头像动起来，唯一保留的工作状态视觉）')
+  'RoleAvatar 传 :working="g.working"（工作中的头像卡片动起来，唯一保留的工作状态视觉）')
 assert(/working:\s*isWorkingAgent\(g\.sessions\)/.test(setupSrc),
   'groupedWithStatus 预计算 working: isWorkingAgent(g.sessions)（模板单点消费，口径不漂移）')
+
+// ---------- 6d-2. 首席技术官复合状态契约（2026-12-23 用户口径） ----------
+assert(/import\s*\{[^}]*ctoStatusOf[^}]*\}\s*from\s*'\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(setupSrc),
+  'AgentMatters 引入 sessionGraph.ctoStatusOf 作为首席技术官复合状态唯一判定口径')
+assert(/const ctoStatus = g\.agent === TOP_ADMIN[\s\S]{0,120}ctoStatusOf\([\s\S]{0,120}ctoChildrenOf\(g\.sessions\)/.test(setupSrc),
+  'groupedWithStatus 为首席技术官卡片预计算 ctoStatus：根会话状态 + 下发子会话状态')
+assert(/function ctoChildrenOf\(roots\)[\s\S]{0,260}typeof s\.parentID === 'string'[\s\S]{0,80}ids\.has\(s\.parentID\)/.test(setupSrc),
+  'ctoChildrenOf 按 parentID 命中首席技术官会话 id 筛出全部下发子会话')
+assert(/v-if="g\.agent === TOP_ADMIN && g\.ctoStatus"[\s\S]{0,260}ctoStatusTagType\(g\.ctoStatus\)[\s\S]{0,120}ctoStatusTitle\(g\.ctoStatus\)[\s\S]{0,80}\{\{\s*ctoStatusLabel\(g\.ctoStatus\)\s*\}\}/.test(templateSrc),
+  '模板仅对首席技术官卡片渲染复合状态标签（执行中 / 下发任务执行中 / 已完成）')
+assert(/function ctoStatusTagType\(code\)[\s\S]{0,120}executing[\s\S]{0,40}primary[\s\S]{0,160}dispatching[\s\S]{0,40}warning[\s\S]{0,120}completed[\s\S]{0,40}success/.test(setupSrc),
+  '首席技术官状态标签配色：执行中蓝 / 下发任务执行中橙 / 已完成绿')
+assert(/function ctoStatusLabel\(code\)[\s\S]{0,80}GRAPH_STATUS\[code\]\?\.label/.test(setupSrc),
+  '首席技术官状态文案复用 GRAPH_STATUS 元数据（执行中 / 下发任务执行中 / 已完成）')
 
 // ---------- 6e. 员工区块中文名优先契约（2026-12-16 用户要求全站中文名主显示） ----------
 assert(/\{\{\s*personaNameOf\(g\.agent\)\s*\|\|\s*g\.agent\s*\}\}/.test(templateSrc),
@@ -484,11 +498,11 @@ assert(/\.matter-card-wrap\.needs-confirm\s+\.matter-card/.test(styleSrc), 'CTO 
 assert(!/\.briefing-card\s*\{[^}]*overflow:\s*hidden/.test(styleSrc) && !/\.matter-card-root\s*\{[^}]*overflow:\s*hidden/.test(styleSrc), '外层容器不设 overflow:hidden（不裁卡片阴影）')
 assert(!/\.matter-grid\s*\{[^}]*max-height:\s*60vh/.test(styleSrc), '不再有 60vh 整体限高（移除 .agent-block-list 限高）')
 assert(!/\.agent-block-list/.test(styleSrc) && !/\.agent-block-tasks/.test(styleSrc), '旧区块列表样式已移除（.agent-block-list/.agent-block-tasks 防回潮）')
-const darkBlock = (() => {
-  const idx = styleSrc.indexOf('@media (prefers-color-scheme: dark)')
-  return idx === -1 ? '' : styleSrc.slice(idx)
-})()
-assert(/\.matter-card\s*\{/.test(darkBlock) && /\.matter-task-list\s*\{/.test(darkBlock), '深色模式补齐 .matter-card 与 .matter-task-list 配色')
+// 夜间主题方案 A：媒体查询已改为 html.dark 类驱动（见 src/utils/theme.js），改为断言组件含 html.dark 覆盖块并引用 --am-* 变量
+assert(!/@media \(prefers-color-scheme: dark\)/.test(styleSrc), '深色样式不再依赖系统媒体查询（方案 A 改为 html.dark 类驱动）')
+assert(/html\.dark\s+\.matter-card\s*\{[^}]*--am-/.test(styleSrc), '夜间模式补齐 html.dark .matter-card 配色并引用 --am-* 变量')
+assert(/html\.dark\s+\.matter-task-list\s*\{/.test(styleSrc), '夜间模式补齐 html.dark .matter-task-list 配色')
+assert(/html\.dark[^{]*\{[^}]*--am-/.test(styleSrc), '夜间样式 html.dark 覆盖块引用 --am-* 主题变量')
 // ---------- 6g. 任务列表 + 详细弹窗 + 待拍板链路契约（2026-12-17 改版） ----------
 assert(/function\s+isSessionRunning\(s/.test(setupSrc) && /activeSessionMap/.test(setupSrc), '执行中判定：activeSessionMap 命中 + 90 秒窗口并集（isSessionRunning）')
 assert(/function\s+cardTaskList\(g\)/.test(setupSrc) && /done\.slice\(0,\s*4\)/.test(setupSrc), '卡内任务列表：执行中全部 + 已完成最近 4 条（slice(0, 4)，2026-12-17 第二轮）')
@@ -653,9 +667,9 @@ assert(/<span v-if="projectNameOf\(s\)" class="matter-task-project"/.test(templa
   const tagRule = stylesSrc.match(/\.task-project-tag\s*\{[^}]*\}/)
   assert(tagRule && /flex-shrink:\s*0/.test(tagRule[0]), '.task-project-tag 样式存在（flex-shrink:0 防压缩）')
   const spanRule = stylesSrc.match(/\.matter-task-project\s*\{[^}]*\}/)
-  assert(spanRule && /font-size:\s*11px/.test(spanRule[0]) && /color:\s*#9ca3af/.test(spanRule[0]) &&
+  assert(spanRule && /font-size:\s*11px/.test(spanRule[0]) && /color:\s*var\(--am-text-muted\)/.test(spanRule[0]) &&
       /flex-shrink:\s*0/.test(spanRule[0]) && /max-width/.test(spanRule[0]) && /text-overflow:\s*ellipsis/.test(spanRule[0]),
-    '.matter-task-project 样式：11px / #9ca3af / flex-shrink:0 / max-width + ellipsis')
+    '.matter-task-project 样式：11px / 弱文字 var(--am-text-muted)（主题迁移后替代硬编码 #9ca3af） / flex-shrink:0 / max-width + ellipsis')
   assert(/\.detail-task \.session-header\s*\{[^}]*gap:\s*6px/.test(stylesSrc),
     '.detail-task .session-header gap 6px（项目 tag 与时间间距 6px 内）')
 }
@@ -760,8 +774,8 @@ assert(/\.all-sessions-panel\s*\{/.test(styleSrc), '面板样式 .all-sessions-p
 assert(/\.all-sessions-list\s*\{[^}]*max-height:\s*60vh/.test(styleSrc) && /\.all-sessions-list\s*\{[^}]*overflow-y:\s*auto/.test(styleSrc),
   '全量列表 .all-sessions-list max-height 约 60vh 且 overflow-y:auto 内部滚动')
 assert(/\.all-session-item\s*\{/.test(styleSrc), '列表项样式 .all-session-item 存在')
-assert(/\.all-sessions-panel\s*\{/.test(darkBlock), '深色模式补齐 .all-sessions-panel 配色')
-assert(/\.all-sessions-title\s*\{/.test(darkBlock), '深色模式补齐 .all-sessions-title 配色')
+assert(/html\.dark\s+\.all-sessions-panel\s*\{/.test(styleSrc), '夜间模式 html.dark 补齐 .all-sessions-panel 配色')
+assert(/html\.dark\s+\.all-sessions-title\s*\{/.test(styleSrc), '夜间模式 html.dark 补齐 .all-sessions-title 配色')
 
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）

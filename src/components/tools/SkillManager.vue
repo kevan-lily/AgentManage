@@ -433,4 +433,10 @@ async function confirmRemove(skill) {
   background: #f9f2f4;
   border-radius: 3px;
 }
+
+/* 夜间模式：路径代码红系浅底转半透明红底，文字转浅红（html.dark 由 src/utils/theme.js 驱动） */
+html.dark .path-code {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+}
 </style>

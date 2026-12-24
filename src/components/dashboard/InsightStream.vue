@@ -62,7 +62,7 @@
         <svg v-else class="brain-graph" :viewBox="`0 0 ${canvasWidth} 380`" preserveAspectRatio="xMidYMid meet" @click="onCanvasClick">
           <!-- 星点装饰：固定坐标按画布宽度比例横向铺展 -->
           <g class="star-field">
-            <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" fill="#09090b" :fill-opacity="s[3] * 0.6" />
+            <circle v-for="(s, si) in STARS" :key="si" :cx="s[0] * widthScale" :cy="s[1]" :r="s[2]" class="star-dot" :fill-opacity="s[3] * 0.6" />
           </g>
           <!-- 时间主轴：横向单色细线，左旧右新；刻度 HH:mm 置于轴下方（描边垫底防枝干穿字） -->
           <line class="trunk-line" :x1="trunk.x1" :y1="trunk.y" :x2="trunk.x2" :y2="trunk.y" />
@@ -85,7 +85,6 @@
             <path
               class="link-line"
               :d="l.d"
-              stroke="#09090b"
               stroke-width="0.6"
               stroke-dasharray="3 3"
               :stroke-opacity="linkOpacity(l)"
@@ -733,7 +732,7 @@ defineExpose({ loadData })
 .header-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--am-text);
 }
 .filter-tag {
   margin-left: 2px;
@@ -759,7 +758,7 @@ defineExpose({ loadData })
 }
 .visible-switch .switch-label {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 /* 关闭态恢复条：一行浅色细条，占位极小 */
 .insight-hidden-bar {
@@ -768,18 +767,18 @@ defineExpose({ loadData })
   align-items: center;
   justify-content: space-between;
   padding: 6px 14px;
-  border: 1px dashed #dcdfe6;
+  border: 1px dashed var(--am-border);
   border-radius: 4px;
-  background: #fafafa;
+  background: var(--am-bg-soft);
 }
 .insight-hidden-bar .hidden-text {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 .empty-hint {
   text-align: center;
   padding: 28px 0;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   font-size: 13px;
 }
 /* ====== 时间主轴图谱视图 ====== */
@@ -793,7 +792,7 @@ defineExpose({ loadData })
   overflow: hidden;
   background:
     radial-gradient(ellipse at 50% 42%, rgba(0, 0, 0, 0.02), transparent 62%),
-    linear-gradient(160deg, #ffffff 0%, #fafafa 55%, #f4f4f5 100%);
+    linear-gradient(160deg, var(--am-bg-card) 0%, var(--am-bg-soft) 55%, var(--am-bg-hover) 100%);
 }
 .brain-graph {
   width: 100%;
@@ -824,8 +823,8 @@ defineExpose({ loadData })
   padding: 5px 10px;
   border-radius: 999px;
   background: transparent;
-  color: #1f2937;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  color: var(--am-text);
+  border: 1px solid var(--am-border-soft);
   cursor: pointer;
   font-family: inherit;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -833,10 +832,10 @@ defineExpose({ loadData })
 /* 「更多/收起」按钮：虚线边框与数据 chips 区分（行为是切换视图而非过滤） */
 .chip.chip-toggle {
   border-style: dashed;
-  color: #6b7280;
+  color: var(--am-text-secondary);
 }
 .chip:hover {
-  border-color: rgba(0, 0, 0, 0.4);
+  border-color: var(--am-text-muted);
 }
 .chip.active {
   background: #09090b;
@@ -849,58 +848,64 @@ defineExpose({ loadData })
   padding: 6px 12px 2px;
   text-align: right;
   font-size: 11px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
 }
 /* 时间主轴：单色细线横向贯穿 */
 /* 跨天分隔：淡虚线只做「跨天了」的边界提示（mockup 同款视觉），标签描边垫底防枝干穿字 */
 .day-split line {
-  stroke: rgba(0, 0, 0, 0.12);
+  stroke: var(--am-border);
   stroke-dasharray: 4 4;
   pointer-events: none;
 }
 .day-split-label {
   font-size: 10px;
-  fill: rgba(0, 0, 0, 0.45);
+  fill: var(--am-text-secondary);
   pointer-events: none;
   paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
+  /* 垫底描边随主题反转：白天白垫底、夜间深垫底，保证细线穿字可读 */
+  stroke: var(--am-mask);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
 .trunk-line {
-  stroke: rgba(0, 0, 0, 0.3);
+  stroke: var(--am-text-muted);
   stroke-width: 1;
   pointer-events: none;
 }
 /* 时间刻度：小竖线 + HH:mm 淡字，置于主轴下方 */
 .tick line {
-  stroke: rgba(0, 0, 0, 0.2);
+  stroke: var(--am-border);
   stroke-width: 1;
   pointer-events: none;
 }
 .tick-label {
   font-size: 10px;
-  fill: rgba(0, 0, 0, 0.35);
+  fill: var(--am-text-muted);
   pointer-events: none;
   /* 描边垫底：刻度落在下侧枝干走廊内，防细线穿字（同 entry-label 处理） */
   paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
+  stroke: var(--am-mask);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
 /* 语义弧：虚线二次贝塞尔，透明度走属性绑定（常态克制） */
+/* 星点装饰：主色小点，夜间自动变亮 */
+.star-dot {
+  fill: var(--am-text);
+}
 .semantic-link .link-line {
+  stroke: var(--am-text);
   transition: stroke-opacity 0.18s ease;
 }
 /* 语义弧悬浮签：悬停端点节点时浮现；深描边垫底保证穿过发丝线可读 */
 .link-tag {
   font-size: 11px;
-  fill: #1f2937;
+  fill: var(--am-text);
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.18s ease;
   paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
+  stroke: var(--am-mask);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -908,16 +913,16 @@ defineExpose({ loadData })
   opacity: 1;
 }
 /* 悬停词面边：细实线浮现（仅 hover 节点期间存在；亮度对齐语义弧悬停档 0.7） */
-/* hover 词面边：细实线浮现（仅 hover 节点期间存在，黑色克制处理） */
+/* hover 词面边：细实线浮现（仅 hover 节点期间存在，黑白范式主色，夜间自动反转） */
 .hover-lexical {
-  stroke: #09090b;
+  stroke: var(--am-text);
   stroke-width: 0.6;
   stroke-opacity: 0.7;
   pointer-events: none;
 }
 /* 悬停聚焦：无关节点深度渐隐至 0.06（保留一丝存在感），目标与关联保持清晰，聚光灯式对比 */
 .entry-dot {
-  fill: #1f2937;
+  fill: var(--am-text);
 }
 .entry-node {
   cursor: pointer;
@@ -927,14 +932,15 @@ defineExpose({ loadData })
 }
 /* 键盘聚焦：去掉浏览器默认矩形框，用圆点外环表达（Tab 可达 + 方向键前移后移由浏览器自带） */
 .entry-node:focus-visible .entry-dot {
-  stroke: #09090b;
+  stroke: var(--am-text);
   stroke-width: 1.2px;
   paint-order: stroke;
 }
 /* 固定预览的节点：圆点实心加重 + 细环，提示预览已钉住 */
 .entry-node.pinned .entry-dot {
-  fill: #09090b;
-  stroke: #09090b;
+  /* 钉住强调走主色，夜间自动反转 */
+  fill: var(--am-text);
+  stroke: var(--am-text);
   stroke-width: 1.2px;
   paint-order: stroke;
 }
@@ -964,7 +970,7 @@ defineExpose({ loadData })
    细线低对比，只做「焦点在这」的呼吸感，不抢内容 */
 .node-ripple {
   fill: none;
-  stroke: rgba(0, 0, 0, 0.45);
+  stroke: var(--am-text-secondary);
   stroke-width: 0.8;
   opacity: 0;
   pointer-events: none;
@@ -1007,7 +1013,7 @@ defineExpose({ loadData })
 }
 /* 枝干：发丝级细线，亮度随层级递减（stroke-opacity 按 tier 内联绑定） */
 .branch-line {
-  stroke: #1f2937;
+  stroke: var(--am-text);
   stroke-width: 0.7;
   pointer-events: none;
   transition: stroke-opacity 0.18s ease;
@@ -1015,32 +1021,32 @@ defineExpose({ loadData })
 /* 条目标题：贴近枝干末端，默认低对比，悬停提亮；深描边垫底保证细线穿过可读 */
 .entry-label {
   font-size: 11px;
-  fill: #1f2937;
+  fill: var(--am-text);
   pointer-events: none;
   opacity: 0.5;
   transition: opacity 0.18s ease;
   paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
+  stroke: var(--am-mask);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
 .entry-node:hover .entry-label {
   opacity: 1;
-  fill: #09090b;
+  fill: var(--am-text);
 }
 /* 标签叶：枝干末端外延的小圆点 + 短文本，默认淡一级 */
 .leaf-dot {
-  fill: rgba(0, 0, 0, 0.45);
+  fill: var(--am-text-secondary);
   pointer-events: none;
 }
 .leaf-text {
   font-size: 10px;
-  fill: #6b7280;
+  fill: var(--am-text-secondary);
   pointer-events: none;
   opacity: 0.55;
   transition: opacity 0.18s ease;
   paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.9);
+  stroke: var(--am-mask);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -1054,7 +1060,7 @@ defineExpose({ loadData })
 }
 .leaf-click:hover .leaf-text {
   opacity: 1;
-  fill: #09090b;
+  fill: var(--am-text);
 }
 /* 预览卡：绝对定位浮层。常驻 DOM，靠 show 类淡入（不重建不重播动画）；
    切换节点时 left/top/transform 连续过渡，卡片平滑滑到新位置 */
@@ -1062,10 +1068,10 @@ defineExpose({ loadData })
   position: absolute;
   max-width: 260px;
   padding: 9px 11px;
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  background: var(--am-bg-elevated);
+  border: 1px solid var(--am-border-soft);
   border-radius: 8px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 14px var(--am-shadow);
   pointer-events: none;
   opacity: 0;
   z-index: 5;
@@ -1084,7 +1090,7 @@ defineExpose({ loadData })
 }
 /* 固定态：描边加深 + 阴影抬高，与悬停态一眼区分 */
 .preview-card.pinned {
-  border-color: rgba(0, 0, 0, 0.35);
+  border-color: var(--am-text-muted);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
 /* 内容随节点切换淡入（卡片外壳不动，只有内容换） */
@@ -1116,7 +1122,7 @@ defineExpose({ loadData })
   min-width: 0;
   font-size: 12px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1124,7 +1130,7 @@ defineExpose({ loadData })
 .preview-meta {
   margin-top: 3px;
   font-size: 10px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1133,7 +1139,7 @@ defineExpose({ loadData })
   margin-top: 5px;
   font-size: 11px;
   line-height: 1.5;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1150,15 +1156,15 @@ defineExpose({ loadData })
   line-height: 1;
   padding: 5px 9px;
   border-radius: 6px;
-  border: 1px solid rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--am-border);
   background: transparent;
-  color: #1f2937;
+  color: var(--am-text);
   cursor: pointer;
   font-family: inherit;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .preview-btn:hover {
-  border-color: rgba(0, 0, 0, 0.45);
+  border-color: var(--am-text-muted);
 }
 .preview-btn.primary {
   background: #09090b;
@@ -1198,7 +1204,7 @@ defineExpose({ loadData })
   padding: 2px;
 }
 .entry-item {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 8px;
   padding: 10px 12px;
   cursor: pointer;
@@ -1217,7 +1223,7 @@ defineExpose({ loadData })
 .entry-title {
   font-size: 13px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--am-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1230,11 +1236,11 @@ defineExpose({ loadData })
 }
 .entry-source {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 .entry-time {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   font-family: 'SF Mono', monospace;
 }
 .entry-delete {
@@ -1261,7 +1267,7 @@ defineExpose({ loadData })
 .entry-body {
   margin-top: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--am-text-muted);
   line-height: 1.6;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -1271,7 +1277,7 @@ defineExpose({ loadData })
 .entry-expand-hint {
   margin-top: 4px;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 .view-meta {
   display: flex;
@@ -1282,11 +1288,11 @@ defineExpose({ loadData })
 }
 .view-time {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 .view-body {
   font-size: 13px;
-  color: #334155;
+  color: var(--am-text-secondary);
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;

@@ -60,6 +60,8 @@ export interface TaskCard {
   directory?: string
   /** 小任务执行标记（2026-12-17）：true 按快优先流程执行；normalizeCard 展开保真透传，消费侧严格 === true 判读 */
   quickTrack?: boolean
+  /** 自动交付标记（2026-12-23 方案 B）：true 时任务单输出自动交付行，验收通过后自动提交/打 tag/推送 */
+  autoDeliver?: boolean
   /** 该卡已发起的 OpenCode 会话（可选：normalizeCard 对旧文件缺键归一为 []） */
   sessions?: TaskCardSession[]
   /** 该卡上传的附件元数据（可选：normalizeCard 对旧文件缺键归一为 []） */
@@ -288,6 +290,8 @@ export async function saveTaskCard(
     directory?: string
     /** 小任务执行标记（2026-12-17）：可选布尔，显式传入才覆盖（前端不传时保留卡上既有标记） */
     quickTrack?: boolean
+    /** 自动交付标记（2026-12-23 方案 B）：可选布尔，显式传入才覆盖（前端不传时保留卡上既有标记） */
+    autoDeliver?: boolean
     /** 已发起会话列表；可选——显式传入才覆盖（前端不传时不清掉已记录的会话） */
     sessions?: TaskCardSession[]
     /** 附件元数据列表；可选——显式传入才覆盖（不传时保留卡上既有附件，不被保存动作清空） */
@@ -321,6 +325,8 @@ export async function saveTaskCard(
     if (input.attachments !== undefined) target.attachments = normalizeAttachments(input.attachments)
     // quickTrack 同一覆盖语义（2026-12-17 小任务）：仅显式传入时覆盖，不传保留卡上既有标记
     if (input.quickTrack !== undefined) target.quickTrack = input.quickTrack === true
+    // autoDeliver 同 quickTrack 覆盖语义（2026-12-23 方案 B）：仅显式传入时覆盖，按 === true 归一
+    if (input.autoDeliver !== undefined) target.autoDeliver = input.autoDeliver === true
     target.updatedAt = now
     await writeCards(path, cards)
     return target
@@ -339,6 +345,8 @@ export async function saveTaskCard(
     attachments: input.attachments === undefined ? [] : normalizeAttachments(input.attachments),
     // 小任务标记缺省 false（合法键非 undefined，消费侧严格 === true 判读）
     quickTrack: input.quickTrack === true,
+    // 自动交付标记缺省 false（2026-12-23 方案 B）：合法键非 undefined，消费侧严格 === true 判读
+    autoDeliver: input.autoDeliver === true,
     createdAt: now,
     updatedAt: now,
   }

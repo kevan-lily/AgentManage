@@ -131,6 +131,10 @@ export function buildTaskMd(card) {
   if (card.quickTrack === true) {
     lines.push('- 执行方式：小任务快优先（inline 顺序执行 + 一次终审，跳过 spec/plan 文档与子代理逐任务派发）')
   }
+  // 自动交付行（2026-12-23 方案 B）：勾选 autoDeliver 的卡明示自动交付；未勾选/旧卡不输出（任务单结构不变）
+  if (card.autoDeliver === true) {
+    lines.push('- 自动交付：开（改完并测试验证通过后，由 git_admin 自动提交、打 tag 并推送）')
+  }
   lines.push('')
   lines.push('## 任务描述')
   lines.push('')
@@ -185,7 +189,7 @@ export function relativeTime(ms) {
 <script setup>
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import AvatarIcon from './AvatarIcon.vue'
+import RoleAvatar from './RoleAvatar.vue'
 
 // props：card 任务卡数据；agentDescMap 为 agent 名 → description 映射（容器侧注入，岗位识别用）。
 // 第三轮返工后本组件只做摘要展示 + drop 入队：编辑（标题/描述/附件/会话）在 TaskBoard 的编辑抽屉
@@ -246,13 +250,13 @@ function onDrop(e) {
     @drop.prevent="onDrop"
   >
     <!-- 队长特写头像（岗位配色）+ 标题 + 队长岗位徽章 -->
-    <AvatarIcon :role-key="leaderRole?.key || ''" :agent-name="card.leader" :size="24" />
+    <RoleAvatar :role-key="leaderRole?.key || ''" :agent-name="card.leader" :size="24" />
     <span class="summary-title">{{ card.title || '未命名任务' }}</span>
     <el-tag v-if="leaderRole" size="small" effect="plain">{{ leaderRole.name }}</el-tag>
 
     <!-- 队员重叠小头像组（排除队长）：阵容一眼可见不占宽 -->
     <div v-if="crewMembers.length" class="summary-crew">
-      <AvatarIcon
+      <RoleAvatar
         v-for="m in crewMembers"
         :key="m"
         class="summary-crew-avatar"
@@ -319,11 +323,6 @@ function onDrop(e) {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-}
-
-.summary-crew-avatar {
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--el-bg-color);
 }
 
 .summary-crew-avatar + .summary-crew-avatar {

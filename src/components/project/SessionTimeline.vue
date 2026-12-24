@@ -35,6 +35,13 @@
                   <el-icon><Clock /></el-icon>
                   {{ formatTime(session.time?.updated ?? session.time?.created) }}
                 </div>
+                <!-- 删除会话任务：悬停卡片显形小垃圾桶，点击二次确认（默认取消） -->
+                <SessionDeleteButton
+                  :session-id="session.id"
+                  :session-title="session.title || ''"
+                  :running="isSessionRunning(session)"
+                  @deleted="onSessionDeleted"
+                />
               </div>
 
               <div class="session-footer">
@@ -68,7 +75,9 @@
 import { ref, watch } from 'vue'
 import { Refresh, Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
+import { useUsageStore } from '../../stores/usage.js'
 import SessionMessagesDialog from './SessionMessagesDialog.vue'
+import SessionDeleteButton from '../session/SessionDeleteButton.vue'
 
 const props = defineProps({
   // 项目目录绝对路径（会话按 directory 过滤）
@@ -79,6 +88,7 @@ const props = defineProps({
 })
 
 const store = useOpenCodeStore()
+const usageStore = useUsageStore()
 const loading = ref(false)
 const sessions = ref([])
 
@@ -162,6 +172,24 @@ function openSession(session) {
   dialogVisible.value = true
 }
 
+// 执行中判定（仅用于删除确认文案提示）：session.active 实时映射命中 running
+function isSessionRunning(session) {
+  return usageStore.activeSessionMap?.[session.id]?.type === 'running'
+}
+
+// 会话任务删除成功回调（SessionDeleteButton 调完 remove RPC 后触发）：
+// 本地时间线即时剔除该会话，同会话详情对话框开着则一并关闭，
+// 后台刷新运行中映射与用量统计（内部吞异常，不阻塞列表变化）
+function onSessionDeleted(id) {
+  sessions.value = sessions.value.filter((s) => s.id !== id)
+  if (activeSession.value?.id === id) {
+    dialogVisible.value = false
+    activeSession.value = null
+  }
+  usageStore.loadActiveSessions()
+  usageStore.loadUsage()
+}
+
 // 目录变化时重新加载
 watch(
   () => props.directory,
@@ -176,10 +204,10 @@ defineExpose({ refresh })
 
 <style scoped>
 .session-timeline {
-  background: #fff;
+  background: var(--am-bg-card); /* 白天 #fff，夜间随主题切换 */
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
 }
 
 .timeline-header {
@@ -251,7 +279,7 @@ defineExpose({ refresh })
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: white;
+  background: var(--am-bg-card); /* 白天 white，夜间随主题变深 */
   border: 3px solid #d1d5db;
   display: flex;
   align-items: center;
@@ -278,10 +306,10 @@ defineExpose({ refresh })
 
 .session-card {
   flex: 1;
-  background: white;
+  background: var(--am-bg-card);
   border-radius: 12px;
   padding: 16px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   transition: all 0.2s;
   cursor: pointer; /* 点击查看对话上下文 */
 }
@@ -290,6 +318,10 @@ defineExpose({ refresh })
   border-color: #3b82f6;
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
   transform: translateX(4px);
+}
+/* 会话任务删除按钮：悬停任务卡时显形（默认隐藏规则在 SessionDeleteButton 内） */
+.session-card:hover :deep(.session-delete-btn) {
+  opacity: 1;
 }
 
 .session-header {
@@ -339,34 +371,40 @@ defineExpose({ refresh })
   font-family: 'SF Mono', Monaco, monospace;
 }
 
-/* 深色模式 */
-@media (prefers-color-scheme: dark) {
-  .session-timeline {
-    background: #1f2937;
-    border-color: #374151;
-  }
+/* 夜间模式：主题统一由 html.dark 类驱动（见 src/utils/theme.js），样式引用 --am-* 语义变量；
+   大面积底色与边框已在上文变量化，夜间随变量自动切换，此处只补未变量化的差异项 */
+html.dark .timeline-header {
+  background: var(--am-bg-soft);
+  border-bottom-color: var(--am-border-soft);
+}
 
-  .timeline-header {
-    background: #111827;
-    border-color: #374151;
-  }
+html.dark .timeline-title {
+  color: var(--am-text);
+}
 
-  .timeline-title {
-    color: #f9fafb;
-  }
+html.dark .session-title {
+  color: var(--am-text-secondary);
+}
 
-  .session-card {
-    background: #111827;
-    border-color: #374151;
-  }
+html.dark .connector-dot {
+  border-color: var(--am-border);
+}
 
-  .session-title {
-    color: #e5e7eb;
-  }
+html.dark .connector-line-top,
+html.dark .connector-line-bottom {
+  background: var(--am-border);
+}
 
-  .connector-dot {
-    background: #1f2937;
-  }
+html.dark .timeline-content::-webkit-scrollbar-track {
+  background: var(--am-bg-soft);
+}
+
+html.dark .timeline-content::-webkit-scrollbar-thumb {
+  background: var(--am-border);
+}
+
+html.dark .timeline-content::-webkit-scrollbar-thumb:hover {
+  background: var(--am-text-muted);
 }
 
 /* 滚动条美化 */
@@ -388,4 +426,14 @@ defineExpose({ refresh })
   background: #9ca3af;
 }
 
+/* 首条会话高亮：蓝系浅底渐变转半透明蓝渐变，边框转半透明蓝（圆点内芯 #3b82f6 饱和色保留） */
+html.dark .session-item.first .session-card {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.16) 0%, rgba(59, 130, 246, 0.08) 100%);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+html.dark .session-item.first .connector-dot {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.35);
+}
 </style>

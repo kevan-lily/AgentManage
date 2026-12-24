@@ -5,8 +5,11 @@
 // 横向时间站点（方案 K）口径见 docs/superpowers/specs/2026-12-22-session-graph-time-stations-design.md。
 
 // 四种状态元数据：徽章文案与色调标识（供组件与断言共用）
+// 2026-12-23 新增首席技术官复合状态：executing（根会话执行中）/ dispatching（根会话已完成、下发子任务仍在处理）
 export const GRAPH_STATUS = {
   running: { label: '运行中', tone: 'running' },
+  executing: { label: '执行中', tone: 'running' },
+  dispatching: { label: '下发任务执行中', tone: 'dispatching' },
   completed: { label: '已完成', tone: 'completed' },
   failed: { label: '失败', tone: 'failed' },
   waiting: { label: '等待中', tone: 'waiting' }
@@ -26,10 +29,14 @@ export const AGENT_ROLE_MAP = {
 // 岗位 key → 中文岗位名（岗位特色动效与标签共用）
 export const ROLE_LABELS = {
   cto: '首席技术官',
+  pm: '项目经理',
   frontend: '前端工程师',
   backend: '后端工程师',
   tester: '测试工程师',
   dba: 'DBA',
+  security: '安全审计',
+  docs: '文档工程师',
+  ops: '运维工程师',
   git_admin: 'Git 管理员',
   architect: '架构师',
   generic: '通用代理'
@@ -77,6 +84,30 @@ export function roleLabelOfAgent(agentId) {
 export function roleColorOfAgent(agentId) {
   const key = roleKeyOfAgent(agentId)
   return ROLE_COLORS[key] || ROLE_COLORS.generic
+}
+
+/**
+ * 首席技术官复合状态（2026-12-23 用户口径）：
+ * - 当前 agent（根会话）正在执行 → executing（执行中）；
+ * - 当前 agent 已完成，但下发子任务仍在处理（运行中或等待中）→ dispatching（下发任务执行中）；
+ * - 当前 agent 与全部子任务都完成 → completed（已完成）；
+ * - 根会话失败 / 等待，或子任务全部结束但存在失败 → 保留 failed / waiting，不标已完成。
+ * @param {string|string[]} rootStatuses 根会话状态（单个或数组，数组用于首页聚合多条首席技术官会话）
+ * @param {string[]} [childStatuses] 子任务状态数组
+ * @returns {'executing'|'dispatching'|'completed'|'failed'|'waiting'}
+ */
+export function ctoStatusOf(rootStatuses, childStatuses) {
+  const roots = (Array.isArray(rootStatuses) ? rootStatuses : [rootStatuses]).filter((s) => typeof s === 'string' && s)
+  const children = (Array.isArray(childStatuses) ? childStatuses : []).filter((s) => typeof s === 'string' && s)
+  if (roots.includes('running') || roots.includes('executing')) return 'executing'
+  if (roots.length === 0) return 'waiting'
+  if (roots.includes('waiting')) return 'waiting'
+  if (roots.includes('failed')) return 'failed'
+  // 到这里当前 agent 全部已完成：再核对子任务是否全部完成
+  if (children.length === 0 || children.every((s) => s === 'completed')) return 'completed'
+  if (children.some((s) => s === 'running' || s === 'executing' || s === 'waiting')) return 'dispatching'
+  // 子任务均结束但存在失败：不标已完成
+  return 'failed'
 }
 
 /**
@@ -218,6 +249,10 @@ export function buildSessionGraph(input = {}) {
   for (const n of childNodes) {
     if (stats[n.status] !== undefined) stats[n.status] += 1
   }
+  // 首席技术官根节点复合状态（2026-12-23）：root.status 保留会话自身状态，ctoStatus 供节点展示
+  if (rootNode && rootNode.roleKey === 'cto') {
+    rootNode.ctoStatus = ctoStatusOf(rootNode.status, childNodes.map((n) => n.status))
+  }
   return { root: rootNode, children: childNodes, stats }
 }
 
@@ -298,6 +333,9 @@ function collectRoleTasks(sessions, activeMap, target, current, start) {
       if (created < start && !updatedInRange && !running) continue
     }
     const status = sessionStatusOf(s, activeMap)
+    // 项目目录：location.directory 可能缺失或非字符串，统一归一为空串
+    const loc = s.location && typeof s.location === 'object' ? s.location : null
+    const directory = loc && typeof loc.directory === 'string' ? loc.directory : ''
     tasks.push({
       id: s.id,
       title: typeof s.title === 'string' && s.title.trim() ? s.title : '未命名任务',
@@ -308,7 +346,8 @@ function collectRoleTasks(sessions, activeMap, target, current, start) {
       created,
       updated,
       activityAt: updated !== null ? updated : created,
-      durationMs: durationOf(s, current, status)
+      durationMs: durationOf(s, current, status),
+      directory
     })
   }
   tasks.sort((a, b) => {
@@ -316,6 +355,64 @@ function collectRoleTasks(sessions, activeMap, target, current, start) {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
   return tasks
+}
+
+/**
+ * 项目目录末段名（与首页员工事项目录名口径一致）：
+ * 反斜杠统一为正斜杠，去掉末尾多余斜杠后取最后一段非空目录；非字符串/空串/根目录返回空串。
+ * @param {string} dir 会话 location.directory
+ * @returns {string}
+ */
+export function projectNameOfDirectory(dir) {
+  if (typeof dir !== 'string') return ''
+  const normalized = dir.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!normalized) return ''
+  const parts = normalized.split('/').filter((p) => p && p !== '.' && p !== '..')
+  return parts.length > 0 ? parts[parts.length - 1] : ''
+}
+
+// 子会话候选比较：运行中优先 → 活动时间倒序 → id 升序（返回 true 表示 a 优于 b）
+function isBetterTaskChild(a, b) {
+  if (a.running !== b.running) return a.running
+  if (a.at !== b.at) return a.at > b.at
+  return a.id < b.id
+}
+
+/**
+ * 任务活跃子会话岗位映射（2026-12-23 用户要求：任务卡头像展示该任务活跃子会话的岗位）：
+ * 按 parentID 把会话归组到父任务，组内子会话排序：运行中优先；
+ * 其次 updated 优先、回退 created 倒序；同值按 id 升序。取排序第一的子会话岗位。
+ * 无子会话的任务不出现在映射中（调用方回退任务自身岗位）。
+ * 映射使用 null 原型对象，避免父任务 id 命中原型链键造成污染。
+ * @param {Array} sessions 会话数组（session.list 全量返回）
+ * @param {object} activeMap session.active() 运行中映射
+ * @returns {Object<string, {roleKey: string, agent: string, sessionID: string}>}
+ */
+export function buildTaskActiveRoleMap(sessions, activeMap) {
+  const list = Array.isArray(sessions) ? sessions : []
+  const best = new Map()
+  for (const s of list) {
+    if (!s || typeof s !== 'object') continue
+    const id = typeof s.id === 'string' ? s.id : ''
+    const parentID = typeof s.parentID === 'string' ? s.parentID : ''
+    if (!id || !parentID || parentID === id) continue
+    const t = s.time && typeof s.time === 'object' ? s.time : {}
+    const at = isFiniteNumber(t.updated) ? t.updated : (isFiniteNumber(t.created) ? t.created : 0)
+    const candidate = {
+      id,
+      running: sessionStatusOf(s, activeMap) === 'running',
+      at,
+      roleKey: roleKeyOfAgent(s.agent),
+      agent: typeof s.agent === 'string' ? s.agent : ''
+    }
+    const prev = best.get(parentID)
+    if (!prev || isBetterTaskChild(candidate, prev)) best.set(parentID, candidate)
+  }
+  const map = Object.create(null)
+  for (const [parentID, c] of best) {
+    map[parentID] = { roleKey: c.roleKey, agent: c.agent, sessionID: c.id }
+  }
+  return map
 }
 
 /**
@@ -627,9 +724,13 @@ export function taskResultText(node) {
 // 最后一次会话角色文案：assistant → 助手，user → 用户，其它兜底「会话」
 const LAST_MESSAGE_ROLE_LABELS = { assistant: '助手', user: '用户' }
 
-// 单条原始消息的正文文本：仅拼接 text 段（跳过 reasoning 思考与 tool 工具段），无正文返回空串
+// 单条原始消息的正文文本：新接口直接给 text 字段，旧形态拼接 content[] 里的 text 段
+// （跳过 reasoning 思考与 tool 工具段）；无正文返回空串
 function messageTextOf(message) {
-  const content = Array.isArray(message?.content) ? message.content : []
+  if (!message || typeof message !== 'object') return ''
+  const flat = typeof message.text === 'string' ? message.text.trim() : ''
+  if (flat) return flat
+  const content = Array.isArray(message.content) ? message.content : []
   const parts = []
   for (const seg of content) {
     if (seg && seg.type === 'text' && typeof seg.text === 'string' && seg.text.trim()) {
@@ -637,6 +738,51 @@ function messageTextOf(message) {
     }
   }
   return parts.join('\n').trim()
+}
+
+/**
+ * 任务单「任务描述」段提取：从 Markdown 正文里找任务描述标题，取到下一个 Markdown 标题（或文末）之间。
+ * 标题匹配对 # 层级与前后空白宽容（任务单为「## 任务描述」）；无该段或段内为空返回空串。
+ * @param {string} text 消息正文（任务单 Markdown）
+ * @returns {string}
+ */
+export function taskSheetDescriptionOf(text) {
+  if (typeof text !== 'string' || !text.trim()) return ''
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  let start = -1
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^\s{0,3}#{1,6}\s*任务描述\s*$/.test(lines[i])) {
+      start = i + 1
+      break
+    }
+  }
+  if (start === -1) return ''
+  const body = []
+  for (let i = start; i < lines.length; i += 1) {
+    if (/^\s{0,3}#{1,6}\s+\S/.test(lines[i])) break
+    body.push(lines[i])
+  }
+  return body.join('\n').trim()
+}
+
+/**
+ * 当前会话（页面级任务）的任务说明（2026-12-23 用户确认口径）：
+ * 取根会话首条用户消息（任务卡发起会话时发出的任务单 Markdown），优先取「任务描述」段；
+ * 没有该段（普通会话直接提问等）回退整条正文；无用户消息或正文为空返回空串。
+ * @param {Array} rows message.list 返回的原始消息数组（order=asc，取首条带正文的 user 消息）
+ * @returns {string}
+ */
+export function taskBriefOfRows(rows) {
+  const list = Array.isArray(rows) ? rows : []
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue
+    const kind = typeof m.type === 'string' ? m.type : (typeof m.role === 'string' ? m.role : '')
+    if (kind !== 'user') continue
+    const text = messageTextOf(m)
+    if (!text) continue
+    return taskSheetDescriptionOf(text) || text
+  }
+  return ''
 }
 
 /**

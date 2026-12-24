@@ -120,16 +120,16 @@ const statusTag = computed(() => {
   padding: 28px 0;
   text-align: center;
   font-size: 13px;
-  color: #909399;
-  background: #f9fafb;
+  color: var(--am-text-muted);
+  background: var(--am-bg-soft);
   border-radius: 8px;
 }
 .diff-lines {
   max-height: 60vh;
   overflow: auto;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--am-bg-card);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 20px;
@@ -152,11 +152,31 @@ const statusTag = computed(() => {
   color: #1d4ed8;
 }
 .diff-line.line-meta {
-  color: #909399;
-  background: #fafafa;
+  color: var(--am-text-muted);
+  background: var(--am-bg-soft);
 }
 .diff-truncated {
   font-size: 12px;
   color: #b45309;
+}
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：diff 行浅底转半透明暗色，白天原值不变 ===== */
+html.dark .diff-line {
+  color: var(--am-text);
+}
+html.dark .diff-line.line-add {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+html.dark .diff-line.line-del {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+html.dark .diff-line.line-hunk {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+html.dark .diff-truncated {
+  color: #fcd34d;
 }
 </style>

@@ -191,7 +191,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   padding: 10px;
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   border-radius: 8px;
 }
 
@@ -203,7 +203,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   font-size: 18px;
-  background: #e5e7eb;
+  background: var(--am-border);
 }
 
 .status-icon.success {
@@ -240,14 +240,14 @@ onUnmounted(() => {
 
 .status-label {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   margin-bottom: 2px;
 }
 
 .status-value {
   font-size: 13px;
   font-weight: 600;
-  color: #374151;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -267,18 +267,18 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   padding: 8px 12px;
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   border-radius: 6px;
   margin-bottom: 12px;
   font-size: 12px;
 }
 
 .host-label {
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 
 .host-value {
-  color: #374151;
+  color: var(--am-text-secondary);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -291,14 +291,14 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   padding: 8px 12px;
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   border-radius: 6px;
   margin-bottom: 12px;
   font-size: 12px;
 }
 
 .latency-label {
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 
 .latency-value {
@@ -322,10 +322,40 @@ onUnmounted(() => {
   display: flex;
   gap: 8px;
   padding-top: 12px;
-  border-top: 1px solid #f3f4f6;
+  border-top: 1px solid var(--am-border-soft);
 }
 
 .quick-actions .el-button {
   flex: 1;
+}
+
+/* 夜间模式：状态图标彩色浅底转半透明同色底（html.dark 由 src/utils/theme.js 驱动），
+   图标饱和色（#10b981/#ef4444/#f59e0b）昼夜一致保留 */
+html.dark .status-icon.success {
+  background: rgba(34, 197, 94, 0.16);
+}
+
+html.dark .status-icon.error {
+  background: rgba(239, 68, 68, 0.16);
+}
+
+html.dark .status-icon.warning {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+html.dark .status-icon.model {
+  background: rgba(59, 130, 246, 0.16);
+}
+
+html.dark .status-icon.session {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+html.dark .status-icon.token {
+  background: rgba(139, 92, 246, 0.16);
+}
+
+html.dark .header-title {
+  color: var(--am-text);
 }
 </style>

@@ -170,4 +170,35 @@ async function openPreview(doc) {
   color: #dc2626;
   padding: 8px 0;
 }
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底与深色文字，白天原值不变；
+   doc-preview pre 深底代码块（#1f2430 底 #e6e6e6 字）保留不动 ===== */
+html.dark .session-docs-bar {
+  border-bottom-color: var(--am-border-soft);
+}
+html.dark .docs-title {
+  color: var(--am-text-secondary);
+}
+html.dark .doc-preview {
+  color: var(--am-text);
+}
+html.dark .doc-preview :deep(h1),
+html.dark .doc-preview :deep(h2),
+html.dark .doc-preview :deep(h3),
+html.dark .doc-preview :deep(h4) {
+  color: var(--am-text);
+}
+html.dark .doc-preview :deep(code) {
+  background: var(--am-bg-hover);
+}
+html.dark .doc-preview :deep(th),
+html.dark .doc-preview :deep(td) {
+  border-color: var(--am-border-soft);
+}
+html.dark .doc-preview :deep(th) {
+  background: var(--am-bg-hover);
+}
+html.dark .doc-preview-error {
+  color: #fca5a5;
+}
 </style>

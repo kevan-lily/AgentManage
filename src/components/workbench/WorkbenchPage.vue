@@ -1,7 +1,8 @@
 <!--
   WorkbenchPage：工作台页（Task 9 布局 + Task 10 任务栏落地；2026-12-16 三轮返工恢复整页滚动）
-  - 三区布局：顶部 BriefingCard 每日简报通栏；下方左右两栏——左 AgentEditor 工位卡片墙（可拖出）、
-    右 TaskBoard 组队任务栏（摘要卡单列列表 + 编辑抽屉；拖 agent 落摘要卡入队）
+  - 四区布局（2026-12-23 改版）：顶部 BriefingCard 紧凑员工简报通栏 → 会话关系图（嵌入 SessionGraphPage）→
+    下方左右两栏——左 AgentEditor 工位卡片墙（可拖出）、右 TaskBoard 组队任务栏（摘要卡单列列表 + 编辑抽屉）
+  - 会话关系图嵌入工作台：默认展示当前/最近的首席技术官任务，任务切换只改 /workbench 的 sessionId 查询参数
   - 左栏直接复用 AgentEditor 整组件（自带数据加载与编辑抽屉，零 props；与 App.vue「Agent 配置」菜单各挂独立实例，互不干扰）
   - 右栏 TaskBoard 传工位 agent 清单（mergeAgentView 合并文件事实与运行时视图），供任务单岗位识别与队员头像配色
   - 布局样式照抄 Dashboard 既有模式：容器 flex column + grid 分栏，断点沿用项目统一 1100px；
@@ -9,8 +10,10 @@
 -->
 <script setup>
 import { computed, onMounted } from 'vue'
-// 每日简报卡（Task 5）：自带数据加载与 30 秒内建刷新，页面级无需额外逻辑
+// 每日简报卡（Task 5）：自带数据加载与 30 秒内建刷新，页面级无需额外逻辑；2026-12-23 改为紧凑条
 import BriefingCard from './BriefingCard.vue'
+// 会话关系图（2026-12-23 集成工作台）：embedded 模式隐藏返回按钮，默认展示员工简报下方
+import SessionGraphPage from '../session/SessionGraphPage.vue'
 // Agent 工位卡片墙（Task 7/8）：整组件复用（自带加载与抽屉）；mergeAgentView 供右栏合并同一份 agent 清单
 import AgentEditor, { mergeAgentView } from '../config/AgentEditor.vue'
 // 组队任务栏（Task 10）：接收左侧拖入的 agent 卡片，任务卡增删改查走 taskboard RPC
@@ -36,9 +39,14 @@ onMounted(async () => {
 
 <template>
   <div class="workbench-page">
-    <!-- 顶部：每日简报通栏（容器复用 Dashboard briefing-row 的网格独占模式，单卡自然占满） -->
+    <!-- 顶部：紧凑员工简报通栏（容器复用 Dashboard briefing-row 的网格独占模式，单卡自然占满） -->
     <div class="briefing-row">
       <BriefingCard />
+    </div>
+
+    <!-- 会话关系图（2026-12-23 集成工作台）：放在员工简报下面，嵌入模式隐藏返回按钮 -->
+    <div class="graph-row">
+      <SessionGraphPage embedded />
     </div>
 
     <!-- 下方：左工位卡片墙（4 份宽）+ 右组队任务栏（5 份宽），两列随内容自然生长 -->
@@ -80,6 +88,12 @@ onMounted(async () => {
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
   gap: 16px;
   align-items: start;
+}
+
+/* 会话关系图区：单列通栏，允许内部画布横向滚动 */
+.graph-row {
+  width: 100%;
+  min-width: 0;
 }
 
 /* 下方分栏：左卡片墙 4 份、右任务栏 5 份（左窄右宽：大卡 240px 起步在 4fr 下仍可排两列，

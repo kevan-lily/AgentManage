@@ -260,9 +260,11 @@ import { useOpenCodeStore } from '../../stores/opencode.js'
 import { useUsageStore } from '../../stores/usage.js'
 import { matchRole } from '../../constants/agentRoles.js'
 import { FALLBACK_PERSONA_NAMES } from '../../utils/agentfile.js'
+import { GRAPH_STATUS, ctoStatusOf, sessionStatusOf } from '../../utils/sessionGraph.js'
 import { getOpencodeClient } from '../../api/client.js'
-import AvatarIcon from '../workbench/AvatarIcon.vue'
+import RoleAvatar from '../workbench/RoleAvatar.vue'
 import SessionConversationDrawer from '../workbench/SessionConversationDrawer.vue'
+import SessionDeleteButton from '../session/SessionDeleteButton.vue'
 
 // props 无必填：directory 为空（默认）= 全局视角（全队会话）；传入则只看该项目
 const props = defineProps({
@@ -338,7 +340,14 @@ const groupedWithStatus = computed(() =>
   grouped.value.map((g) => {
     const contextTokens = contextTokensOf(g.sessions, (s) => isSessionRunning(s))
     const contextLevel = contextTokens >= CONTEXT_DANGER_TOKENS ? 2 : contextTokens >= CONTEXT_WARN_TOKENS ? 1 : 0
-    return { ...g, working: isWorkingAgent(g.sessions), contextTokens, contextLevel }
+    // 首席技术官复合状态（2026-12-23）：当前会话执行中 → 执行中；已完成但子任务处理中 → 下发任务执行中；两边都完成 → 已完成
+    const ctoStatus = g.agent === TOP_ADMIN
+      ? ctoStatusOf(
+        g.sessions.map((s) => sessionStatusForCto(s)),
+        ctoChildrenOf(g.sessions).map((s) => sessionStatusForCto(s))
+      )
+      : ''
+    return { ...g, working: isWorkingAgent(g.sessions), contextTokens, contextLevel, ctoStatus }
   })
 )
 
@@ -362,6 +371,42 @@ function isSessionRunning(s, now = tickNow.value) {
   if (s.outcome) return false
   const u = s?.time?.updated
   return typeof u === 'number' && Number.isFinite(u) && now - u < 90_000
+}
+
+// 首页会话状态归一（CTO 复合状态输入）：执行中口径复用 isSessionRunning，其余回退 sessionGraph.sessionStatusOf
+function sessionStatusForCto(s, now = tickNow.value) {
+  if (isSessionRunning(s, now)) return 'running'
+  return sessionStatusOf(s, usageStore.activeSessionMap)
+}
+
+// CTO 下发的子任务会话：parentID 命中 CTO 会话 id 的全部会话（会话列表含 parentID）
+function ctoChildrenOf(roots) {
+  const ids = new Set((roots || []).map((s) => s?.id).filter(Boolean))
+  if (ids.size === 0) return []
+  return (allSessions.value || []).filter((s) => s && typeof s.parentID === 'string' && ids.has(s.parentID))
+}
+
+// CTO 状态标签配色（el-tag type）：执行中蓝 / 下发任务执行中橙 / 已完成绿 / 失败红 / 等待灰
+function ctoStatusTagType(code) {
+  if (code === 'executing') return 'primary'
+  if (code === 'dispatching') return 'warning'
+  if (code === 'completed') return 'success'
+  if (code === 'failed') return 'danger'
+  return 'info'
+}
+
+// CTO 状态文案：复用 GRAPH_STATUS 元数据（未知状态返回空串不渲染）
+function ctoStatusLabel(code) {
+  return GRAPH_STATUS[code]?.label || ''
+}
+
+// CTO 状态标签悬浮说明
+function ctoStatusTitle(code) {
+  if (code === 'executing') return '首席技术官正在执行任务'
+  if (code === 'dispatching') return '首席技术官已完成当前任务，下发的子任务仍在处理'
+  if (code === 'completed') return '首席技术官与下发的子任务全部完成'
+  if (code === 'failed') return '首席技术官或其下发的子任务存在失败'
+  return '首席技术官任务等待执行'
 }
 
 // 状态 tag：执行中 = 蓝色「执行中」（模板配呼吸点）；其余沿用 outcomeTag 配色（完成/失败/中断）；无 outcome 返回 null
@@ -683,6 +728,21 @@ function openSession(s) {
   msgDialog.value = true
 }
 
+// 会话任务删除成功回调（SessionDeleteButton 调完 remove RPC 后触发）：
+// 本地列表即时剔除（三处列表同源 allSessions，一次过滤全同步），关掉同会话详情抽屉，
+// 清掉该会话的待拍板缓存，并后台刷新运行中映射与用量统计（失败静默，内部已吞异常）
+function onSessionDeleted(id) {
+  allSessions.value = allSessions.value.filter((s) => s.id !== id)
+  if (dialogSession.value?.id === id) {
+    msgDialog.value = false
+    dialogSession.value = null
+  }
+  pendingPermissions.value = pendingPermissions.value.filter((p) => p?.sessionID !== id)
+  pendingForms.value = pendingForms.value.filter((f) => f?.sessionID !== id)
+  usageStore.loadActiveSessions()
+  usageStore.loadUsage()
+}
+
 // 点击卡片/待拍板徽章切换放大：同键收起、异键切换（同一时刻只放大一张，对齐 GitAdminLog 交互）
 function toggleExpand(agent) {
   expandedKey.value = expandedKey.value === agent ? null : agent
@@ -863,7 +923,7 @@ function outcomeTag(s) {
         >
           <div class="matter-card">
             <div class="matter-card-head">
-              <AvatarIcon :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="32" :working="g.working" />
+              <RoleAvatar :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="32" :working="g.working" />
               <div class="matter-info">
                 <div class="matter-name-row">
                   <!-- 中文名优先：映射有人格名显示中文人名，title 悬浮保留英文 id 便于对照 -->
@@ -880,6 +940,14 @@ function outcomeTag(s) {
                     :type="!g.working ? 'info' : g.contextLevel === 2 ? 'danger' : g.contextLevel === 1 ? 'warning' : 'success'"
                     :title="!g.working ? '空闲' : g.contextLevel > 0 ? `上下文 ${formatTokenCount(g.contextTokens)} tokens` : '工作中'"
                   >{{ roleNameOf(g.agent) }}</el-tag>
+                  <!-- 首席技术官复合状态标签（2026-12-23）：执行中 / 下发任务执行中 / 已完成（当前与子任务都完成才算已完成） -->
+                  <el-tag
+                    v-if="g.agent === TOP_ADMIN && g.ctoStatus"
+                    size="small"
+                    :type="ctoStatusTagType(g.ctoStatus)"
+                    class="cto-state-tag"
+                    :title="ctoStatusTitle(g.ctoStatus)"
+                  >{{ ctoStatusLabel(g.ctoStatus) }}</el-tag>
                 </div>
                 <div class="matter-last-active">最近活动 {{ formatRelativeTime(g.lastActiveTs, tickNow) }}</div>
               </div>
@@ -921,6 +989,13 @@ function outcomeTag(s) {
                     <span v-if="taskTag(s).running" class="task-dot" />
                     {{ taskTag(s).text }}
                   </el-tag>
+                  <!-- 删除会话任务：hover 行尾显形小垃圾桶，点击二次确认（默认取消） -->
+                  <SessionDeleteButton
+                    :session-id="s.id"
+                    :session-title="s.title || ''"
+                    :running="isSessionRunning(s)"
+                    @deleted="onSessionDeleted"
+                  />
                 </div>
               </template>
               <div v-else class="matter-task-empty">暂无任务</div>
@@ -945,6 +1020,13 @@ function outcomeTag(s) {
                       <el-icon><Clock /></el-icon>
                       {{ formatTime(s.time?.created) }}
                     </div>
+                    <!-- 删除会话任务：hover 卡片显形小垃圾桶，点击二次确认（默认取消） -->
+                    <SessionDeleteButton
+                      :session-id="s.id"
+                      :session-title="s.title || ''"
+                      :running="isSessionRunning(s)"
+                      @deleted="onSessionDeleted"
+                    />
                   </div>
                   <!-- 待拍板任务：permission 请求（需拍板标识 + 文案 + 批准/拒绝）+ 待填写表单（标题 + 字段数 + 展开填写/提交/取消） -->
                   <div v-if="pendingRequestsOf(s.id).length > 0 || pendingFormsOf(s.id).length > 0" class="pending-info" @click.stop>
@@ -1078,6 +1160,13 @@ function outcomeTag(s) {
                   <el-icon><Clock /></el-icon>
                   最近活动 {{ formatTime(activityTsOf(s)) }}
                 </div>
+                <!-- 删除会话任务：hover 卡片显形小垃圾桶，点击二次确认（默认取消） -->
+                <SessionDeleteButton
+                  :session-id="s.id"
+                  :session-title="s.title || ''"
+                  :running="isSessionRunning(s)"
+                  @deleted="onSessionDeleted"
+                />
               </div>
               <div class="all-session-item-footer">
                 <!-- 员工：人格中文名优先，映射未命中回退 agent id，再兜底「未指派」 -->
@@ -1109,16 +1198,16 @@ function outcomeTag(s) {
 <style scoped>
 /* 外层容器：圆角与边框由外层承担（不设 overflow:hidden，横向滚动由 .matter-grid 自己承担） */
 .matter-card-root {
-  background: #fff;
+  background: var(--am-bg-card);
   border-radius: 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
 }
 .briefing-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding: 14px 20px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--am-border-soft);
   background: #fafbfc;
   border-radius: 12px 12px 0 0; /* 外层不裁溢出时由卡头自身承担顶部圆角 */
 }
@@ -1140,7 +1229,7 @@ function outcomeTag(s) {
 .briefing-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
 }
 .error-hint {
   padding: 12px 20px;
@@ -1154,7 +1243,7 @@ function outcomeTag(s) {
   flex-wrap: wrap;
   gap: 16px;
   padding: 12px 20px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--am-border-soft);
 }
 .stat {
   display: flex;
@@ -1165,7 +1254,7 @@ function outcomeTag(s) {
 .stat-num {
   font-size: 18px;
   font-weight: 700;
-  color: #1f2937;
+  color: var(--am-text);
   font-family: 'SF Mono', Monaco, monospace;
   line-height: 1.2;
 }
@@ -1180,7 +1269,7 @@ function outcomeTag(s) {
 }
 .stat-label {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   margin-top: 2px;
 }
 
@@ -1195,7 +1284,7 @@ function outcomeTag(s) {
 }
 .project-filter-label {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   line-height: 22px;
   white-space: nowrap;
 }
@@ -1209,10 +1298,10 @@ function outcomeTag(s) {
   height: 22px;
   line-height: 20px;
   padding: 0 10px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 11px;
-  background: #fff;
-  color: #374151;
+  background: var(--am-bg-card);
+  color: var(--am-text-secondary);
   font-size: 12px;
   cursor: pointer;
   max-width: 180px;
@@ -1272,8 +1361,8 @@ function outcomeTag(s) {
   align-items: stretch;
   gap: 8px;
   padding: 10px 12px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border);
   border-radius: 12px;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -1310,6 +1399,10 @@ function outcomeTag(s) {
   gap: 6px;
   flex-wrap: wrap;
 }
+/* 首席技术官复合状态标签：与岗位标签同排展示，文字保持中等字重便于扫读 */
+.cto-state-tag {
+  font-weight: 500;
+}
 .matter-count {
   display: flex;
   flex-direction: column;
@@ -1322,14 +1415,14 @@ function outcomeTag(s) {
   max-width: 120px;
   font-size: 13px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .agent-count {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   white-space: nowrap;
 }
 
@@ -1345,7 +1438,7 @@ function outcomeTag(s) {
   height: 180px;
   overflow-y: auto;
   padding-top: 6px;
-  border-top: 1px solid #f3f4f6;
+  border-top: 1px solid var(--am-border-soft);
   scrollbar-width: thin;
   scrollbar-color: #c7cdd6 transparent;
 }
@@ -1359,13 +1452,18 @@ function outcomeTag(s) {
   transition: background-color 0.15s;
 }
 .matter-task-item:hover {
-  background: #f3f4f6;
+  background: var(--am-bg-hover);
+}
+/* 会话任务删除按钮：任务项 hover 时从透明显形（默认隐藏规则在 SessionDeleteButton 内） */
+.matter-task-item:hover :deep(.session-delete-btn),
+.session-card:hover :deep(.session-delete-btn) {
+  opacity: 1;
 }
 .matter-task-title {
   flex: 1;
   min-width: 0;
   font-size: 12px;
-  color: #374151;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1375,7 +1473,7 @@ function outcomeTag(s) {
   flex-shrink: 0;
   max-width: 88px;
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1389,7 +1487,7 @@ function outcomeTag(s) {
   justify-content: center;
   min-height: 130px;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 /* 执行中 tag 内的呼吸点（dot-pulse 呼吸动画，状态灯删除后动画只服务任务呼吸点） */
 .task-dot {
@@ -1453,7 +1551,7 @@ function outcomeTag(s) {
 /* 卡片最近活动时间 */
 .matter-last-active {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   white-space: nowrap;
 }
 /* 弹窗内表单条目：标题 + 字段数 + 展开表单 */
@@ -1471,7 +1569,7 @@ function outcomeTag(s) {
 }
 .pending-form-count {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 .pending-form-body {
   display: flex;
@@ -1488,7 +1586,7 @@ function outcomeTag(s) {
 }
 .form-field-label {
   font-size: 12px;
-  color: #374151;
+  color: var(--am-text-secondary);
 }
 .form-required {
   color: #dc2626;
@@ -1496,7 +1594,7 @@ function outcomeTag(s) {
 }
 .form-field-external {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   word-break: break-all;
 }
 .form-field-actions {
@@ -1506,10 +1604,10 @@ function outcomeTag(s) {
 }
 
 .session-card {
-  background: #fff;
+  background: var(--am-bg-card);
   border-radius: 12px;
   padding: 12px 16px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   transition: all 0.2s;
   cursor: pointer;
 }
@@ -1526,7 +1624,7 @@ function outcomeTag(s) {
 }
 .session-title {
   font-size: 14px;
-  color: #374151;
+  color: var(--am-text-secondary);
   font-weight: 500;
   word-break: break-word;
   overflow: hidden;
@@ -1539,7 +1637,7 @@ function outcomeTag(s) {
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   flex-shrink: 0;
 }
 /* 放大态任务项项目标识 tag（session-header 时间前）：plain 灰、不压缩（2026-12-17 项目标识） */
@@ -1557,7 +1655,7 @@ function outcomeTag(s) {
 .session-tokens,
 .session-cost {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   font-family: 'SF Mono', Monaco, monospace;
 }
 
@@ -1598,11 +1696,11 @@ function outcomeTag(s) {
 .all-sessions-title {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
 }
 .all-sessions-meta {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 /* 列表区内部滚动：max-height 约 60vh，避免全量长列表把页面撑得过长 */
 .all-sessions-list {
@@ -1628,98 +1726,98 @@ function outcomeTag(s) {
 }
 .all-session-agent {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 深色模式（与 SessionTimeline 同思路） */
-@media (prefers-color-scheme: dark) {
-  .matter-card-root {
-    background: #1f2937;
-    border-color: #374151;
-  }
-  .briefing-header {
-    background: #111827;
-    border-color: #374151;
-  }
-  .briefing-title {
-    color: #e5e7eb;
-  }
-  .stats-row {
-    border-color: #374151;
-  }
-  .stat-num {
-    color: #e5e7eb;
-  }
-  .project-chip {
-    background: #111827;
-    border-color: #374151;
-    color: #e5e7eb;
-  }
-  .project-chip.active {
-    background: #2563eb;
-    border-color: #2563eb;
-    color: #fff;
-  }
-  .matter-card {
-    background: #111827;
-    border-color: #374151;
-  }
-  .matter-task-list {
-    border-top-color: #374151;
-  }
-  .matter-task-title {
-    color: #e5e7eb;
-  }
-  .matter-task-item:hover {
-    background: #1f2937;
-  }
-  .matter-grid,
-  .matter-task-list,
-  .matter-expand-body {
-    scrollbar-color: #4b5563 transparent;
-  }
-  .agent-name {
-    color: #e5e7eb;
-  }
-  .session-card {
-    background: #111827;
-    border-color: #374151;
-  }
-  .session-title {
-    color: #e5e7eb;
-  }
-  .pending-text {
-    color: #fbbf24;
-  }
-  .pending-form {
-    background: #1f2937;
-    border-color: #92400e;
-  }
-  .pending-form-body {
-    border-top-color: #92400e;
-  }
-  .form-field-label {
-    color: #e5e7eb;
-  }
-  /* 「查看全部」面板配色（2026-12-18 Task 2，与 .matter-card 同色系） */
-  .all-sessions-panel {
-    background: #1f2937;
-  }
-  .all-sessions-title {
-    color: #e5e7eb;
-  }
-  .all-session-agent {
-    color: #9ca3af;
-  }
-  .all-session-item:hover {
-    background: #1f2937;
-  }
-  .all-sessions-list {
-    scrollbar-color: #4b5563 transparent;
-  }
+/* 深色模式：html.dark 类驱动（src/utils/theme.js 跟随系统切换），颜色统一引用 --am-* 主题变量 */
+html.dark .matter-card-root {
+  background: var(--am-bg-card);
+  border-color: var(--am-border);
+}
+html.dark .briefing-header {
+  background: var(--am-bg-soft);
+  border-color: var(--am-border);
+}
+html.dark .briefing-title {
+  color: var(--am-text);
+}
+html.dark .stats-row {
+  border-color: var(--am-border);
+}
+html.dark .stat-num {
+  color: var(--am-text);
+}
+html.dark .project-chip {
+  background: var(--am-bg-soft);
+  border-color: var(--am-border);
+  color: var(--am-text);
+}
+html.dark .project-chip.active {
+  /* 品牌蓝底白字为彩色状态样式，昼夜一致，不随主题变量 */
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+html.dark .matter-card {
+  background: var(--am-bg-soft);
+  border-color: var(--am-border);
+}
+html.dark .matter-task-list {
+  border-top-color: var(--am-border);
+}
+html.dark .matter-task-title {
+  color: var(--am-text);
+}
+html.dark .matter-task-item:hover {
+  background: var(--am-bg-hover);
+}
+html.dark .matter-grid,
+html.dark .matter-task-list,
+html.dark .matter-expand-body {
+  scrollbar-color: var(--am-border) transparent;
+}
+html.dark .agent-name {
+  color: var(--am-text);
+}
+html.dark .session-card {
+  background: var(--am-bg-soft);
+  border-color: var(--am-border);
+}
+html.dark .session-title {
+  color: var(--am-text);
+}
+html.dark .pending-text {
+  /* 警示黄为状态色，昼夜一致 */
+  color: #fbbf24;
+}
+html.dark .pending-form {
+  background: var(--am-bg-soft);
+  border-color: #92400e;
+}
+html.dark .pending-form-body {
+  border-top-color: #92400e;
+}
+html.dark .form-field-label {
+  color: var(--am-text);
+}
+/* 「查看全部」面板配色（2026-12-18 Task 2，与 .matter-card 同色系） */
+html.dark .all-sessions-panel {
+  background: var(--am-bg-soft);
+}
+html.dark .all-sessions-title {
+  color: var(--am-text);
+}
+html.dark .all-session-agent {
+  color: var(--am-text-muted);
+}
+html.dark .all-session-item:hover {
+  background: var(--am-bg-hover);
+}
+html.dark .all-sessions-list {
+  scrollbar-color: var(--am-border) transparent;
 }
 </style>

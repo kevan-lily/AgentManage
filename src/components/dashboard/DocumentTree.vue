@@ -553,7 +553,7 @@ onMounted(() => {
 
 .document-tree-card :deep(.el-card__header) {
   padding: 0;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--am-border);
 }
 
 .document-tree-card :deep(.el-card__body) {
@@ -570,7 +570,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 10px;
   padding: 12px 16px;
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  background: linear-gradient(135deg, var(--am-bg-soft) 0%, var(--am-bg-hover) 100%);
 }
 
 .header-left {
@@ -588,7 +588,7 @@ onMounted(() => {
 .header-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--am-text);
 }
 
 .stats-tag {
@@ -641,11 +641,11 @@ onMounted(() => {
 
 /* ====== 分组卡片 ====== */
 .doc-group {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--am-border);
   border-radius: 10px;
   min-width: 0;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--am-bg-card);
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
@@ -666,18 +666,18 @@ onMounted(() => {
   padding: 9px 12px;
   cursor: pointer;
   user-select: none;
-  background: #f8fafc;
-  border-left: 3px solid var(--group-accent, #94a3b8);
+  background: var(--am-bg-soft);
+  border-left: 3px solid var(--group-accent, var(--am-text-muted));
   transition: background 0.2s ease;
 }
 
 .group-head:hover {
-  background: #f1f5f9;
+  background: var(--am-bg-hover);
 }
 
 .group-arrow {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   transition: transform 0.2s ease;
   flex-shrink: 0;
 }
@@ -691,23 +691,23 @@ onMounted(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--group-accent, #94a3b8);
+  background: var(--group-accent, var(--am-text-muted));
   flex-shrink: 0;
 }
 
 .group-name {
   font-size: 13px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--am-text);
   flex-shrink: 0;
 }
 
 .group-badge {
   font-size: 11px;
   font-weight: 600;
-  color: var(--group-accent, #64748b);
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  color: var(--group-accent, var(--am-text-muted));
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border);
   padding: 1px 8px;
   border-radius: 10px;
   flex-shrink: 0;
@@ -715,7 +715,7 @@ onMounted(() => {
 
 .group-path {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   margin-left: auto;
   min-width: 0;
   overflow: hidden;
@@ -724,14 +724,14 @@ onMounted(() => {
 }
 
 .group-body {
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--am-border-soft);
   padding: 4px 6px 6px;
 }
 
 .group-empty {
   padding: 10px 12px;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   text-align: center;
 }
 
@@ -749,12 +749,12 @@ onMounted(() => {
 }
 
 .tree-dir:hover {
-  background: #f1f5f9;
+  background: var(--am-bg-hover);
 }
 
 .dir-arrow {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   transition: transform 0.2s ease;
   flex-shrink: 0;
 }
@@ -774,7 +774,7 @@ onMounted(() => {
   flex: 1;
   font-size: 12px;
   font-weight: 500;
-  color: #334155;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -782,8 +782,8 @@ onMounted(() => {
 
 .dir-count {
   font-size: 10px;
-  color: #64748b;
-  background: #f1f5f9;
+  color: var(--am-text-muted);
+  background: var(--am-bg-hover);
   padding: 1px 7px;
   border-radius: 9px;
   font-weight: 500;
@@ -804,7 +804,7 @@ onMounted(() => {
 }
 
 .tree-file:hover {
-  background: #f0f9ff;
+  background: var(--am-bg-hover);
 }
 
 .tree-file:hover .file-action {
@@ -829,7 +829,7 @@ onMounted(() => {
 }
 
 .file-icon.file-icon {
-  color: #64748b;
+  color: var(--am-text-muted);
 }
 
 .file-name {
@@ -837,7 +837,7 @@ onMounted(() => {
   flex: 0 1 auto;
   min-width: 0;
   font-size: 12px;
-  color: #475569;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -895,8 +895,8 @@ onMounted(() => {
 }
 
 .file-ext.ext-other {
-  color: #64748b;
-  background: #f1f5f9;
+  color: var(--am-text-muted);
+  background: var(--am-bg-hover);
 }
 
 .file-action {
@@ -925,12 +925,12 @@ onMounted(() => {
 
 .empty-text {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 
 /* ====== 预览弹窗 ====== */
 .preview-dialog :deep(.el-dialog__header) {
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--am-border);
   margin-right: 0;
   padding: 16px 20px;
 }
@@ -938,7 +938,7 @@ onMounted(() => {
 .preview-dialog :deep(.el-dialog__title) {
   font-size: 15px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--am-text);
 }
 
 .preview-dialog :deep(.el-dialog__body) {
@@ -954,7 +954,7 @@ onMounted(() => {
 
 .file-path {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -964,13 +964,13 @@ onMounted(() => {
 .preview-content {
   font-size: 14px;
   line-height: 1.7;
-  color: #334155;
+  color: var(--am-text-secondary);
   word-break: break-word;
 }
 
 .preview-content .raw-text {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--am-bg-soft);
+  border: 1px solid var(--am-border);
   padding: 14px;
   border-radius: 8px;
   font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
@@ -984,23 +984,23 @@ onMounted(() => {
 .preview-content :deep(.md-h1) {
   font-size: 20px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--am-text);
   margin: 20px 0 12px;
   padding-bottom: 8px;
-  border-bottom: 2px solid #e2e8f0;
+  border-bottom: 2px solid var(--am-border);
 }
 
 .preview-content :deep(.md-h2) {
   font-size: 17px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--am-text);
   margin: 18px 0 10px;
 }
 
 .preview-content :deep(.md-h3) {
   font-size: 15px;
   font-weight: 600;
-  color: #334155;
+  color: var(--am-text-secondary);
   margin: 14px 0 8px;
 }
 
@@ -1019,7 +1019,7 @@ onMounted(() => {
 }
 
 .preview-content :deep(code) {
-  background: #f1f5f9;
+  background: var(--am-bg-hover);
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 13px;
@@ -1061,15 +1061,15 @@ onMounted(() => {
 
 .preview-content :deep(th),
 .preview-content :deep(td) {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--am-border);
   padding: 10px 14px;
   text-align: left;
 }
 
 .preview-content :deep(th) {
-  background: #f8fafc;
+  background: var(--am-bg-soft);
   font-weight: 600;
-  color: #475569;
+  color: var(--am-text-secondary);
 }
 
 .preview-content :deep(tr:nth-child(even)) {
@@ -1078,7 +1078,7 @@ onMounted(() => {
 
 .preview-content :deep(hr) {
   border: none;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--am-border);
   margin: 24px 0;
 }
 
@@ -1092,7 +1092,49 @@ onMounted(() => {
 }
 
 .preview-content :deep(strong) {
-  color: #0f172a;
+  color: var(--am-text);
   font-weight: 600;
+}
+
+/* 夜间模式：后缀徽章彩色浅底转半透明同色底，深色文字转同色系浅色
+   （html.dark 由 src/utils/theme.js 驱动；.ext-other 已走 --am-* 变量无需覆盖） */
+html.dark .file-ext.ext-http {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+html.dark .file-ext.ext-md {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+}
+
+html.dark .file-ext.ext-yml {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+}
+
+html.dark .file-ext.ext-properties {
+  color: #5eead4;
+  background: rgba(20, 184, 166, 0.16);
+}
+
+html.dark .file-ext.ext-sql {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.16);
+}
+
+html.dark .file-ext.ext-xml {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+html.dark .file-ext.ext-json {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+html.dark .file-ext.ext-code {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.16);
 }
 </style>

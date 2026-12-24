@@ -225,7 +225,7 @@ onMounted(() => {
 
 .project-stats-card :deep(.el-card__header) {
   padding: 0;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--am-border);
 }
 
 .project-stats-card :deep(.el-card__body) {
@@ -241,7 +241,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  background: linear-gradient(135deg, var(--am-bg-soft) 0%, var(--am-bg-hover) 100%);
 }
 
 .header-left {
@@ -258,13 +258,13 @@ onMounted(() => {
 .header-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--am-text);
 }
 
 .project-count {
   font-size: 11px;
-  color: #64748b;
-  background: #e2e8f0;
+  color: var(--am-text-muted);
+  background: var(--am-border);
   padding: 2px 8px;
   border-radius: 10px;
   font-weight: 500;
@@ -296,7 +296,7 @@ onMounted(() => {
 }
 
 .project-item:hover {
-  background: #f0f9ff;
+  background: var(--am-bg-hover);
 }
 
 .project-item:hover .project-open {
@@ -315,7 +315,7 @@ onMounted(() => {
   flex: 1;
   font-size: 12px;
   font-weight: 500;
-  color: #334155;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -323,7 +323,7 @@ onMounted(() => {
 
 .project-time {
   font-size: 10px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   flex-shrink: 0;
 }
 
@@ -338,14 +338,14 @@ onMounted(() => {
 .root-hint {
   padding: 8px 14px;
   font-size: 10px;
-  color: #94a3b8;
-  border-top: 1px solid #f1f5f9;
+  color: var(--am-text-muted);
+  border-top: 1px solid var(--am-border-soft);
   font-family: 'Monaco', 'Menlo', 'Consolas', monospace;
 }
 
 /* ====== 下半区：项目文档列表 ====== */
 .doc-section {
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--am-border-soft);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -361,12 +361,12 @@ onMounted(() => {
 .doc-section-title {
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--am-text-secondary);
 }
 
 .doc-section-count {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 
 /* 列表限高内滚：防止概览卡过长把右栏（及左栏文档持平高度）顶得过长 */
@@ -387,7 +387,7 @@ onMounted(() => {
 }
 
 .doc-row:hover {
-  background: #f8fafc;
+  background: var(--am-bg-soft);
 }
 
 .doc-row.is-dir {
@@ -397,7 +397,7 @@ onMounted(() => {
 .doc-arrow {
   width: 14px;
   font-size: 10px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   text-align: center;
   flex-shrink: 0;
 }
@@ -415,7 +415,7 @@ onMounted(() => {
   flex: 0 1 auto;
   min-width: 0;
   font-size: 12px;
-  color: #475569;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -423,7 +423,7 @@ onMounted(() => {
 
 .doc-open {
   margin-left: auto;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   font-size: 14px;
   opacity: 0;
   transition: opacity 0.15s, color 0.15s;

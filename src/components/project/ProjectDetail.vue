@@ -263,7 +263,7 @@ onMounted(() => {
 
 .detail-content {
   flex: 1;
-  background: #fff;
+  background: var(--am-bg-card); /* 白天 #fff，夜间随主题切换 */
   border-radius: 8px;
   padding: 20px;
   overflow-y: auto;

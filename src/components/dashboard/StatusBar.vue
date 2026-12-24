@@ -49,11 +49,11 @@ const latencyClass = computed(() => {
   justify-content: space-between;
   align-items: center;
   padding: 8px 16px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border);
   border-radius: 10px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--am-text-muted);
 }
 
 .status-bar.is-down {
@@ -88,7 +88,7 @@ const latencyClass = computed(() => {
 
 .status-text {
   font-weight: 600;
-  color: #334155;
+  color: var(--am-text-secondary);
 }
 
 .is-down .status-text {
@@ -113,5 +113,15 @@ const latencyClass = computed(() => {
 
 .latency-bad {
   color: #dc2626;
+}
+
+/* 夜间模式：异常态红系浅底转半透明红底，文字转浅红（html.dark 由 src/utils/theme.js 驱动） */
+html.dark .status-bar.is-down {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.16);
+}
+
+html.dark .is-down .status-text {
+  color: #fca5a5;
 }
 </style>

@@ -696,9 +696,18 @@ assert(
   /\.seg-tool \{[\s\S]*?font-family:[^;]*monospace/.test(flowSrc) && /\.seg-tool-une \{[\s\S]*?color:\s*#dc2626/.test(flowSrc),
   '.seg-tool 等宽字体 + .seg-tool-une 未执行红字 #dc2626'
 )
+// 夜间主题方案 A：媒体查询已改为 html.dark 类驱动，与 scripts/verify-mermaid-theme.mjs 口径一致：
+// 断言 SessionMessageFlow.vue 挂 html.dark 选择器并经 isDarkNow/onThemeChange 跟随主题
 assert(
-  /@media \(prefers-color-scheme: dark\)/.test(flowSrc),
-  '共享组件 seg 样式补齐 prefers-color-scheme: dark 深色段'
+  /html\.dark\s+\.seg-reasoning\s*\{/.test(flowSrc) && /html\.dark\s+\.seg-tool\s*\{/.test(flowSrc),
+  '共享组件 seg 夜间样式改挂 html.dark 选择器（不再依赖系统媒体查询）'
+)
+assert(
+  /import\s*\{[^}]*\bisDarkNow\b[^}]*\}\s*from\s*'\.\.\/\.\.\/utils\/theme\.js'/.test(flowSrc) &&
+  /import\s*\{[^}]*\bonThemeChange\b[^}]*\}\s*from\s*'\.\.\/\.\.\/utils\/theme\.js'/.test(flowSrc) &&
+  /isDarkNow\(\)\s*\?\s*'dark'\s*:\s*'default'/.test(flowSrc) &&
+  /disposeThemeChange\s*=\s*onThemeChange\(/.test(flowSrc),
+  'SessionMessageFlow 主题跟随：isDarkNow/onThemeChange 订阅与 mermaid 动态取值（口径同 verify-mermaid-theme.mjs）'
 )
 assert(
   /\.session-msg-flow \.md-openui/.test(flowSrc) && !/\.conv-drawer \.md-openui/.test(drawerSrc),

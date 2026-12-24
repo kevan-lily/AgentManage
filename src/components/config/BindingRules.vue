@@ -126,7 +126,7 @@ async function saveRules() {
 }
 
 .hint {
-  color: #909399;
+  color: var(--am-text-muted);
   font-size: 12px;
 }
 </style>

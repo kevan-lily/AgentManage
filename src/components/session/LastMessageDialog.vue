@@ -221,4 +221,36 @@ watch(
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底与深色文字，白天原值不变 ===== */
+html.dark .last-dialog-title {
+  color: #fcd34d;
+}
+html.dark .last-dialog-task {
+  color: var(--am-text-secondary);
+}
+html.dark .last-dialog-meta,
+html.dark .last-dialog-hint {
+  color: var(--am-text-muted);
+}
+html.dark .last-dialog-role {
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .last-dialog-role.is-assistant {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+html.dark .last-dialog-role.is-user {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+html.dark .last-dialog-text {
+  border-color: var(--am-border-soft);
+  background: var(--am-bg-soft);
+  color: var(--am-text);
+}
+html.dark .last-dialog-hint.is-error {
+  color: #fca5a5;
+}
 </style>

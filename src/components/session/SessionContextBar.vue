@@ -124,4 +124,18 @@ const compactHint = computed(() => {
   display: inline-flex;
   flex-shrink: 0;
 }
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底与深色文字，白天原值不变 ===== */
+html.dark .session-context-bar {
+  border-bottom-color: var(--am-border-soft);
+}
+html.dark .context-title {
+  color: var(--am-text-secondary);
+}
+html.dark .context-text {
+  color: var(--am-text-muted);
+}
+html.dark .context-exceeded {
+  color: #fca5a5;
+}
 </style>

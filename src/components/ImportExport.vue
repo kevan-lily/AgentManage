@@ -241,7 +241,7 @@ ul {
 
 li {
   margin: 5px 0;
-  color: #606266;
+  color: var(--am-text-secondary);
 }
 
 .result-block {
@@ -251,19 +251,19 @@ li {
 .result-title {
   font-weight: 600;
   margin: 0 0 8px;
-  color: #303133;
+  color: var(--am-text);
 }
 
 .result-line {
   margin: 0;
-  color: #909399;
+  color: var(--am-text-muted);
   font-size: 13px;
 }
 
 .file-row {
   font-family: monospace;
   font-size: 12px;
-  color: #606266;
+  color: var(--am-text-secondary);
   padding: 2px 0;
 }
 

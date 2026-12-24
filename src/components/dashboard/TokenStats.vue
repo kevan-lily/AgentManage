@@ -208,7 +208,7 @@ defineExpose({ refresh })
 
 .token-stats-card :deep(.el-card__header) {
   padding: 12px 16px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--am-border);
 }
 
 .token-stats-card :deep(.el-card__body) {
@@ -237,7 +237,7 @@ defineExpose({ refresh })
 
 .today-item {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
@@ -246,7 +246,7 @@ defineExpose({ refresh })
 .today-value {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -257,7 +257,7 @@ defineExpose({ refresh })
 .header-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
 }
 
 .header-right {
@@ -289,7 +289,7 @@ defineExpose({ refresh })
 /* 最近会话 */
 .current-session {
   padding: 12px;
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   border-radius: 8px;
 }
 
@@ -303,7 +303,7 @@ defineExpose({ refresh })
 .session-label {
   font-size: 13px;
   font-weight: 500;
-  color: #374151;
+  color: var(--am-text-secondary);
 }
 
 .model-badge {
@@ -317,7 +317,7 @@ defineExpose({ refresh })
 
 .session-name {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   margin-bottom: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -342,19 +342,19 @@ defineExpose({ refresh })
 
 .stat-label {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 
 .stat-value {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
 }
 
 .stat-divider {
   width: 1px;
   height: 24px;
-  background: #e5e7eb;
+  background: var(--am-border);
 }
 
 /* 总计统计 */
@@ -369,7 +369,7 @@ defineExpose({ refresh })
   align-items: center;
   gap: 10px;
   padding: 12px;
-  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%);
+  background: linear-gradient(135deg, var(--am-bg-soft) 0%, var(--am-bg-hover) 100%);
   border-radius: 8px;
 }
 
@@ -385,24 +385,24 @@ defineExpose({ refresh })
 .total-value {
   font-size: 16px;
   font-weight: 700;
-  color: #1f2937;
+  color: var(--am-text);
 }
 
 .total-label {
   font-size: 11px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
 }
 
 /* 今日统计 */
 .today-section {
   padding-top: 12px;
-  border-top: 1px solid #f3f4f6;
+  border-top: 1px solid var(--am-border-soft);
 }
 
 .section-title {
   font-size: 13px;
   font-weight: 600;
-  color: #374151;
+  color: var(--am-text-secondary);
   margin-bottom: 10px;
   display: flex;
   align-items: center;
@@ -412,7 +412,7 @@ defineExpose({ refresh })
 .chart-hint {
   font-size: 11px;
   font-weight: normal;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 
 .today-stats {
@@ -426,29 +426,35 @@ defineExpose({ refresh })
   flex-direction: column;
   align-items: center;
   padding: 10px;
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   border-radius: 6px;
 }
 
 .today-label {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   margin-bottom: 4px;
 }
 
 .today-value {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
 }
 
 /* 图表 */
 .chart-section {
   padding-top: 12px;
-  border-top: 1px solid #f3f4f6;
+  border-top: 1px solid var(--am-border-soft);
 }
 
 .chart-container {
   height: 120px;
+}
+
+/* 夜间模式：模型徽章蓝系浅底转半透明蓝底，文字转浅蓝（html.dark 由 src/utils/theme.js 驱动） */
+html.dark .model-badge {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
 }
 </style>

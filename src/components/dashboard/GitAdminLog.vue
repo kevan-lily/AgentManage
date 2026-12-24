@@ -451,7 +451,7 @@ defineExpose({ refresh })
 .header-title {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
 }
 .header-actions {
   display: flex;
@@ -467,7 +467,7 @@ defineExpose({ refresh })
 }
 .visible-switch .switch-label {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 /* 关闭态恢复条：一行浅色细条，占位极小 */
 .gitlog-hidden-bar {
@@ -476,18 +476,18 @@ defineExpose({ refresh })
   align-items: center;
   justify-content: space-between;
   padding: 6px 14px;
-  border: 1px dashed #dcdfe6;
+  border: 1px dashed var(--am-border);
   border-radius: 4px;
-  background: #fafafa;
+  background: var(--am-bg-soft);
   box-sizing: border-box;
 }
 .gitlog-hidden-bar .hidden-text {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--am-text-muted);
 }
 .record-count {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 .error-alert {
   margin-bottom: 8px;
@@ -500,7 +500,7 @@ defineExpose({ refresh })
   gap: 20px;
   padding: 0 0 12px;
   margin-bottom: 12px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--am-border-soft);
 }
 .stat {
   display: flex;
@@ -511,7 +511,7 @@ defineExpose({ refresh })
 .stat-num {
   font-size: 18px;
   font-weight: 700;
-  color: #1f2937;
+  color: var(--am-text);
   font-family: 'SF Mono', Monaco, monospace;
   line-height: 1.2;
 }
@@ -523,7 +523,7 @@ defineExpose({ refresh })
 }
 .stat-label {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   margin-top: 2px;
 }
 
@@ -538,8 +538,8 @@ defineExpose({ refresh })
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  background: #fff;
-  border: 1px solid #eef0f4;
+  background: var(--am-bg-card);
+  border: 1px solid var(--am-border-soft);
   border-radius: 10px;
   cursor: pointer;
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -565,7 +565,7 @@ defineExpose({ refresh })
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--am-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -580,7 +580,7 @@ defineExpose({ refresh })
 }
 .pc-arrow {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   transition: transform 0.15s;
   flex-shrink: 0;
 }
@@ -602,12 +602,12 @@ defineExpose({ refresh })
   min-width: 0;
 }
 .pc-label {
-  color: #9ca3af;
+  color: var(--am-text-muted);
   flex-shrink: 0;
   width: 76px;
 }
 .pc-value {
-  color: #374151;
+  color: var(--am-text-secondary);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -619,23 +619,23 @@ defineExpose({ refresh })
 .pc-commit-msg {
   flex: 1;
   min-width: 0;
-  color: #374151;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .pc-muted {
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 .pc-hint {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   text-align: right;
 }
 .pc-history {
   margin-top: 4px;
   padding-top: 10px;
-  border-top: 1px dashed #e5e7eb;
+  border-top: 1px dashed var(--am-border);
 }
 
 /* 时间线 */
@@ -660,12 +660,12 @@ defineExpose({ refresh })
   font-family: 'SF Mono', Menlo, Consolas, monospace;
   font-size: 13px;
   font-weight: 600;
-  color: #374151;
+  color: var(--am-text-secondary);
   line-height: 1.2;
 }
 .tl-md {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   margin-top: 2px;
   line-height: 1.2;
 }
@@ -681,7 +681,7 @@ defineExpose({ refresh })
   top: 0;
   bottom: 0;
   width: 1px;
-  background: #e5e7eb;
+  background: var(--am-border);
   transform: translateX(-50%);
 }
 .tl-row:first-child .tl-axis::before {
@@ -698,8 +698,8 @@ defineExpose({ refresh })
   height: 9px;
   border-radius: 50%;
   background: #22c55e;
-  border: 2px solid #fff;
-  box-shadow: 0 0 0 1px #d1d5db;
+  border: 2px solid var(--am-bg-card);
+  box-shadow: 0 0 0 1px var(--am-border);
   transform: translateX(-50%);
   z-index: 1;
 }
@@ -713,7 +713,7 @@ defineExpose({ refresh })
   margin-bottom: 10px;
   padding: 10px 12px;
   background: #fafbfc;
-  border: 1px solid #eef0f4;
+  border: 1px solid var(--am-border-soft);
   border-radius: 8px;
 }
 .tl-row:last-child .tl-card {
@@ -747,7 +747,7 @@ defineExpose({ refresh })
   flex-wrap: wrap;
   gap: 8px;
   padding-top: 6px;
-  border-top: 1px dashed #eef0f4;
+  border-top: 1px dashed var(--am-border-soft);
   font-size: 12px;
 }
 .commit-row:first-child {
@@ -767,13 +767,13 @@ defineExpose({ refresh })
 .commit-msg {
   flex: 1;
   min-width: 140px;
-  color: #374151;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .commit-files-count {
-  color: #9ca3af;
+  color: var(--am-text-muted);
   flex-shrink: 0;
   cursor: default;
 }
@@ -786,8 +786,8 @@ defineExpose({ refresh })
 .file-chip {
   font-family: 'SF Mono', Menlo, Consolas, monospace;
   font-size: 11px;
-  color: #6b7280;
-  background: #f3f4f6;
+  color: var(--am-text-secondary);
+  background: var(--am-bg-hover);
   border-radius: 4px;
   padding: 1px 5px;
   max-width: 180px;
@@ -812,5 +812,21 @@ defineExpose({ refresh })
     white-space: normal;
     word-break: break-all;
   }
+}
+
+/* 夜间模式：提交哈希/路径计数蓝系浅底转半透明蓝底，文字转浅蓝；
+   时间线卡片浅灰底转次级底（html.dark 由 src/utils/theme.js 驱动） */
+html.dark .pc-count {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+}
+
+html.dark .commit-hash {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+}
+
+html.dark .tl-card {
+  background: var(--am-bg-soft);
 }
 </style>

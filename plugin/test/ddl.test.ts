@@ -11,6 +11,7 @@ import {
   type DdlEntry,
   appendDdlEntry,
   defaultDdlPath,
+  extractSqlStatements,
   matchDdlKeywords,
   maskDbPassword,
   normalizeDdlEntry,
@@ -44,6 +45,7 @@ function makeEntry(overrides: Partial<DdlEntry> = {}): DdlEntry {
     tool: "bash",
     command: "SELECT 1",
     matched: [],
+    sqlStatements: [],
     status: "completed",
     directory: "/tmp/work",
     createdAt: 1700000000000,
@@ -108,6 +110,66 @@ describe("matchDdlKeywords：DDL 关键词检测", () => {
   })
 })
 
+describe("matchDdlKeywords：DML 关键词检测", () => {
+  it("UPDATE ... SET 命中并归一为 UPDATE SET", () => {
+    expect(matchDdlKeywords("UPDATE t SET a = 1 WHERE id = 2")).toEqual(["UPDATE SET"])
+  })
+  it("INSERT INTO / REPLACE INTO / DELETE FROM 命中", () => {
+    expect(matchDdlKeywords("INSERT INTO t (a) VALUES (1)")).toEqual(["INSERT INTO"])
+    expect(matchDdlKeywords("REPLACE INTO t (a) VALUES (1)")).toEqual(["REPLACE INTO"])
+    expect(matchDdlKeywords("DELETE FROM t WHERE id = 1")).toEqual(["DELETE FROM"])
+  })
+  it("DDL 与 DML 同条命令按出现顺序混合返回", () => {
+    expect(matchDdlKeywords("UPDATE t SET a = 1; ALTER TABLE t ADD c INT")).toEqual([
+      "UPDATE SET",
+      "ALTER TABLE",
+    ])
+  })
+  it("小写 DML 同样命中，UPDATE 缺 SET 不命中", () => {
+    expect(matchDdlKeywords("update t set a = 1")).toEqual(["UPDATE SET"])
+    expect(matchDdlKeywords("update t where a = 1")).toEqual([])
+  })
+  it("纯 SELECT 仍不命中", () => {
+    expect(matchDdlKeywords("SELECT * FROM t WHERE id = 1")).toEqual([])
+  })
+})
+
+describe("extractSqlStatements：从 shell 命令提取执行过的 SQL", () => {
+  it("hk_otc.py 多个 -q 参数按顺序提取并拆分语句", () => {
+    const cmd =
+      'cd /x && python3 scripts/hk_otc.py scalar -q "SELECT 1" && python3 scripts/hk_otc.py query -q "SHOW CREATE TABLE otc_settlement_asset"'
+    expect(extractSqlStatements(cmd)).toEqual([
+      "SELECT 1",
+      "SHOW CREATE TABLE otc_settlement_asset",
+    ])
+  })
+  it("mysql -e 提取 DML 语句并去重", () => {
+    const cmd =
+      'mysql -h db -e "UPDATE t SET a = 1 WHERE id = 2; DELETE FROM t WHERE id = 3; UPDATE t SET a = 1 WHERE id = 2;"'
+    expect(extractSqlStatements(cmd)).toEqual([
+      "UPDATE t SET a = 1 WHERE id = 2",
+      "DELETE FROM t WHERE id = 3",
+    ])
+  })
+  it("python .execute 与 ddl 变量赋值提取（引号内分号不误拆）", () => {
+    const cmd = `python3 -c "ddl = 'CREATE TEMPORARY TABLE t (id INT)'\\ncur.execute(ddl)\\ncur.execute('SELECT id FROM t WHERE name = \\\\'a;b\\\\'')"`
+    const sql = extractSqlStatements(cmd)
+    expect(sql).toHaveLength(2)
+    expect(sql[0]).toBe("CREATE TEMPORARY TABLE t (id INT)")
+    expect(sql[1].startsWith("SELECT id FROM t")).toBe(true)
+  })
+  it("grep/sed 文件检索不提取 SQL，返回空数组", () => {
+    expect(
+      extractSqlStatements('grep -rn "CREATE TABLE" --include="*.sql" migration/'),
+    ).toEqual([])
+    expect(extractSqlStatements('sed -n "/CREATE TABLE x/,/ENGINE/p" a.sql')).toEqual([])
+  })
+  it("空命令与非法入参返回空数组", () => {
+    expect(extractSqlStatements("")).toEqual([])
+    expect(extractSqlStatements(undefined as unknown as string)).toEqual([])
+  })
+})
+
 describe("maskDbPassword：密码遮蔽三形态", () => {
   it("遮蔽 -p 短选项紧贴密码形态", () => {
     expect(maskDbPassword("mysql -pSecret123 -h host")).toBe("mysql -p*** -h host")
@@ -167,6 +229,7 @@ describe("normalizeDdlEntry：宽容归一与未知字段保真", () => {
     expect(normalized.agent).toBe("")
     expect(normalized.command).toBe("")
     expect(normalized.matched).toEqual([])
+    expect(normalized.sqlStatements).toEqual([])
     expect(normalized.status).toBe("completed")
     expect(normalized.createdAt).toBe(0)
   })
@@ -217,6 +280,28 @@ describe("appendDdlEntry：追加、遮蔽、截断与容量淘汰", () => {
     expect(entries[0].command).toBe("mysql -p*** -h db.host -e 'ALTER TABLE t1 ADD c1 INT'")
     expect(entries[0].command).not.toContain("Secret123")
     expect(UUID_V4.test(entries[0].id)).toBe(true)
+  })
+  it("落盘条目自动写入从命令提取的 sqlStatements", async () => {
+    const ddlPath = makeTempDdlPath()
+    await appendDdlEntry(
+      ddlPath,
+      makeInput({
+        command:
+          'cd /x && python3 scripts/hk_otc.py query -q "UPDATE otc_settlement_asset SET amount = 1 WHERE id = 2"',
+        matched: ["UPDATE SET"],
+      }),
+    )
+    const entries = await readDdlEntries(ddlPath)
+    expect(entries[0].sqlStatements).toEqual(["UPDATE otc_settlement_asset SET amount = 1 WHERE id = 2"])
+  })
+  it("集合检索命令 sqlStatements 为空数组", async () => {
+    const ddlPath = makeTempDdlPath()
+    await appendDdlEntry(
+      ddlPath,
+      makeInput({ command: 'grep -rn "CREATE TABLE" migration/', matched: ["CREATE TABLE"] }),
+    )
+    const entries = await readDdlEntries(ddlPath)
+    expect(entries[0].sqlStatements).toEqual([])
   })
   it("超长命令遮蔽后截断至 COMMAND_MAX_LENGTH", async () => {
     const ddlPath = makeTempDdlPath()

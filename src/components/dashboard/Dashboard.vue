@@ -214,12 +214,12 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid #e5e7eb;
+  background: var(--am-mask);
+  border: 1px solid var(--am-border);
   border-radius: 20px;
   font-size: 12px;
-  color: #9ca3af;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  color: var(--am-text-muted);
+  box-shadow: 0 2px 8px var(--am-shadow);
   z-index: 1000;
 }
 

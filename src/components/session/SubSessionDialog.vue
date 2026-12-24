@@ -23,7 +23,7 @@
     <template #header>
       <div class="sub-head">
         <div class="sub-head-avatar">
-          <AvatarIcon
+          <RoleAvatar
             :role-key="node?.roleKey || ''"
             :agent-name="node?.agent || ''"
             :size="40"
@@ -109,7 +109,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import AvatarIcon from '../workbench/AvatarIcon.vue'
+import RoleAvatar from '../workbench/RoleAvatar.vue'
 import AgentRoleFx from './AgentRoleFx.vue'
 import FileDiffDialog from './FileDiffDialog.vue'
 import SessionMessageFlow from '../session/SessionMessageFlow.vue'
@@ -359,9 +359,9 @@ watch(
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 6px;
-  background: #f9fafb;
+  background: var(--am-bg-soft);
   color: #374151;
   font-size: 12px;
   line-height: 18px;
@@ -369,7 +369,7 @@ watch(
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 .sub-file-chip:hover {
-  background: #fff;
+  background: var(--am-bg-card);
   border-color: #409eff;
 }
 .sub-file-dot {
@@ -426,7 +426,7 @@ watch(
   padding: 20px 0;
   text-align: center;
   font-size: 12px;
-  color: #909399;
+  color: var(--am-text-muted);
 }
 
 @keyframes sub-pulse {
@@ -441,6 +441,36 @@ watch(
     animation: none !important;
   }
 }
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底与深色文字，白天原值不变 ===== */
+html.dark .sub-status.st-running {
+  color: #93c5fd;
+}
+html.dark .sub-status.st-completed {
+  color: #86efac;
+}
+html.dark .sub-status.st-failed {
+  color: #fca5a5;
+}
+html.dark .sub-status.st-waiting,
+html.dark .sub-meta,
+html.dark .sub-section-label,
+html.dark .sub-count {
+  color: var(--am-text-muted);
+}
+html.dark .sub-file-chip {
+  color: var(--am-text);
+}
+html.dark .sub-toolbar {
+  background: var(--am-bg-soft);
+  border-color: var(--am-border-soft);
+}
+html.dark .hide-noise-toggle {
+  color: var(--am-text-secondary);
+}
+html.dark .sub-error {
+  color: #fca5a5;
+}
 </style>
 
 <style>
@@ -449,7 +479,7 @@ watch(
 .sg-sub-drawer .el-drawer__header {
   margin-bottom: 0;
   padding: 14px 20px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--am-border);
 }
 .sg-sub-drawer .el-drawer__body {
   display: flex;

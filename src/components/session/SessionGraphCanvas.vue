@@ -2,17 +2,23 @@
   SessionGraphCanvas：会话关系图画布（任务级时间线，2026-12-22 用户确认设计稿）
   - 根会话行：SessionGraphNode 根节点 + 子会话完成进度分段条
   - 任务时间线：每个子会话任务按派发时刻 created 定位在时间轴上，节点在时间轴上下各两层交错排列，
-    节点头像复用 AvatarIcon（首页员工卡片同款卡通头像缩小版，运行中带打字动效），圆点颜色表示任务状态；
+    节点头像复用 RoleAvatar 岗位色头像卡片（运行中带打字动效），圆点颜色表示任务状态；
     时间轴不按小时画网格：任务按派发时刻排序后等距排列，每个任务圆点下方标出自身时间点，总宽度随任务数量伸缩
   - 任务详情卡：点击任务节点或时间点，下方展示任务全名称、岗位、任务状态（失败附失败原因）、
     执行结果，右侧展示生成的文件（点击文件 chip 打开差异弹窗）；
     头部左侧小眼睛按钮点击查看任务会话（2026-12-22 用户要求：去掉底部「查看任务会话」按钮，
-    改为点击小眼睛透传 open-node 打开任务完整会话弹窗）
+    改为点击小眼睛透传 open-node 打开任务完整会话弹窗）；
+    2026-12-23 用户要求：git_admin 岗位任务明细卡增加「Git 提交流程」二级入口（默认收起），
+    展开后展示当前项目提交历史（逻辑复用首页 GitAdminLog），分支名与 tag 点击自动复制；
+    其它岗位按统一注册表（taskDetailPanels.js）挂专项二级入口：所有岗位先展示通用「变更概览」
+    （直接统计 node.files），DBA 挂「DDL 审计」、测试/前端挂「验证回执」、
+    后端挂「接口与变更」、架构师挂「设计文档」，未注册岗位只展示变更概览
   - 根会话行（首席技术官那一行）：展示根会话最新一条带正文消息（角色 + 时间 + 正文两行截断），
     随页面每 5 秒轮询与续聊发送后刷新实时更新（2026-12-22 用户要求）
   - 运行中任务气泡（2026-12-22 用户要求）：时间线上状态为运行中的任务节点旁渲染会话气泡，
     实时展示该 agent 会话最新一条带正文消息（节点上侧气泡在上方、下侧气泡在下方）；
-    气泡宽度随正文长度自适应，限制最大宽度 240px、最窄 88px 与最大三行（45px）
+    气泡宽度随正文长度自适应，限制最大宽度 240px、最窄 88px 与最大三行（45px）；
+    2026-12-23 用户要求：气泡可点击，点击透传 open-bubble 打开会话抽屉并自动定位到该任务会话
   - 顶部四态统计筛选：不匹配状态的任务节点与圆点变淡
   - 根节点（首席技术官会话）支持点击打开详情抽屉与文件差异弹窗
   - 所有持续动画在 prefers-reduced-motion: reduce 下关闭
@@ -31,19 +37,25 @@
             @open-file="(f, n) => emit('open-file', f, n)"
           />
         </div>
-        <div class="sg-root-side">
-          <div class="sg-root-side-head">
-            <span>子会话进度</span>
-            <span><b>{{ stats.completed }}</b> / {{ stats.total }} 已完成</span>
+        <div class="sg-root-status-area">
+          <!-- 四态状态筛选（2026-12-23 优化：由页顶栏迁到子会话进度左侧） -->
+          <div class="sg-root-stats">
+            <slot name="root-stats" />
           </div>
-          <div class="sg-segbar" role="img" :aria-label="progressLabel">
-            <span
-              v-for="seg in progressSegs"
-              :key="seg.key"
-              class="sg-seg"
-              :class="'seg-' + seg.key"
-              :style="{ flex: seg.count }"
-            />
+          <div class="sg-root-side">
+            <div class="sg-root-side-head">
+              <span>子会话进度</span>
+              <span><b>{{ stats.completed }}</b> / {{ stats.total }} 已完成</span>
+            </div>
+            <div class="sg-segbar" role="img" :aria-label="progressLabel">
+              <span
+                v-for="seg in progressSegs"
+                :key="seg.key"
+                class="sg-seg"
+                :class="'seg-' + seg.key"
+                :style="{ flex: seg.count }"
+              />
+            </div>
           </div>
         </div>
         <!-- 根会话最新一条会话内容（2026-12-22 用户要求：首席技术官那一行实时更新最新会话） -->
@@ -97,7 +109,7 @@
                 @click="selectTask(it.index)"
               >
                 <span class="sg-task-avatar">
-                  <AvatarIcon
+                  <RoleAvatar
                     :role-key="it.node.roleKey"
                     :agent-name="it.node.agent"
                     :size="26"
@@ -107,20 +119,24 @@
                 <span class="sg-task-name">{{ nodeTitle(it.node) }}</span>
                 <span class="sg-task-status" aria-hidden="true" />
               </button>
-              <!-- 运行中任务会话气泡（2026-12-22 用户要求：节点旁实时展示 agent 最新会话内容） -->
-              <div
+              <!-- 运行中任务会话气泡（2026-12-22 用户要求：节点旁实时展示 agent 最新会话内容；
+                   2026-12-23：气泡可点击，透传 open-bubble 打开会话抽屉并自动定位到该任务会话） -->
+              <button
                 v-if="it.status === 'running' && taskLatestOf(it.node)"
+                type="button"
                 class="sg-task-bubble"
                 :class="it.side === 'up' ? 'is-up' : 'is-down'"
                 :style="bubbleStyle(it)"
-                :title="bubbleTitle(it.node)"
+                :title="bubbleTitle(it.node) + '（点击打开会话）'"
+                :aria-label="'打开当前会话：' + nodeTitle(it.node)"
+                @click.stop="openBubble(it)"
               >
                 <div class="sg-bubble-meta">
                   <span class="sg-bubble-role" :class="'is-' + taskLatestOf(it.node).role">{{ taskLatestOf(it.node).roleLabel }}</span>
                   <span v-if="bubbleTime(it)" class="sg-bubble-time">{{ bubbleTime(it) }}</span>
                 </div>
                 <p class="sg-bubble-text">{{ taskLatestOf(it.node).text }}</p>
-              </div>
+              </button>
             </template>
           </div>
         </div>
@@ -139,7 +155,7 @@
               <el-icon><View /></el-icon>
             </button>
             <span class="sg-detail-avatar">
-              <AvatarIcon
+              <RoleAvatar
                 :role-key="selectedItem.node.roleKey"
                 :agent-name="selectedItem.node.agent"
                 :size="40"
@@ -186,6 +202,47 @@
               </div>
             </div>
           </div>
+
+          <!-- 通用变更概览：所有岗位直接基于生成文件统计增删行与分类，不额外请求 -->
+          <TaskChangeSummary :files="selectedFiles" />
+
+          <!-- 岗位专项二级入口：默认收起，点开才拉数据，切换任务自动收起 -->
+          <!-- git_admin 岗位专项：当前项目 Git 提交流程（默认收起，点击二级按钮展开，分支/tag 可点击复制） -->
+          <TaskGitFlow
+            v-if="selectedIsGitAdmin"
+            :directory="directory"
+            :task-id="selectedTaskId"
+          />
+          <!-- DBA 岗位专项：当前任务 DDL 审计 -->
+          <TaskDdlPanel
+            v-else-if="selectedPanelKey === 'ddl'"
+            :task-id="selectedTaskId"
+            :created="selectedItem.node.created"
+            :updated="selectedItem.node.updated"
+          />
+          <!-- 测试工程师 / 前端工程师专项：验证回执（前端另列改动组件与校验脚本） -->
+          <TaskReceiptPanel
+            v-else-if="selectedPanelKey === 'receipt'"
+            :task-id="selectedTaskId"
+            :mode="receiptMode"
+            :files="selectedFiles"
+            @open-file="openSelectedFile"
+          />
+          <!-- 后端工程师专项：路由候选与改动文件 -->
+          <TaskBackendPanel
+            v-else-if="selectedPanelKey === 'backend-change'"
+            :task-id="selectedTaskId"
+            :files="selectedFiles"
+            @open-file="openSelectedFile"
+          />
+          <!-- 架构师专项：设计文档产出与方案文档目录候选 -->
+          <TaskArchitectDocPanel
+            v-else-if="selectedPanelKey === 'docs'"
+            :task-id="selectedTaskId"
+            :files="selectedFiles"
+            :directory="directory"
+            @open-file="openSelectedFile"
+          />
         </section>
       </template>
     </div>
@@ -196,7 +253,14 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { View } from '@element-plus/icons-vue'
 import SessionGraphNode from './SessionGraphNode.vue'
-import AvatarIcon from '../workbench/AvatarIcon.vue'
+import RoleAvatar from '../workbench/RoleAvatar.vue'
+import TaskGitFlow from './TaskGitFlow.vue'
+import TaskChangeSummary from './TaskChangeSummary.vue'
+import TaskDdlPanel from './TaskDdlPanel.vue'
+import TaskReceiptPanel from './TaskReceiptPanel.vue'
+import TaskBackendPanel from './TaskBackendPanel.vue'
+import TaskArchitectDocPanel from './TaskArchitectDocPanel.vue'
+import { taskPanelKeyOf } from '../../utils/taskDetailPanels.js'
 import {
   buildTaskTimeline,
   taskFailureReason,
@@ -217,10 +281,12 @@ const props = defineProps({
   // 根会话（首席技术官）最新一条带正文消息：{ id, role, roleLabel, created, text } 或 null
   rootLatestMessage: { type: Object, default: null },
   // 运行中子会话最新一条带正文消息映射：{ [sessionID]: { id, role, roleLabel, created, text } }（时间线气泡用）
-  taskLatestMessages: { type: Object, default: () => ({}) }
+  taskLatestMessages: { type: Object, default: () => ({}) },
+  // 当前项目目录（根会话 location.directory）：git_admin 任务明细的 Git 提交流程按此过滤项目记录
+  directory: { type: String, default: '' }
 })
 
-const emit = defineEmits(['open-node', 'open-file'])
+const emit = defineEmits(['open-node', 'open-file', 'open-bubble'])
 
 // 时间线布局常量（与模板样式保持一致）
 const AXIS_Y = 150
@@ -281,6 +347,13 @@ function taskLatestOf(node) {
 function bubbleTitle(node) {
   const msg = taskLatestOf(node)
   return msg ? `${msg.roleLabel}：${msg.text}` : ''
+}
+
+// 点击运行中任务气泡：透传该任务节点（会话 id）给页面打开会话抽屉，抽屉自动定位到该会话
+function openBubble(item) {
+  const node = item && item.node ? item.node : null
+  if (!node || typeof node.id !== 'string' || !node.id) return
+  emit('open-bubble', node)
 }
 
 // 气泡时间：当天只显示时:分，跨天带月-日（与弹窗口径一致）
@@ -464,6 +537,30 @@ const selectedFiles = computed(() => {
   const files = selectedItem.value?.node?.files
   return Array.isArray(files) ? files.filter((f) => f && typeof f.file === 'string' && f.file) : []
 })
+
+// 选中任务是否 git_admin 岗位（2026-12-23：仅该岗位明细卡展示当前项目 Git 提交流程二级入口）
+const selectedIsGitAdmin = computed(() => {
+  const node = selectedItem.value?.node
+  return !!node && (node.roleKey === 'git_admin' || node.agent === 'git_admin')
+})
+
+// 选中任务会话 id：传给 TaskGitFlow 用于切换任务时收起并清空旧数据
+const selectedTaskId = computed(() => {
+  const id = selectedItem.value?.node?.id
+  return typeof id === 'string' ? id : ''
+})
+
+// 岗位专项面板 key：统一从 taskDetailPanels 注册表解析，未注册岗位返回空串（只展示通用变更概览）
+const selectedPanelKey = computed(() => taskPanelKeyOf(selectedItem.value?.node?.roleKey))
+
+// 验证回执面板模式：前端工程师额外展示改动组件与校验脚本，其余（测试工程师）只展示验证回执
+const receiptMode = computed(() => (selectedItem.value?.node?.roleKey === 'frontend' ? 'frontend' : 'tester'))
+
+// 专项面板内点击文件：透传给页面打开文件差异弹窗
+function openSelectedFile(f) {
+  if (!selectedItem.value) return
+  emit('open-file', f, selectedItem.value.node)
+}
 </script>
 
 <style scoped>
@@ -476,9 +573,9 @@ const selectedFiles = computed(() => {
 .graph-board {
   box-sizing: border-box;
   padding: 12px 0 14px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 16px;
-  background: #fff;
+  background: var(--am-bg-card);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
@@ -500,11 +597,23 @@ const selectedFiles = computed(() => {
   min-width: 280px;
   max-width: 640px;
 }
-.sg-root-side {
-  flex: 0 1 240px;
-  width: 240px;
-  max-width: 100%;
+.sg-root-status-area {
+  flex: 1 1 460px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   margin-left: auto;
+}
+.sg-root-stats {
+  min-width: 0;
+}
+.sg-root-side {
+  flex: 0 1 220px;
+  width: 220px;
+  max-width: 100%;
 }
 .sg-root-side-head {
   display: flex;
@@ -686,9 +795,9 @@ const selectedFiles = computed(() => {
   max-width: 178px;
   height: 40px;
   padding: 0 9px 0 4px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 20px 10px 10px 20px;
-  background: #fff;
+  background: var(--am-bg-card);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
   font: inherit;
   white-space: nowrap;
@@ -721,12 +830,6 @@ const selectedFiles = computed(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid #eef2f7;
-  border-radius: 50%;
-  background: #f8fafc;
-  overflow: hidden;
 }
 .sg-task-name {
   font-size: 12px;
@@ -760,9 +863,21 @@ const selectedFiles = computed(() => {
   padding: 6px 8px;
   border: 1px solid #bfdbfe;
   border-radius: 10px;
-  background: #fff;
+  background: var(--am-bg-card);
   box-shadow: 0 4px 14px rgba(37, 99, 235, 0.14);
-  pointer-events: none;
+  /* 2026-12-23：气泡可点击打开会话抽屉（原 pointer-events: none 已移除） */
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+.sg-task-bubble:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.22);
+}
+.sg-task-bubble:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
 }
 .sg-task-bubble::after {
   content: '';
@@ -771,7 +886,7 @@ const selectedFiles = computed(() => {
   width: 8px;
   height: 8px;
   margin-left: -4px;
-  background: #fff;
+  background: var(--am-bg-card);
   border: 1px solid #bfdbfe;
   transform: rotate(45deg);
 }
@@ -833,9 +948,9 @@ const selectedFiles = computed(() => {
 .sg-task-detail {
   margin: 12px 14px 4px;
   padding: 12px 14px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--am-bg-card);
 }
 .sg-detail-head {
   display: flex;
@@ -847,12 +962,6 @@ const selectedFiles = computed(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
-  height: 46px;
-  border: 1px solid #eef2f7;
-  border-radius: 50%;
-  background: #f8fafc;
-  overflow: hidden;
 }
 .sg-detail-title-wrap {
   min-width: 0;
@@ -1043,6 +1152,192 @@ const selectedFiles = computed(() => {
   .sg-task-node,
   .sg-last-eye {
     transition: none !important;
+  }
+}
+
+/* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底/浅色状态 pill，白天原值不变 ===== */
+/* 根会话行：米黄渐变与浅金边转琥珀暗底 */
+html.dark .sg-root-row {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, #141414 60%);
+}
+html.dark .sg-root-side-head {
+  color: var(--am-text-muted);
+}
+html.dark .sg-root-side-head b {
+  color: #86efac;
+}
+html.dark .sg-segbar {
+  background: var(--am-bg-hover);
+}
+html.dark .sg-root-latest {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-root-latest-meta {
+  color: var(--am-text-muted);
+}
+html.dark .sg-root-latest-label {
+  color: #fcd34d;
+}
+html.dark .sg-root-latest-role {
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-root-latest-role.is-assistant {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+html.dark .sg-root-latest-role.is-user {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+html.dark .sg-root-latest-text {
+  color: var(--am-text);
+}
+html.dark .sg-timeline-hd {
+  color: var(--am-text-muted);
+}
+html.dark .sg-timeline-title {
+  color: var(--am-text);
+}
+html.dark .sg-axis {
+  background: var(--am-border);
+}
+html.dark .sg-dot-time {
+  color: var(--am-text-muted);
+}
+html.dark .sg-stem {
+  border-left-color: var(--am-border-soft);
+}
+/* 状态点白环转卡片底（彩色状态点保留） */
+html.dark .sg-dot {
+  border-color: var(--am-bg-card);
+}
+/* 任务节点卡：失败红底、运行蓝底、激活琥珀底转半透明暗色 */
+html.dark .sg-task-node.st-failed {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.16);
+}
+html.dark .sg-task-node.st-running {
+  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.16);
+}
+html.dark .sg-task-node.is-active {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.16);
+}
+html.dark .sg-task-name {
+  color: var(--am-text);
+}
+html.dark .sg-task-node.st-failed .sg-task-name {
+  color: #fca5a5;
+}
+html.dark .sg-task-node.st-running .sg-task-name {
+  color: #93c5fd;
+}
+html.dark .sg-task-bubble {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+html.dark .sg-task-bubble::after {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+html.dark .sg-bubble-meta {
+  color: var(--am-text-muted);
+}
+html.dark .sg-bubble-role {
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-bubble-role.is-assistant {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+html.dark .sg-bubble-role.is-user {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+html.dark .sg-bubble-text {
+  color: var(--am-text);
+}
+html.dark .sg-detail-title {
+  color: var(--am-text);
+}
+/* 详情卡状态 pill 转半透明暗色 */
+html.dark .sg-badge.is-completed {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+html.dark .sg-badge.is-running {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+html.dark .sg-badge.is-failed {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+html.dark .sg-badge.is-waiting,
+html.dark .sg-badge.is-role {
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-detail-meta {
+  color: var(--am-text-muted);
+}
+html.dark .sg-detail-files-panel {
+  border-left-color: var(--am-border-soft);
+}
+html.dark .sg-detail-files-title {
+  color: var(--am-text-muted);
+}
+html.dark .sg-detail-grid dt {
+  color: var(--am-text-muted);
+}
+html.dark .sg-detail-grid dd {
+  color: var(--am-text);
+}
+html.dark .sg-failure {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+html.dark .sg-file-chip {
+  border-color: var(--am-border-soft);
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-file-chip:hover,
+html.dark .sg-file-chip:focus-visible {
+  color: #93c5fd;
+}
+html.dark .sg-detail-empty {
+  color: var(--am-text-muted);
+}
+html.dark .sg-last-eye {
+  border-color: var(--am-border);
+  background: var(--am-bg-hover);
+  color: var(--am-text-secondary);
+}
+html.dark .sg-last-eye:hover,
+html.dark .sg-last-eye:focus-visible {
+  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+html.dark .sg-empty-hint {
+  border-color: var(--am-border-soft);
+  background: var(--am-bg-soft);
+}
+html.dark .sg-empty-title {
+  color: var(--am-text);
+}
+html.dark .sg-empty-desc {
+  color: var(--am-text-muted);
+}
+/* 窄屏下文件面板分隔线同步换变量 */
+@media (max-width: 560px) {
+  html.dark .sg-detail-files-panel {
+    border-top-color: var(--am-border-soft);
   }
 }
 </style>

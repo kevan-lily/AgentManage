@@ -67,6 +67,17 @@ const templateContent = descriptor.template?.content ?? ''
 assert(/<BriefingCard\b/.test(templateContent), '模板挂载 <BriefingCard />（顶部通栏简报）')
 assert(/<AgentEditor\b/.test(templateContent), '模板挂载 <AgentEditor />（左栏工位卡片墙）')
 
+// ---------- 3b. 会话关系图嵌入工作台（2026-12-23）：位于员工简报下面、两栏上面 ----------
+assert(/import\s+SessionGraphPage\s+from\s+'\.\.\/session\/SessionGraphPage\.vue'/.test(setupContent),
+  "script setup 含 SessionGraphPage import（'../session/SessionGraphPage.vue'）")
+assert(/<SessionGraphPage\b[^>]*embedded/.test(templateContent), '模板以 embedded 模式挂载 <SessionGraphPage />')
+assert(
+  templateContent.indexOf('<BriefingCard') > 0
+    && templateContent.indexOf('<SessionGraphPage') > templateContent.indexOf('<BriefingCard')
+    && templateContent.indexOf('class="workbench-row"') > templateContent.indexOf('<SessionGraphPage'),
+  '布局顺序：紧凑员工简报 → 会话关系图 → 原左右两栏（工位卡片墙 + 任务栏）'
+)
+
 // ---------- 4. 右栏任务栏真组件（Task 10）：TaskBoard import + 挂载 + agents 绑定 ----------
 assert(/import\s+TaskBoard\s+from\s+'\.\/TaskBoard\.vue'/.test(setupContent),
   "script setup 含 TaskBoard import（'./TaskBoard.vue'，占位已替换为真组件）")

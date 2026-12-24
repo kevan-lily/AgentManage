@@ -53,6 +53,128 @@ export function firstMatchSnippet(command, matched) {
 }
 
 /**
+ * 按分号拆分 SQL 语句（忽略引号内的分号），每条压缩空白。
+ * @param {string} text 引号内提取出的 SQL 文本
+ * @returns {string[]} 拆分后的语句列表
+ */
+function splitSqlStatements(text) {
+  const out = []
+  let buf = ''
+  let quote = ''
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quote) {
+      buf += ch
+      if (ch === '\\' && i + 1 < text.length) {
+        buf += text[++i]
+        continue
+      }
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      buf += ch
+      continue
+    }
+    if (ch === ';') {
+      const stmt = buf.replace(/\s+/g, ' ').trim()
+      if (stmt) out.push(stmt)
+      buf = ''
+      continue
+    }
+    buf += ch
+  }
+  const last = buf.replace(/\s+/g, ' ').trim()
+  if (last) out.push(last)
+  return out
+}
+
+/** SQL 语句起始关键字：只识别常见可执行 SQL（查询 / 表结构 / 数据变更） */
+const SQL_STATEMENT_START =
+  /^(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|RENAME|MERGE|WITH|CALL|SET|GRANT|REVOKE)\b/i
+
+/** 命令包含数据库执行入口（避免把 grep/sed/awk 搜索词误当执行过的 SQL） */
+const DB_EXEC_HINT = /(hk_otc\.py|(?:^|[^\w])(?:mysql|mariadb|psql|sqlite3)(?:$|[^\w])|\.execute\s*\()/i
+
+/** 引号内的转义还原：\" -> "、\\ -> \ */
+function unescapeQuotedSql(raw) {
+  return raw.replace(/\\(["'`\\])/g, '$1')
+}
+
+/**
+ * 从 shell 命令文本中提取实际执行的 SQL 语句（按出现顺序去重）：
+ * 识别 hk_otc.py / mysql / psql 的 -q / --query / -e / --execute 内联参数、
+ * python .execute(...) 调用与 ddl/sql 变量赋值；grep/sed 等纯文件检索命令返回空数组。
+ * 与插件端 extractSqlStatements 同口径（旧条目无 sqlStatements 字段时前端兜底提取）。
+ * @param {string} command 已遮蔽密码的命令文本
+ * @returns {string[]} 提取出的 SQL 语句列表
+ */
+export function extractSqlStatementsFromCommand(command) {
+  const src = typeof command === 'string' ? command : ''
+  if (!src.trim() || !DB_EXEC_HINT.test(src)) return []
+  const candidates = []
+  const pushQuoteArg = (raw, index) => {
+    if (typeof raw === 'string' && raw.trim()) candidates.push({ index, raw })
+  }
+  const quoted = `(["'\x60])((?:\\\\[\\s\\S]|[^\\\\])*?)\\1`
+  // 1) 命令行内联 SQL：-q "..." / --query "..." / -e "..." / --execute="..."
+  const argRe = new RegExp(`(?:^|\\s)(?:-q|--query|-e|--execute)(?:=|\\s+)${quoted}`, 'gi')
+  let m
+  while ((m = argRe.exec(src)) !== null) pushQuoteArg(unescapeQuotedSql(m[2] ?? ''), m.index)
+  // 2) python .execute("...") / .execute('...')
+  const execRe = new RegExp(`\\.execute\\s*\\(\\s*${quoted}`, 'gi')
+  while ((m = execRe.exec(src)) !== null) pushQuoteArg(unescapeQuotedSql(m[2] ?? ''), m.index)
+  // 3) ddl/sql 变量赋值：ddl = 'CREATE TEMPORARY TABLE ...'
+  const assignRe = new RegExp(`\\b(?:ddl|sql|query|stmt|statement)\\s*=\\s*${quoted}`, 'gi')
+  while ((m = assignRe.exec(src)) !== null) pushQuoteArg(unescapeQuotedSql(m[2] ?? ''), m.index)
+  // 按在命令中的出现顺序排列，保证多语句展示顺序与执行顺序一致
+  candidates.sort((a, b) => a.index - b.index)
+
+  const seen = new Set()
+  const statements = []
+  for (const { raw } of candidates) {
+    for (const stmt of splitSqlStatements(raw)) {
+      if (!SQL_STATEMENT_START.test(stmt)) continue
+      if (seen.has(stmt)) continue
+      seen.add(stmt)
+      statements.push(stmt)
+    }
+  }
+  return statements
+}
+
+/**
+ * 条目实际执行的 SQL 语句：优先读插件落盘的 sqlStatements 数组，
+ * 旧条目缺省时由 command 兜底提取。文件检索命中（grep/sed 等）返回空数组。
+ * @param {{ sqlStatements?: string[], command?: string }} entry DdlEntry 形态
+ * @returns {string[]} SQL 语句列表
+ */
+export function ddlSqlStatements(entry) {
+  const stored = Array.isArray(entry?.sqlStatements)
+    ? entry.sqlStatements.filter((s) => typeof s === 'string' && s.trim() !== '')
+    : []
+  if (stored.length) return stored
+  return extractSqlStatementsFromCommand(entry?.command)
+}
+
+/**
+ * 列表摘要：有实际 SQL 时展示首条 SQL 语句（多条附「等 N 条」），
+ * 无 SQL（文件检索/文案命中）回退 firstMatchSnippet 命令片段。
+ * @param {{ sqlStatements?: string[], command?: string, matched?: string[] }} entry DdlEntry 形态
+ * @returns {string} 展示摘要
+ */
+export function ddlDisplaySummary(entry) {
+  const statements = ddlSqlStatements(entry)
+  if (statements.length) {
+    const first = statements[0]
+    const clipped = first.length > 80 ? `${first.slice(0, 80)}…` : first
+    return statements.length > 1 ? `${clipped}（共 ${statements.length} 条）` : clipped
+  }
+  return firstMatchSnippet(entry?.command, entry?.matched)
+}
+
+/**
  * 任务关联反查：把 DDL 条目的 sessionID 反查为所属任务卡标题。
  * @param {{ sessionID?: string }} entry DdlEntry 形态（只消费 sessionID）
  * @param {Array<{ title: string, sessions?: Array<{ sessionID: string }> }>} cards taskboardList().cards（含 sessions[]）
@@ -166,6 +288,20 @@ function openDrawer(entry) {
   drawerVisible.value = true
 }
 
+// 复制 SQL 语句（多条以分号换行连接；无 SQL 时回退复制完整命令）
+async function copySql() {
+  const statements = ddlSqlStatements(activeEntry.value)
+  const text = statements.length
+    ? statements.map((s) => (/;\s*$/.test(s) ? s : `${s};`)).join('\n')
+    : (activeEntry.value?.command ?? '')
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(statements.length ? '已复制 SQL 语句' : '已复制完整命令')
+  } catch {
+    ElMessage.error('复制失败，请手动选中文本复制')
+  }
+}
+
 // 复制完整命令（本地 dev 为 localhost，clipboard API 可用）
 async function copyCommand() {
   try {
@@ -214,9 +350,10 @@ defineExpose({ refresh })
       <div v-for="e in recent" :key="e.id" class="ddl-row" @click="openDrawer(e)">
         <span class="status-dot" :class="e.status === 'error' ? 'dot-error' : 'dot-ok'" />
         <div class="ddl-main">
-          <div class="ddl-statement" :class="{ statementError: e.status === 'error' }">{{ firstMatchSnippet(e.command, e.matched) }}</div>
+          <div class="ddl-statement" :class="{ statementError: e.status === 'error' }">{{ ddlDisplaySummary(e) }}</div>
           <div class="ddl-meta">
             <el-tag size="small" :type="e.status === 'error' ? 'danger' : 'success'">{{ statusText(e.status) }}</el-tag>
+            <span v-if="!ddlSqlStatements(e).length" class="meta-item unexecuted-item">未执行 SQL</span>
             <span v-if="e.matched && e.matched.length" class="meta-item matched-item">{{ e.matched.join(' / ') }}</span>
             <span class="meta-item task-item">{{ resolveTaskTitle(e, cards, sessions).title }}</span>
             <span class="meta-item time-item">{{ formatTime(e.createdAt) }}</span>
@@ -254,7 +391,17 @@ defineExpose({ refresh })
         </div>
         <div class="detail-item detail-command">
           <div class="detail-label">
-            完整命令
+            SQL 语句
+            <el-button size="small" text type="primary" class="copy-btn" @click="copySql">复制</el-button>
+          </div>
+          <template v-if="ddlSqlStatements(activeEntry).length">
+            <pre v-for="(s, i) in ddlSqlStatements(activeEntry)" :key="i" class="command-pre sql-pre">{{ s }}</pre>
+          </template>
+          <span v-else class="detail-value">未执行 SQL（文件检索 / 文案命中，仅留档原始命令）</span>
+        </div>
+        <div class="detail-item detail-command">
+          <div class="detail-label">
+            原始命令
             <el-button size="small" text type="primary" class="copy-btn" @click="copyCommand">复制</el-button>
           </div>
           <pre class="command-pre">{{ activeEntry.command }}</pre>
@@ -294,7 +441,7 @@ defineExpose({ refresh })
 }
 .total-count {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 .error-alert {
   margin-bottom: 8px;
@@ -310,7 +457,7 @@ defineExpose({ refresh })
   align-items: flex-start;
   gap: 10px;
   padding: 10px 4px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--am-border-soft);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -318,7 +465,7 @@ defineExpose({ refresh })
   border-bottom: none;
 }
 .ddl-row:hover {
-  background: #f9fafb;
+  background: var(--am-bg-soft);
 }
 .status-dot {
   width: 8px;
@@ -340,7 +487,7 @@ defineExpose({ refresh })
 .ddl-statement {
   font-family: 'SF Mono', Menlo, Consolas, monospace;
   font-size: 12px;
-  color: #374151;
+  color: var(--am-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -357,10 +504,10 @@ defineExpose({ refresh })
 }
 .meta-item {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 .matched-item {
-  color: #6b7280;
+  color: var(--am-text-secondary);
   font-family: 'SF Mono', Menlo, Consolas, monospace;
 }
 .task-item {
@@ -379,7 +526,7 @@ defineExpose({ refresh })
 }
 .detail-label {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -389,7 +536,7 @@ defineExpose({ refresh })
 }
 .detail-value {
   font-size: 13px;
-  color: #374151;
+  color: var(--am-text-secondary);
   word-break: break-all;
 }
 .mono {
@@ -397,7 +544,7 @@ defineExpose({ refresh })
   font-size: 12px;
 }
 .command-pre {
-  margin: 0;
+  margin: 0 0 6px;
   padding: 12px;
   background: #1f2937;
   color: #e5e7eb;
@@ -409,5 +556,12 @@ defineExpose({ refresh })
   word-break: break-all;
   max-height: 320px;
   overflow: auto;
+}
+.sql-pre {
+  background: #0f2937;
+  color: #d1fae5;
+}
+.unexecuted-item {
+  color: #b45309;
 }
 </style>

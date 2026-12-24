@@ -680,8 +680,8 @@ body {
 }
 
 .app-header {
-  background: #fff;
-  border-bottom: 1px solid #e6e6e6;
+  background: var(--am-bg-card);
+  border-bottom: 1px solid var(--am-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -704,11 +704,11 @@ body {
 .breadcrumb-title {
   font-size: 18px;
   font-weight: 600;
-  color: #303133;
+  color: var(--am-text);
 }
 
 .app-main {
-  background: #f5f7fa;
+  background: var(--am-bg-page);
   padding: 20px;
   overflow-y: auto;
   height: calc(100vh - 56px);
@@ -738,8 +738,8 @@ body {
   gap: 10px;
   padding: 6px 16px;
   font-size: 13px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--am-border);
+  background: var(--am-bg-card);
   color: var(--el-text-color-secondary);
 }
 

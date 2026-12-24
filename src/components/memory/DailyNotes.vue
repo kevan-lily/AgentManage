@@ -803,7 +803,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 /* 数据存放路径提示 */
 .location-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--am-text-muted);
   margin-left: 10px;
 }
 
@@ -822,7 +822,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 .title {
   font-size: 18px;
   font-weight: 600;
-  color: #303133;
+  color: var(--am-text);
 }
 
 .header-actions {
@@ -834,7 +834,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 .filter-bar {
   margin-bottom: 20px;
   padding-bottom: 16px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid var(--am-border-soft);
 }
 
 .filter-left {
@@ -864,7 +864,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 }
 
 .date-icon {
-  color: #909399;
+  color: var(--am-text-muted);
 }
 
 .date-text {
@@ -885,7 +885,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 
 .work-tag.clickable:hover {
   transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 8px var(--am-shadow); /* 白天 0.1 统一为常规阴影 0.08（映射表 rgba(0,0,0,0.0x)→--am-shadow），夜间加深 */
 }
 
 .more-tag {
@@ -910,7 +910,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #909399;
+  color: var(--am-text-muted);
 }
 
 /* 卡片视图 */
@@ -972,14 +972,14 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   align-items: center;
   gap: 6px;
   font-weight: 600;
-  color: #303133;
+  color: var(--am-text);
 }
 
 .note-stats {
   display: flex;
   gap: 12px;
   font-size: 12px;
-  color: #909399;
+  color: var(--am-text-muted);
 }
 
 .note-card-tags {
@@ -990,7 +990,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 }
 
 .note-card-preview {
-  color: #606266;
+  color: var(--am-text-secondary);
   font-size: 13px;
   line-height: 1.6;
   margin-bottom: 12px;
@@ -1010,13 +1010,13 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   display: flex;
   gap: 8px;
   padding-top: 12px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--am-border-soft);
 }
 
 /* 预览对话框 */
 .preview-dialog :deep(.el-dialog__header) {
   padding: 16px 20px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid var(--am-border-soft);
 }
 
 .dialog-header {
@@ -1060,7 +1060,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
 }
 
 .preview-content :deep(code) {
-  background: #f5f7fa;
+  background: var(--am-bg-hover); /* 白天 #f5f7fa 与原值一致，夜间随主题切换 */
   padding: 2px 8px;
   border-radius: 4px;
   font-family: 'Monaco', 'Menlo', monospace;
@@ -1108,7 +1108,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   gap: 10px;
   margin-bottom: 12px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid var(--am-border-soft);
 }
 
 .edit-stats {
@@ -1116,7 +1116,7 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   display: flex;
   gap: 16px;
   font-size: 13px;
-  color: #909399;
+  color: var(--am-text-muted);
 }
 
 .edit-textarea {
@@ -1133,5 +1133,16 @@ watch(() => store.notesList, () => filterNotes(), { deep: true, immediate: true 
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+/* 夜间模式：锚点高亮闪烁动画改用琥珀半透明底，避免夜间亮黄块刺眼
+   （html.dark 由 src/utils/theme.js 驱动；白天 highlight-fade 原值不变） */
+html.dark .preview-content :deep(.highlight-section) {
+  animation-name: highlight-fade-dark;
+}
+
+@keyframes highlight-fade-dark {
+  0% { background-color: rgba(245, 158, 11, 0.2); }
+  100% { background-color: transparent; }
 }
 </style>

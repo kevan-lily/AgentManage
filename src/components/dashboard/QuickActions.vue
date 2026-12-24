@@ -173,7 +173,7 @@ defineExpose({
 .recent-section {
   margin-bottom: 12px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--am-border-soft);
 }
 
 .section-title {
@@ -181,7 +181,7 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
   margin-bottom: 8px;
 }
 
@@ -196,16 +196,16 @@ defineExpose({
   align-items: center;
   gap: 4px;
   padding: 4px 10px;
-  background: #f3f4f6;
+  background: var(--am-bg-hover);
   border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   transition: all 0.2s;
 }
 
 .recent-item:hover {
-  background: #e5e7eb;
+  background: var(--am-border);
 }
 
 .recent-icon {
@@ -226,8 +226,8 @@ defineExpose({
   justify-content: center;
   gap: 8px;
   padding: 16px 12px;
-  background: #f9fafb;
-  border: 1px solid #f3f4f6;
+  background: var(--am-bg-soft);
+  border: 1px solid var(--am-border-soft);
   border-radius: 10px;
   cursor: pointer;
   transition: all 0.2s;
@@ -235,9 +235,9 @@ defineExpose({
 
 .action-card:hover {
   transform: translateY(-2px);
-  background: #f3f4f6;
-  border-color: #e5e7eb;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  background: var(--am-bg-hover);
+  border-color: var(--am-border);
+  box-shadow: 0 4px 12px var(--am-shadow);
 }
 
 .action-card.active {
@@ -250,7 +250,7 @@ defineExpose({
 
 .action-title {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   font-weight: 500;
   text-align: center;
 }

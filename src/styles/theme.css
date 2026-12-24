@@ -1,0 +1,33 @@
+/* 全局语义变量层：--am-* 白天/夜间两套（跟随系统，html.dark 类由 src/utils/theme.js 驱动） */
+/* 白天值与现状硬编码色逐一对齐，白天视觉零变化；夜间值以 Element Plus 暗色体系为基准 */
+/* 彩色状态色（成功/警告/错误/信息/主色）沿用 --el-color-*，不在此层重复定义 */
+
+:root {
+  --am-bg-page: #f5f7fa;            /* 页面主区背景 */
+  --am-bg-card: #fff;               /* 卡片、顶栏、面板背景 */
+  --am-bg-elevated: #fff;           /* 浮层、弹窗、下拉背景 */
+  --am-bg-soft: #f9fafb;            /* 次级底色（气泡、条带） */
+  --am-bg-hover: #f5f7fa;           /* hover 底色 */
+  --am-border: #e6e6e6;             /* 常规边框 */
+  --am-border-soft: #ebeef5;        /* 轻分隔线、虚线 */
+  --am-text: #303133;               /* 主文字 */
+  --am-text-secondary: #606266;     /* 次文字 */
+  --am-text-muted: #909399;         /* 弱文字、占位 */
+  --am-shadow: rgba(0, 0, 0, 0.08); /* 常规阴影 */
+  --am-mask: rgba(255, 255, 255, 0.8); /* 遮罩类底色 */
+}
+
+html.dark {
+  --am-bg-page: #0a0a0a;            /* 页面主区背景 */
+  --am-bg-card: #141414;            /* 卡片、顶栏、面板背景 */
+  --am-bg-elevated: #1d1e1f;        /* 浮层、弹窗、下拉背景 */
+  --am-bg-soft: #1a1a1a;            /* 次级底色（气泡、条带） */
+  --am-bg-hover: #262727;           /* hover 底色 */
+  --am-border: #414243;             /* 常规边框 */
+  --am-border-soft: #363637;        /* 轻分隔线、虚线 */
+  --am-text: #e5eaf3;               /* 主文字 */
+  --am-text-secondary: #cfd3dc;     /* 次文字 */
+  --am-text-muted: #a3a6ad;         /* 弱文字、占位 */
+  --am-shadow: rgba(0, 0, 0, 0.5);  /* 常规阴影 */
+  --am-mask: rgba(0, 0, 0, 0.8);    /* 遮罩类底色 */
+}

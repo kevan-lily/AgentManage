@@ -10,7 +10,6 @@
           :y1="paddingTop + (chartHeight - paddingTop - paddingBottom) * (i - 1) / 3"
           :x2="chartWidth - paddingRight"
           :y2="paddingTop + (chartHeight - paddingTop - paddingBottom) * (i - 1) / 3"
-          stroke="#e5e7eb"
           stroke-dasharray="3,3"
         />
       </g>
@@ -23,7 +22,6 @@
           :x="paddingLeft - 8"
           :y="paddingTop + (chartHeight - paddingTop - paddingBottom) * i / 3 + 4"
           text-anchor="end"
-          fill="#9ca3af"
           font-size="10"
         >
           {{ label }}
@@ -59,7 +57,6 @@
             :cy="point.y"
             r="4"
             fill="#3b82f6"
-            stroke="white"
             stroke-width="2"
             class="data-point"
           />
@@ -194,9 +191,20 @@ function formatTokens(num) {
   width: 100%;
 }
 
+/* 网格线与坐标文字走主题变量：白天浅灰、夜间随 --am-* 自动适配 */
+.grid-lines line {
+  stroke: var(--am-border);
+}
+
+.y-labels text {
+  fill: var(--am-text-muted);
+}
+
 .data-point {
   transition: r 0.2s;
   cursor: pointer;
+  /* 数据点外描边用卡片底色，夜间不再出现刺眼白圈 */
+  stroke: var(--am-bg-card);
 }
 
 .data-point:hover {
@@ -217,7 +225,7 @@ function formatTokens(num) {
 
 .x-label {
   font-size: 10px;
-  color: #6b7280;
+  color: var(--am-text-secondary);
   text-align: center;
   min-width: 30px;
 }

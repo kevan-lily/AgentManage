@@ -144,9 +144,9 @@ function formatTime(ts) {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  background: #fafafa;
+  background: var(--am-bg-soft);
   border-radius: 8px;
-  border-left: 3px solid #e5e7eb;
+  border-left: 3px solid var(--am-border);
 }
 
 .alert-item.alert-info {
@@ -174,7 +174,7 @@ function formatTime(ts) {
 .alert-title {
   font-size: 12px;
   font-weight: 500;
-  color: #374151;
+  color: var(--am-text-secondary);
   margin-bottom: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -183,7 +183,7 @@ function formatTime(ts) {
 
 .alert-desc {
   font-size: 11px;
-  color: #9ca3af;
+  color: var(--am-text-muted);
 }
 
 :deep(.el-empty__description p) {
@@ -201,7 +201,7 @@ function formatTime(ts) {
 }
 
 .alerts-list::-webkit-scrollbar-thumb {
-  background: #e5e7eb;
+  background: var(--am-border);
   border-radius: 2px;
 }
 </style>

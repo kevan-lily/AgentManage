@@ -48,7 +48,7 @@
             <span v-else-if="crownVisible(row.id)" class="corner-badge crown" title="最高管理员">👑 最高管理员</span>
 
             <div class="card-top">
-              <AvatarIcon :role-key="roleKeyOf(row)" :agent-name="row.id" :size="52" />
+              <RoleAvatar :role-key="roleKeyOf(row)" :agent-name="row.id" :size="52" />
               <div class="card-name-line" :class="{ 'is-two-line': row.personaName }">
                 <!-- 中文名主显示（2026-12-16）：有人格名时中文人大字、agent id 降级为灰小字副行；
                      无人格名（explore/general/lizhengkai_skill 等内置）照旧只显示 id。
@@ -98,7 +98,7 @@
     <el-drawer v-model="detailVisible" size="620px" :with-header="true">
       <template #header>
         <div v-if="selected" class="drawer-head">
-          <AvatarIcon :role-key="roleKeyOf(selected)" :agent-name="selected.id" :size="56" />
+          <RoleAvatar :role-key="roleKeyOf(selected)" :agent-name="selected.id" :size="56" />
           <div class="drawer-head-info">
             <div class="drawer-title-line">
               <!-- 中文名主显示（2026-12-16，与卡片墙同规则）：有人格名中文人大字 + id 灰小字副行，无人格名只显示 id -->
@@ -344,7 +344,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { parseAgentFile, serializeAgentFile, FALLBACK_PERSONA_NAMES } from '../../utils/agentfile.js'
 import { AGENT_ROLES, matchRole } from '../../constants/agentRoles.js'
-import AvatarIcon, { crownVisible } from '../workbench/AvatarIcon.vue'
+import RoleAvatar from '../workbench/RoleAvatar.vue'
+import { crownVisible } from '../workbench/AvatarIcon.vue'
 import PermissionRulesTable from '../tools/PermissionRulesTable.vue'
 import AgentWizard from './AgentWizard.vue'
 

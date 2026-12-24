@@ -98,8 +98,9 @@ import { Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { useUsageStore } from '../../stores/usage.js'
 import { matchRole } from '../../constants/agentRoles.js'
-import AvatarIcon from './AvatarIcon.vue'
+import RoleAvatar from './RoleAvatar.vue'
 import SessionMessagesDialog from '../project/SessionMessagesDialog.vue'
+import SessionDeleteButton from '../session/SessionDeleteButton.vue'
 
 // props 无必填：directory 为空（默认）= 全局视角（全队会话）；传入则只看该项目
 const props = defineProps({
@@ -167,6 +168,25 @@ const drawerGroup = computed(() => grouped.value.find((g) => g.agent === drawerA
 function openSession(s) {
   dialogSession.value = s
   msgDialog.value = true
+}
+
+// 执行中判定（仅用于删除确认文案提示）：session.active 实时映射命中 running
+function isSessionRunning(s) {
+  return usageStore.activeSessionMap?.[s.id]?.type === 'running'
+}
+
+// 会话任务删除成功回调（SessionDeleteButton 调完 remove RPC 后触发）：
+// 本地列表即时剔除，关掉同会话详情对话框，被删空的员工明细抽屉一并收起，
+// 并后台刷新运行中映射与用量统计（内部吞异常，不打扰主流程）
+function onSessionDeleted(id) {
+  allSessions.value = allSessions.value.filter((s) => s.id !== id)
+  if (dialogSession.value?.id === id) {
+    msgDialog.value = false
+    dialogSession.value = null
+  }
+  if (!drawerGroup.value) drawerAgent.value = ''
+  usageStore.loadActiveSessions()
+  usageStore.loadUsage()
 }
 
 // 岗位匹配：session.agent 存的是 agent id，到 GET /api/agent 列表找 description 再过 matchRole
@@ -239,18 +259,49 @@ function outcomeTag(s) {
 
 <template>
   <div class="briefing-card" v-loading="loading && allSessions.length === 0">
-    <!-- 卡头：标题 + 时间范围切换 + 手动刷新 -->
-    <div class="briefing-header">
-      <div class="header-left">
-        <span class="briefing-title">📋 员工简报</span>
-        <el-radio-group v-model="rangeDays" size="small">
-          <el-radio-button :value="1">今日</el-radio-button>
-          <el-radio-button :value="7">近 7 天</el-radio-button>
-        </el-radio-group>
+    <!-- 紧凑员工简报条（2026-12-23 改版）：标题 + 时间切换 + 四态小胶囊 + 迷你头像行 + 刷新，单行展示 -->
+    <div class="briefing-bar">
+      <span class="briefing-title">📋 员工简报</span>
+      <el-radio-group v-model="rangeDays" size="small">
+        <el-radio-button :value="1">今日</el-radio-button>
+        <el-radio-button :value="7">近 7 天</el-radio-button>
+      </el-radio-group>
+
+      <!-- 态势行：失败数 > 0 时红色告警；有数据时与标题同行展示 -->
+      <template v-if="!loading && allSessions.length > 0">
+        <div class="stats-inline">
+          <span class="stat-chip">总数 {{ stats.total }}</span>
+          <span class="stat-chip running">运行中 {{ stats.running }}</span>
+          <span class="stat-chip success">完成 {{ stats.done }}</span>
+          <span class="stat-chip" :class="{ danger: stats.failed > 0 }">失败 {{ stats.failed }}</span>
+        </div>
+
+        <!-- 迷你头像：24px 岗位头像 + 工作/空闲状态灯，失败时右上角红点数字；点击开原员工明细抽屉 -->
+        <div class="mini-agent-strip" aria-label="员工迷你头像">
+          <button
+            v-for="g in grouped"
+            :key="g.agent"
+            type="button"
+            class="mini-agent"
+            :title="`${g.agent} · ${g.count} 个任务${g.failed > 0 ? ` · 失败 ${g.failed}` : ''}`"
+            :aria-label="`${g.agent}，${g.count} 个任务${g.failed > 0 ? `，失败 ${g.failed}` : ''}`"
+            @click="openDrawer(g.agent)"
+          >
+            <RoleAvatar :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="24" />
+            <span
+              class="status-dot"
+              :class="isWorkingAgent(g.sessions) ? 'working' : 'idle'"
+            />
+            <span v-if="g.failed > 0" class="mini-agent-failed">{{ g.failed }}</span>
+          </button>
+        </div>
+      </template>
+
+      <div class="briefing-bar-right">
+        <el-button size="small" text @click="refresh" :loading="loading">
+          刷新
+        </el-button>
       </div>
-      <el-button size="small" text @click="refresh" :loading="loading">
-        刷新
-      </el-button>
     </div>
 
     <!-- 加载失败提示（列表清空走空态，不崩溃） -->
@@ -260,62 +311,14 @@ function outcomeTag(s) {
     <el-empty
       v-else-if="!loading && allSessions.length === 0"
       description="在 OpenCode 里发起会话后，这里会出现员工战报"
-      :image-size="80"
+      :image-size="48"
     />
-
-    <template v-else>
-      <!-- 态势行：失败数 > 0 时红色告警 -->
-      <div class="stats-row">
-        <div class="stat">
-          <span class="stat-num">{{ stats.total }}</span>
-          <span class="stat-label">任务总数</span>
-        </div>
-        <div class="stat">
-          <span class="stat-num running">{{ stats.running }}</span>
-          <span class="stat-label">运行中</span>
-        </div>
-        <div class="stat">
-          <span class="stat-num success">{{ stats.done }}</span>
-          <span class="stat-label">完成</span>
-        </div>
-        <div class="stat">
-          <span class="stat-num" :class="{ danger: stats.failed > 0 }">{{ stats.failed }}</span>
-          <span class="stat-label">失败</span>
-        </div>
-      </div>
-
-      <!-- 员工小工位卡：横向 flex wrap 紧凑排布（Task 5），点击开明细抽屉；
-           状态灯 = isWorkingAgent（全部会话最新 time.updated 距今 < 90 秒 → 工作中绿点呼吸，否则灰点） -->
-      <div class="agent-grid">
-        <div
-          v-for="g in grouped"
-          :key="g.agent"
-          class="agent-card"
-          title="点击查看任务明细"
-          @click="openDrawer(g.agent)"
-        >
-          <div class="agent-card-top">
-            <AvatarIcon :role-key="roleKeyOf(g.agent)" :agent-name="g.agent" :size="32" />
-            <span
-              class="status-dot"
-              :class="isWorkingAgent(g.sessions) ? 'working' : 'idle'"
-              :title="isWorkingAgent(g.sessions) ? '工作中' : '空闲'"
-            />
-          </div>
-          <div class="agent-card-meta">
-            <span class="agent-name" :title="g.agent">{{ g.agent }}</span>
-            <span class="agent-count">{{ g.count }} 个任务</span>
-          </div>
-          <el-tag v-if="g.failed > 0" class="agent-failed" size="small" type="danger">失败 {{ g.failed }}</el-tag>
-        </div>
-      </div>
-    </template>
 
     <!-- 员工明细抽屉（Task 5：原行内展开的任务清单整体迁入，保留时间/标题/outcome/model） -->
     <el-drawer :model-value="drawerAgent !== ''" @closed="drawerAgent = ''" size="440px">
       <template #header>
         <div v-if="drawerGroup" class="drawer-header">
-          <AvatarIcon :role-key="roleKeyOf(drawerAgent)" :agent-name="drawerAgent" :size="32" />
+          <RoleAvatar :role-key="roleKeyOf(drawerAgent)" :agent-name="drawerAgent" :size="32" />
           <span class="drawer-name">{{ drawerAgent }}</span>
           <el-tag size="small" type="info">{{ roleNameOf(drawerAgent) }}</el-tag>
           <el-tag v-if="drawerGroup.failed > 0" size="small" type="danger">失败 {{ drawerGroup.failed }}</el-tag>
@@ -338,6 +341,13 @@ function outcomeTag(s) {
                 <el-icon><Clock /></el-icon>
                 {{ formatTime(s.time?.created) }}
               </div>
+              <!-- 删除会话任务：悬停卡片显形小垃圾桶，点击二次确认（默认取消） -->
+              <SessionDeleteButton
+                :session-id="s.id"
+                :session-title="s.title || ''"
+                :running="isSessionRunning(s)"
+                @deleted="onSessionDeleted"
+              />
             </div>
             <div class="session-footer">
               <el-tag v-if="outcomeTag(s)" size="small" :type="outcomeTag(s).type">{{ outcomeTag(s).text }}</el-tag>
@@ -359,108 +369,103 @@ function outcomeTag(s) {
 
 <style scoped>
 .briefing-card {
-  background: #fff;
+  background: var(--am-bg-card); /* 白天 #fff，夜间随主题切换 */
   border-radius: 12px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   overflow: hidden;
 }
-.briefing-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 14px 20px;
-  border-bottom: 1px solid #f3f4f6;
-  background: #fafbfc;
-}
-.header-left {
+/* 紧凑员工简报条（2026-12-23）：高度约 46px，单行排布给下方关系图让出空间 */
+.briefing-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
 }
 .briefing-title {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
   color: #1f2937;
+  white-space: nowrap;
 }
 .error-hint {
-  padding: 12px 20px;
+  padding: 0 14px 8px;
   color: #dc2626;
-  font-size: 13px;
-}
-
-/* 态势行：数字大、标签小（设计文档 5.1；Task 5 紧凑化整体收窄，给工位卡让空间） */
-.stats-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 12px 20px;
-  border-bottom: 1px solid #f3f4f6;
-}
-.stat {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 60px;
-}
-.stat-num {
-  font-size: 18px;
-  font-weight: 700;
-  color: #1f2937;
-  font-family: 'SF Mono', Monaco, monospace;
-  line-height: 1.2;
-}
-.stat-num.success {
-  color: #16a34a;
-}
-.stat-num.running {
-  color: #2563eb;
-}
-.stat-num.danger {
-  color: #dc2626;
-}
-.stat-label {
   font-size: 12px;
-  color: #9ca3af;
-  margin-top: 2px;
 }
 
-/* 员工小工位卡：横向 flex wrap 紧凑排布（Task 5，约 150×64px） */
-.agent-grid {
+/* 四态统计：一行小胶囊（替代原大数字态势行） */
+.stats-inline {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 14px 20px;
+  gap: 6px;
 }
-.agent-card {
-  position: relative;
-  width: 150px;
-  height: 64px;
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  color: #4b5563;
+  background: #f3f4f6;
+  white-space: nowrap;
+}
+.stat-chip.running {
+  color: #2563eb;
+  background: #eff6ff;
+}
+.stat-chip.success {
+  color: #16a34a;
+  background: #f0fdf4;
+}
+.stat-chip.danger {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+/* 迷你头像行：30px 圆按钮内嵌 24px 岗位头像，状态灯贴右下角，失败红徽章贴右上角 */
+.mini-agent-strip {
+  flex: 1 1 240px;
+  min-width: 0;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 10px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  cursor: pointer;
-  transition: all 0.15s;
 }
-.agent-card:hover {
-  border-color: #3b82f6;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
-}
-.agent-card-top {
-  display: flex;
-  flex-direction: column;
+.mini-agent {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+  justify-content: center;
+  border: 1px solid var(--am-border);
+  border-radius: 50%;
+  background: var(--am-bg-card);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.mini-agent:hover,
+.mini-agent:focus-visible {
+  border-color: #3b82f6;
+  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.18);
+}
+.mini-agent:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
 }
 /* 状态灯：working=绿点呼吸（工作中）/ idle=灰点（空闲）；颜色取自既有色板（success 绿 / 标签灰） */
 .status-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  border: 1px solid var(--am-bg-card); /* 描边与头像圆钮底同色，夜间随主题变深不扎眼 */
   flex-shrink: 0;
 }
 .status-dot.working {
@@ -481,29 +486,24 @@ function outcomeTag(s) {
     transform: scale(1.35);
   }
 }
-.agent-card-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0; /* 名字超长时省略号截断 */
-}
-.agent-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: #1f2937;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 88px;
-}
-.agent-count {
-  font-size: 11px;
-  color: #9ca3af;
-}
-.agent-failed {
+.mini-agent-failed {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: -5px;
+  right: -6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+.briefing-bar-right {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 /* 明细抽屉头部与一句话总结 */
@@ -530,10 +530,10 @@ function outcomeTag(s) {
   gap: 8px;
 }
 .session-card {
-  background: #fff;
+  background: var(--am-bg-card);
   border-radius: 12px;
   padding: 12px 16px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--am-border);
   transition: all 0.2s;
   cursor: pointer; /* 点击查看对话上下文 */
 }
@@ -541,6 +541,10 @@ function outcomeTag(s) {
   border-color: #3b82f6;
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
   transform: translateX(4px);
+}
+/* 会话任务删除按钮：悬停任务卡时显形（默认隐藏规则在 SessionDeleteButton 内） */
+.session-card:hover :deep(.session-delete-btn) {
+  opacity: 1;
 }
 .session-header {
   display: flex;
@@ -580,44 +584,32 @@ function outcomeTag(s) {
   font-family: 'SF Mono', Monaco, monospace;
 }
 
-/* 深色模式（与 SessionTimeline 同思路） */
-@media (prefers-color-scheme: dark) {
-  .briefing-card {
-    background: #1f2937;
-    border-color: #374151;
-  }
-  .briefing-header {
-    background: #111827;
-    border-color: #374151;
-  }
-  .briefing-title {
-    color: #e5e7eb;
-  }
-  .stats-row {
-    border-color: #374151;
-  }
-  .stat-num {
-    color: #e5e7eb;
-  }
-  .agent-card {
-    background: #111827;
-    border-color: #374151;
-  }
-  .agent-card:hover {
-    background: #111827;
-  }
-  .agent-name {
-    color: #e5e7eb;
-  }
-  .drawer-name {
-    color: #e5e7eb;
-  }
-  .session-card {
-    background: #111827;
-    border-color: #374151;
-  }
-  .session-title {
-    color: #e5e7eb;
-  }
+/* 夜间模式（与 SessionTimeline 同思路）：主题由 html.dark 类驱动，引用 --am-* 语义变量；
+   卡片/头像底与边框已在上文变量化，夜间自动切换，此处只补文字与胶囊差异项 */
+html.dark .briefing-title {
+  color: var(--am-text);
+}
+html.dark .stat-chip {
+  color: var(--am-text-secondary);
+  background: var(--am-bg-soft);
+}
+html.dark .drawer-name {
+  color: var(--am-text);
+}
+html.dark .session-title {
+  color: var(--am-text-secondary);
+}
+/* 彩色状态胶囊：转半透明同色底 + 同色系浅字（须在上方基础规则之后，否则被基础底色覆盖失去状态语义） */
+html.dark .stat-chip.running {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+}
+html.dark .stat-chip.success {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+}
+html.dark .stat-chip.danger {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
 }
 </style>

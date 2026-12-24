@@ -22,7 +22,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { marked } from 'marked'
-import AvatarIcon from './AvatarIcon.vue'
+import RoleAvatar from './RoleAvatar.vue'
 import SessionConversationDrawer from './SessionConversationDrawer.vue'
 import { getOpencodeClient, getAmuiRpc } from '../../api/client.js'
 import { base64ToUint8Array, uint8ArrayToBase64 } from '../../utils/base64.js'
@@ -57,6 +57,8 @@ const draftMembers = ref([...(props.card.members || [])])
 const draftLeader = ref(props.card.leader || '')
 // 小任务执行勾选草稿（2026-12-17）：严格布尔初始化（脏值容错），与 title/desc 同口径——用户没动过才跟随服务端值
 const draftQuickTrack = ref(props.card.quickTrack === true)
+// 自动交付勾选草稿（2026-12-23 方案 B）：严格布尔初始化，草稿语义同 quickTrack
+const draftAutoDeliver = ref(props.card.autoDeliver === true)
 
 
 // 附件列表比对键（id 序列）：用于判断草稿是否还等于「旧服务端值」，判定规则与 description 一致
@@ -93,6 +95,10 @@ watch(() => props.card, (next, prev) => {
   // 小任务勾选同步规则同队长（单值布尔比较）：用户没动过才跟随新值，动过则保留
   if (draftQuickTrack.value === (prev?.quickTrack === true)) {
     draftQuickTrack.value = next.quickTrack === true
+  }
+  // 自动交付勾选同步规则同小任务：仅用户没动过草稿时跟随服务端新值（2026-12-23 方案 B）
+  if (draftAutoDeliver.value === (prev?.autoDeliver === true)) {
+    draftAutoDeliver.value = next.autoDeliver === true
   }
 })
 
@@ -285,6 +291,7 @@ function buildInput(patch = {}) {
     leader: draftLeader.value,
     members: [...draftMembers.value],
     quickTrack: draftQuickTrack.value === true,
+    autoDeliver: draftAutoDeliver.value === true,
     attachments: draftAttachments.value.map((a) => ({
       id: a.id,
       name: a.name,
@@ -380,7 +387,7 @@ async function onExport() {
     return
   }
   // agentDescriptions 仅运行时注入 buildTaskMd（岗位识别），不进 save input、不落盘
-  const md = buildTaskMd({ ...props.card, members: draftMembers.value, leader: draftLeader.value, agentDescriptions: props.agentDescMap })
+  const md = buildTaskMd({ ...props.card, members: draftMembers.value, leader: draftLeader.value, autoDeliver: draftAutoDeliver.value === true, agentDescriptions: props.agentDescMap })
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -535,6 +542,7 @@ const promptText = computed(() => {
     leader: LAUNCH_LEADER,
     members: draftMembers.value,
     attachments: draftAttachments.value,
+    autoDeliver: draftAutoDeliver.value === true,
     agentDescriptions: props.agentDescMap
   })
   return `请按下方任务单执行，队长负责拆解调度，队员按各自岗位职责承接子任务。\n\n${md}`
@@ -550,6 +558,7 @@ const conversationVisible = ref(false)
 const conversationTaskCard = computed(() => ({
   title: draftTitle.value.trim(),
   quickTrack: draftQuickTrack.value === true,
+  autoDeliver: draftAutoDeliver.value === true,
   description: draftDesc.value || '',
   attachments: (draftAttachments.value || []).map((a) => ({
     id: a.id,
@@ -671,6 +680,8 @@ async function onConfirmLaunch() {
       <el-input v-model="draftTitle" class="title-input" placeholder="任务标题" maxlength="60" />
       <!-- 小任务执行勾选（2026-12-17）：勾选的任务卡按「小任务快优先」流程执行（inline 顺序执行 + 一次终审，跳过 spec/plan 文档与子代理逐任务派发） -->
       <el-checkbox v-model="draftQuickTrack" class="quick-track-check">小任务执行</el-checkbox>
+      <!-- 自动交付勾选（2026-12-23 方案 B）：勾选后任务单带自动交付行，验收通过后自动提交+打 tag+推送 -->
+      <el-checkbox v-model="draftAutoDeliver" class="quick-track-check">自动交付（提交+打 tag+推送）</el-checkbox>
     <!-- 描述区：预览 / 编辑双态（默认预览）；预览走 marked 与 DocumentTree 同口径 -->
     <div class="desc-block">
       <template v-if="descMode === 'preview'">
@@ -764,7 +775,7 @@ async function onConfirmLaunch() {
         <span v-if="name === draftLeader" class="tile-crown">👑</span>
         <!-- 移出：stop 防误触整块的队长转移 -->
         <button type="button" class="tile-kick" title="移出队伍" @click.stop="onKick(name)">×</button>
-        <AvatarIcon :role-key="roleKeyOf(name)" :agent-name="name" :size="44" />
+        <RoleAvatar :role-key="roleKeyOf(name)" :agent-name="name" :size="44" />
         <!-- 中文名优先（2026-12-16）：tile 显示中文人格名，title 悬浮保留 agent id（tileTitle 以 id 开头） -->
         <span class="tile-name">{{ personaNameOf(name) || name }}</span>
         <span v-if="roleNameOf(name)" class="tile-role">{{ roleNameOf(name) }}</span>
@@ -798,7 +809,7 @@ async function onConfirmLaunch() {
         >
           <span v-if="isInTeam(a.id)" class="candidate-check">✓</span>
           <span v-if="isInTeam(a.id) && a.id === draftLeader" class="candidate-crown">👑</span>
-          <AvatarIcon :role-key="roleKeyOf(a.id)" :agent-name="a.id" :size="32" />
+          <RoleAvatar :role-key="roleKeyOf(a.id)" :agent-name="a.id" :size="32" />
           <span class="candidate-name">{{ personaNameOf(a.id) || a.id }}</span>
           <span v-if="roleNameOf(a.id)" class="candidate-role">{{ roleNameOf(a.id) }}</span>
         </div>
@@ -873,7 +884,7 @@ async function onConfirmLaunch() {
           <span class="launch-label">队长</span>
           <!-- 2026-12-17 用户拍板：会话指令统一由首席技术官发起，队长字段只读展示不可选 -->
           <div class="launch-leader">
-            <AvatarIcon :role-key="roleKeyOf(LAUNCH_LEADER)" :agent-name="LAUNCH_LEADER" :size="24" />
+            <RoleAvatar :role-key="roleKeyOf(LAUNCH_LEADER)" :agent-name="LAUNCH_LEADER" :size="24" />
             <span class="launch-leader-name">{{ agentNameOf(LAUNCH_LEADER) }}</span>
             <el-tag v-if="roleNameOf(LAUNCH_LEADER)" size="small" effect="plain">{{ roleNameOf(LAUNCH_LEADER) }}</el-tag>
           </div>
@@ -886,7 +897,7 @@ async function onConfirmLaunch() {
           <span class="launch-label">队员阵容</span>
           <div v-if="draftMembers.length" class="crew-chips">
             <div v-for="name in draftMembers" :key="name" class="crew-chip">
-              <AvatarIcon :role-key="roleKeyOf(name)" :agent-name="name" :size="22" />
+              <RoleAvatar :role-key="roleKeyOf(name)" :agent-name="name" :size="22" />
               <span class="crew-chip-name">{{ name }}</span>
               <el-tag v-if="roleNameOf(name)" size="small" effect="plain">{{ roleNameOf(name) }}</el-tag>
               <span v-if="name === LAUNCH_LEADER" class="leader-badge">👑 队长</span>

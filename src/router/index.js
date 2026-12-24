@@ -19,10 +19,11 @@ const routes = [
     component: () => import('../components/workbench/WorkbenchPage.vue')
   },
   {
-    // 会话关系图页（2026-12-18）：会话抽屉全屏按钮跳转，展示子会话关系与实时状态
+    // 会话关系图（2026-12-23 集成工作台）：旧入口重定向到工作台并保留 sessionId 查询参数，
+    // 工作台默认展示紧凑员工简报与会话关系图
     path: '/session-graph',
     name: 'SessionGraph',
-    component: () => import('../components/session/SessionGraphPage.vue')
+    redirect: (to) => ({ path: '/workbench', query: to.query })
   },
   {
     path: '/agents-md',

@@ -238,11 +238,11 @@ const templateSrc = descriptor.template?.content ?? ''
 assert(templateSrc.includes('el-radio-group'), '模板含 el-radio-group（今日/近7天切换）')
 assert(/el-radio(-button)?\b/.test(templateSrc), '模板含 el-radio 或 el-radio-button 选项')
 assert(templateSrc.includes('SessionMessagesDialog'), '模板含 SessionMessagesDialog（会话详情）')
-assert(templateSrc.includes('AvatarIcon'), '模板含 AvatarIcon（员工头像）')
+assert(templateSrc.includes('RoleAvatar'), '模板含 RoleAvatar（岗位色头像卡片）')
 assert(/import\s+SessionMessagesDialog\s+from\s+'\.\.\/project\/SessionMessagesDialog\.vue'/.test(setupSrc),
   "import 路径正确: '../project/SessionMessagesDialog.vue'")
-assert(/import\s+AvatarIcon\s+from\s+'\.\/AvatarIcon\.vue'/.test(setupSrc),
-  "import 路径正确: './AvatarIcon.vue'")
+assert(/import\s+RoleAvatar\s+from\s+'\.\/RoleAvatar\.vue'/.test(setupSrc),
+  "import 路径正确: './RoleAvatar.vue'")
 assert(/import\s*\{[^}]*matchRole[^}]*\}\s*from\s+'\.\.\/\.\.\/constants\/agentRoles\.js'/.test(setupSrc),
   "import 路径正确: matchRole from '../../constants/agentRoles.js'")
 assert(/matchRole\s*\(/.test(setupSrc), 'matchRole 在组件内被实际调用（岗位徽章）')
@@ -256,6 +256,12 @@ assert(templateSrc.includes('el-drawer'), '模板含 el-drawer（员工明细抽
 assert(templateSrc.includes('status-dot'), '模板含状态灯 class：status-dot')
 assert(/\bworking\b/.test(templateSrc), '模板含状态灯 class：working（工作中·绿）')
 assert(/\bidle\b/.test(templateSrc), '模板含状态灯 class：idle（空闲·灰）')
+// 2026-12-23 紧凑条改版契约：迷你头像（24px RoleAvatar）+ 单行胶囊统计，替代大工位卡网格
+assert(templateSrc.includes('mini-agent-strip') && templateSrc.includes('mini-agent')
+  && /<RoleAvatar[^>]*:size="24"/.test(templateSrc) && !templateSrc.includes('agent-grid'),
+  '紧凑员工简报使用 24px 迷你头像条（点击仍开原明细抽屉），移除大工位卡网格')
+assert(templateSrc.includes('stat-chip') && templateSrc.includes('stats-inline')
+  && !templateSrc.includes('stats-row'), '四态统计改为单行小胶囊（stats-inline / stat-chip）')
 
 // ---------- 7. 模板绑定对照 + 负向自检（照抄 verify-dashboard-sfc.mjs） ----------
 // 收集模板里用到的标识符：mustache 插值、指令值、动态参数（locals 返回模板局部变量集合）

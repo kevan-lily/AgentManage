@@ -503,6 +503,10 @@ export const Amui = Rpc.define({
           leader: string
           members: string[]
           directory?: string
+          /** 小任务执行标记（2026-12-17）：true 按快优先流程执行 */
+          quickTrack?: boolean
+          /** 自动交付标记（2026-12-23 方案 B）：true 时任务单输出自动交付行 */
+          autoDeliver?: boolean
           /** 该卡已发起的 OpenCode 会话（normalizeCard 对旧文件缺键归一 []） */
           sessions?: TaskCardSession[]
           /** 该卡上传的附件元数据（normalizeCard 对旧文件缺键归一 []） */
@@ -527,6 +531,10 @@ export const Amui = Rpc.define({
         leader: string
         members: string[]
         directory?: string
+        /** 小任务执行标记（2026-12-17）：可选布尔，显式传入才覆盖 */
+        quickTrack?: boolean
+        /** 自动交付标记（2026-12-23 方案 B）：可选布尔，显式传入才覆盖 */
+        autoDeliver?: boolean
         /** 已发起会话列表；可选——显式传入才覆盖，前端不传时不清掉已记录的会话 */
         sessions?: TaskCardSession[]
         /** 附件元数据列表；可选——显式传入才覆盖，不传时保留卡上既有附件 */

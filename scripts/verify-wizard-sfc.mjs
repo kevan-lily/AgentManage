@@ -203,10 +203,10 @@ if (stepShowCount >= 3) pass(`三步分步容器齐备（v-show="step…" × ${s
 else fail(`分步容器不足：v-show="step…" 仅 ${stepShowCount} 处（需三步）`)
 
 // 第 1 步岗位卡片：AvatarIcon + 岗位名 + duty + 默认岗位
-if (setupSrc.includes("from '../workbench/AvatarIcon.vue'")) pass('岗位卡片复用 AvatarIcon 头像组件')
-else fail('未引入 AvatarIcon 头像组件')
-if (/:role-key=/.test(tplSrc) && /:agent-name=/.test(tplSrc)) pass('AvatarIcon 绑定 role-key 与 agent-name')
-else fail('AvatarIcon 缺少 role-key / agent-name 绑定')
+if (setupSrc.includes("from '../workbench/RoleAvatar.vue'")) pass('岗位卡片复用 RoleAvatar 岗位色头像卡片')
+else fail('未引入 RoleAvatar 岗位色头像卡片')
+if (/:role-key=/.test(tplSrc) && /:agent-name=/.test(tplSrc)) pass('RoleAvatar 绑定 role-key 与 agent-name')
+else fail('RoleAvatar 缺少 role-key / agent-name 绑定')
 if (/\.duty/.test(tplSrc) || /\.duty/.test(setupSrc)) pass('岗位卡片展示 duty 一句话')
 else fail('岗位卡片缺少 duty 展示')
 if (/\.name/.test(tplSrc) && /role-grid|role-card/.test(tplSrc)) pass('岗位卡片展示岗位名（卡片容器 role-grid/role-card）')

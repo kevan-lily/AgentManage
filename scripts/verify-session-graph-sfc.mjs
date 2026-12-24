@@ -65,11 +65,18 @@ function inspectSfc(relPath) {
 // ===== 组件编译零错误 =====
 
 const fx = inspectSfc('src/components/session/AgentRoleFx.vue')
+const roleAvatar = inspectSfc('src/components/workbench/RoleAvatar.vue')
 const node = inspectSfc('src/components/session/SessionGraphNode.vue')
 const canvas = inspectSfc('src/components/session/SessionGraphCanvas.vue')
 const diff = inspectSfc('src/components/session/FileDiffDialog.vue')
 const sub = inspectSfc('src/components/session/SubSessionDialog.vue')
 const page = inspectSfc('src/components/session/SessionGraphPage.vue')
+const tgf = inspectSfc('src/components/session/TaskGitFlow.vue')
+const tcs = inspectSfc('src/components/session/TaskChangeSummary.vue')
+const tdp = inspectSfc('src/components/session/TaskDdlPanel.vue')
+const trp = inspectSfc('src/components/session/TaskReceiptPanel.vue')
+const tbp = inspectSfc('src/components/session/TaskBackendPanel.vue')
+const tap = inspectSfc('src/components/session/TaskArchitectDocPanel.vue')
 const app = inspectSfc('src/App.vue')
 const drawer = inspectSfc('src/components/workbench/SessionConversationDrawer.vue')
 
@@ -87,6 +94,12 @@ assert(canvas.exists && canvas.errors.length === 0, 'SessionGraphCanvas.vue 存�
 assert(diff.exists && diff.errors.length === 0, 'FileDiffDialog.vue 存在且编译零错误')
 assert(sub.exists && sub.errors.length === 0, 'SubSessionDialog.vue 存在且编译零错误')
 assert(page.exists && page.errors.length === 0, 'SessionGraphPage.vue 存在且编译零错误')
+assert(tgf.exists && tgf.errors.length === 0, 'TaskGitFlow.vue（git_admin 任务明细 Git 提交流程）存在且编译零错误')
+assert(tcs.exists && tcs.errors.length === 0, 'TaskChangeSummary.vue（任务明细通用变更概览）存在且编译零错误')
+assert(tdp.exists && tdp.errors.length === 0, 'TaskDdlPanel.vue（DBA 任务明细 DDL 审计）存在且编译零错误')
+assert(trp.exists && trp.errors.length === 0, 'TaskReceiptPanel.vue（测试/前端任务明细回执）存在且编译零错误')
+assert(tbp.exists && tbp.errors.length === 0, 'TaskBackendPanel.vue（后端任务明细接口与变更）存在且编译零错误')
+assert(tap.exists && tap.errors.length === 0, 'TaskArchitectDocPanel.vue（架构师任务明细设计文档）存在且编译零错误')
 assert(app.exists && app.errors.length === 0, 'App.vue 编译零错误')
 assert(drawer.exists && drawer.errors.length === 0, '会话抽屉编译零错误')
 assert(routerSrc.includes("path: '/session-graph'"), 'router/index.js 存在 /session-graph 路由')
@@ -135,20 +148,50 @@ assert(
   'AgentRoleFx 遵守 prefers-reduced-motion 关闭动画'
 )
 
+// ===== RoleAvatar：岗位色头像卡片契约 =====
+
+assert(roleAvatar.exists && roleAvatar.errors.length === 0, 'RoleAvatar 组件存在且编译零错误')
+assert(
+  /import AvatarIcon from '\.\/AvatarIcon\.vue'/.test(roleAvatar.src)
+    && /AGENT_ROLES/.test(roleAvatar.src) && /FALLBACK_COLOR = '#90A4AE'/.test(roleAvatar.src)
+    && /AvatarIcon[\s\S]{0,160}:role-key="roleKey"[\s\S]{0,80}:agent-name="agentName"[\s\S]{0,80}:size="avatarSize"[\s\S]{0,80}:working="working"/.test(roleAvatar.tpl),
+  'RoleAvatar 复用 AvatarIcon 并按岗位色查表（未知岗位回退中性灰）'
+)
+assert(
+  /roleKey: \{ type: String, default: '' \}/.test(roleAvatar.src)
+    && /agentName: \{ type: String, default: '' \}/.test(roleAvatar.src)
+    && /size: \{ type: Number, default: 32 \}/.test(roleAvatar.src)
+    && /working: \{ type: Boolean, default: false \}/.test(roleAvatar.src),
+  'RoleAvatar 声明 roleKey / agentName / size / working 属性与默认值'
+)
+assert(
+  /Math\.round\(cardSize\.value \* 0\.76\)/.test(roleAvatar.src)
+    && /Math\.round\(cardSize\.value \* 0\.3\)/.test(roleAvatar.src)
+    && /color-mix\(in srgb, var\(--ra-color, #90a4ae\) 55%, transparent\)/.test(roleAvatar.src)
+    && /linear-gradient\([\s\S]{0,80}color-mix\(in srgb, var\(--ra-color, #90a4ae\) 14%, white\)/.test(roleAvatar.src),
+  'RoleAvatar 卡片圆角为边长 30%、头像为 76%，浅渐变底与半透明岗位色边框'
+)
+assert(
+  /\.role-avatar\.is-working::after/.test(roleAvatar.src)
+    && /@keyframes ra-pulse/.test(roleAvatar.src)
+    && /@media \(prefers-reduced-motion: reduce\)/.test(roleAvatar.src),
+  'RoleAvatar 运行中展示岗位色脉冲光环并遵守 prefers-reduced-motion'
+)
+
 // ===== SessionGraphNode：节点卡片契约 =====
 
 assert(
-  /import AvatarIcon from '\.\.\/workbench\/AvatarIcon\.vue'/.test(node.src)
+  /import RoleAvatar from '\.\.\/workbench\/RoleAvatar\.vue'/.test(node.src)
     && /import AgentRoleFx from '\.\/AgentRoleFx\.vue'/.test(node.src),
-  '节点引入 AvatarIcon 与 AgentRoleFx'
+  '节点引入 RoleAvatar 与 AgentRoleFx'
 )
 assert(
-  /:working="status === 'running'"/.test(node.tpl) && /:size="isRoot \? 56 : 34"/.test(node.tpl),
-  '节点头像运行中 working 动效，根节点 56 / 子节点 34 尺寸'
+  /:working="isWorkingLike"/.test(node.tpl) && /:size="isRoot \? 56 : 34"/.test(node.tpl),
+  '节点头像运行/执行中 working 动效，根节点 56 / 子节点 34 尺寸'
 )
 assert(
-  /class="sg-node"/.test(node.tpl) && /:class="\[isRoot \? 'is-root' : 'is-child', 'status-' \+ status/.test(node.tpl),
-  '节点按根/子与 status-<状态> 输出 class'
+  /class="sg-node"/.test(node.tpl) && /:class="\[isRoot \? 'is-root' : 'is-child', 'status-' \+ displayStatus/.test(node.tpl),
+  '节点按根/子与 status-<展示状态> 输出 class'
 )
 assert(
   /role="button"/.test(node.tpl) && /tabindex="0"/.test(node.tpl) && !/:role="isRoot \? undefined/.test(node.tpl),
@@ -180,8 +223,16 @@ assert(
   '无文件不渲染文件行；chip 带文件状态色点'
 )
 assert(
-  /GRAPH_STATUS\[s\] \? s : 'waiting'/.test(node.src) && /'st-' \+ status/.test(node.tpl),
-  '节点状态非法兜底 waiting 且徽章带状态 class'
+  /GRAPH_STATUS\[s\] \? s : 'waiting'/.test(node.src) && /'st-' \+ displayStatus/.test(node.tpl),
+  '节点状态非法兜底 waiting 且徽章带展示状态 class'
+)
+assert(
+  /const displayStatus = computed\(\(\) => \{[\s\S]{0,160}props\.isRoot[\s\S]{0,120}GRAPH_STATUS\[c\]/.test(node.src)
+    && /const isWorkingLike = computed\(\(\) => displayStatus\.value === 'running' \|\| displayStatus\.value === 'executing'\)/.test(node.src)
+    && /if \(displayStatus\.value === 'dispatching'\) return '↻'/.test(node.src)
+    && /\.sg-status\.st-dispatching \{ color: #d97706; \}/.test(node.src)
+    && /\.sg-node\.status-executing/.test(node.src),
+  '首席技术官根节点用复合状态展示（执行中 / 下发任务执行中 / 已完成），执行中沿用运行态动效与配色'
 )
 assert(
   /prefers-reduced-motion: reduce/.test(node.src) && /animation: none !important/.test(node.src),
@@ -197,10 +248,10 @@ assert(
 
 assert(
   /import SessionGraphNode from '\.\/SessionGraphNode\.vue'/.test(canvas.src)
-    && /import AvatarIcon from '\.\.\/workbench\/AvatarIcon\.vue'/.test(canvas.src)
+    && /import RoleAvatar from '\.\.\/workbench\/RoleAvatar\.vue'/.test(canvas.src)
     && /import \{[\s\S]{0,200}buildTaskTimeline,[\s\S]{0,160}taskFailureReason,[\s\S]{0,160}taskResultText,[\s\S]{0,160}GRAPH_STATUS,[\s\S]{0,160}ROLE_LABELS,[\s\S]{0,160}formatDuration[\s\S]{0,80}from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(canvas.src)
     && !/buildTimeStations/.test(canvas.src),
-  '画布引入 SessionGraphNode、AvatarIcon 与任务时间线纯函数，移除旧时间站点依赖'
+  '画布引入 SessionGraphNode、RoleAvatar 与任务时间线纯函数，移除旧时间站点依赖'
 )
 assert(
   /const view = computed\(\(\) => buildTaskTimeline\(children\.value, \{ now: nowMs\.value \}\)\)/.test(canvas.src),
@@ -221,6 +272,13 @@ assert(
     && /const rootLatest = computed\(\(\) => \{/.test(canvas.src)
     && /formatListTime\(rootLatest\.value\?\.created, nowMs\.value\)/.test(canvas.src),
   '画布声明 rootLatestMessage 属性并派生根会话最新消息、时间与悬浮全文'
+)
+assert(
+  /class="sg-root-status-area"/.test(canvas.tpl) && /<slot name="root-stats" \/>/.test(canvas.tpl)
+    && canvas.tpl.indexOf('<slot name="root-stats" />') < canvas.tpl.indexOf('<span>子会话进度</span>')
+    && /\.sg-root-status-area\s*\{[\s\S]{0,220}display: flex;[\s\S]{0,220}margin-left: auto;/.test(canvas.src)
+    && /\.sg-root-side\s*\{[\s\S]{0,120}flex: 0 1 220px/.test(canvas.src),
+  '根会话行新增 root-stats 插槽并把四态统计放在子会话进度左侧（同排靠右布局）'
 )
 assert(
   /class="sg-root-latest"/.test(canvas.tpl)
@@ -264,8 +322,8 @@ assert(
   '每个任务渲染节点卡片、连接线与时间轴圆点，点击走 selectTask 切换选中'
 )
 assert(
-  /AvatarIcon[\s\S]{0,160}:role-key="it\.node\.roleKey"[\s\S]{0,80}:agent-name="it\.node\.agent"[\s\S]{0,80}:size="26"[\s\S]{0,80}:working="it\.status === 'running'"/.test(canvas.tpl),
-  '任务节点复用 AvatarIcon 缩小版岗位头像（运行中带打字动效）'
+  /RoleAvatar[\s\S]{0,160}:role-key="it\.node\.roleKey"[\s\S]{0,80}:agent-name="it\.node\.agent"[\s\S]{0,80}:size="26"[\s\S]{0,80}:working="it\.status === 'running'"/.test(canvas.tpl),
+  '任务节点复用 RoleAvatar 岗位色头像卡片（运行中带打字动效）'
 )
 assert(
   /:class="\['st-' \+ it\.status, \{ 'is-active': it\.index === activeIndex, 'is-dim': isDimStatus\(it\.status\) \}\]"/.test(canvas.tpl),
@@ -289,18 +347,26 @@ assert(
   '运行中任务节点旁渲染会话气泡（角色徽章 + 时间 + 最新正文），上侧气泡在上/下侧气泡在下'
 )
 assert(
+  /<button[\s\S]{0,240}class="sg-task-bubble"/.test(canvas.tpl)
+    && /@click\.stop="openBubble\(it\)"/.test(canvas.tpl)
+    && /function openBubble\(item\)[\s\S]{0,200}emit\('open-bubble', node\)/.test(canvas.src),
+  '气泡为可点击按钮：点击阻止冒泡并透传 open-bubble 打开会话抽屉'
+)
+assert(
   /\.sg-timeline\.has-bubbles\s*\{[^}]*height: 316px/.test(canvas.src)
-    && /\.sg-task-bubble\s*\{[^}]*position: absolute;[^}]*pointer-events: none;/.test(canvas.src)
+    && !/\.sg-task-bubble\s*\{[^}]*pointer-events: none;/.test(canvas.src)
+    && /\.sg-task-bubble\s*\{[^}]*cursor: pointer;/.test(canvas.src)
+    && /\.sg-task-bubble:hover\s*\{/.test(canvas.src)
     && /\.sg-task-bubble\s*\{[^}]*width: max-content;[^}]*min-width: 88px;[^}]*max-width: 240px;/.test(canvas.src)
     && /\.sg-bubble-text\s*\{[^}]*max-height: 45px;[^}]*-webkit-line-clamp: 3/.test(canvas.src)
     && /\.sg-task-bubble\.is-up::after\s*\{[^}]*bottom: -5px/.test(canvas.src)
     && /\.sg-task-bubble\.is-down::after\s*\{[^}]*top: -5px/.test(canvas.src)
     && /\.sg-bubble-role\.is-assistant\s*\{/.test(canvas.src),
-  '气泡样式：宽度随正文自适应（最小 88px、最大 240px、最多三行 45px）、绝对定位不拦截点击、上下尾巴朝向节点、有气泡时时间线加高 316px'
+  '气泡样式：宽度随正文自适应（最小 88px、最大 240px、最多三行 45px）、可点击（cursor:pointer 无 pointer-events:none）、上下尾巴朝向节点、有气泡时时间线加高 316px'
 )
 assert(
   /v-if="selectedItem"/.test(canvas.tpl) && /class="sg-task-detail"/.test(canvas.tpl)
-    && /AvatarIcon[\s\S]{0,260}:size="40"/.test(canvas.tpl)
+    && /RoleAvatar[\s\S]{0,260}:size="40"/.test(canvas.tpl)
     && /\{\{ nodeTitle\(selectedItem\.node\) \}\}/.test(canvas.tpl)
     && /roleLabelOf\(selectedItem\.node\)/.test(canvas.tpl)
     && /派发 \{\{ selectedItem\.timeLabel \}\}/.test(canvas.tpl),
@@ -390,9 +456,9 @@ assert(
   '详情卡派生字段（耗时、失败原因、执行结果、生成文件）均由纯函数与节点数据计算'
 )
 assert(
-  /const emit = defineEmits\(\['open-node', 'open-file'\]\)/.test(canvas.src)
+  /const emit = defineEmits\(\['open-node', 'open-file', 'open-bubble'\]\)/.test(canvas.src)
     && /const props = defineProps\(\{[\s\S]{0,160}graph:[\s\S]{0,260}statusFilter:[\s\S]{0,120}now:/.test(canvas.src),
-  '画布 defineProps / defineEmits 契约保持不变'
+  '画布 defineProps / defineEmits 契约保持不变（新增 open-bubble）'
 )
 assert(
   /\.sg-timeline\s*\{/.test(canvas.src) && /\.sg-task-node\s*\{/.test(canvas.src)
@@ -404,6 +470,61 @@ assert(
 assert(
   /prefers-reduced-motion: reduce/.test(canvas.src) && /animation: none !important/.test(canvas.src),
   '画布遵守 prefers-reduced-motion 并关闭动画'
+)
+assert(
+  /import TaskGitFlow from '\.\/TaskGitFlow\.vue'/.test(canvas.src)
+    && /<TaskGitFlow[\s\S]{0,120}v-if="selectedIsGitAdmin"[\s\S]{0,120}:directory="directory"[\s\S]{0,120}:task-id="selectedTaskId"/.test(canvas.tpl)
+    && /const selectedIsGitAdmin = computed\(\(\) => \{[\s\S]{0,160}node\.roleKey === 'git_admin' \|\| node\.agent === 'git_admin'/.test(canvas.src)
+    && /directory: \{ type: String, default: '' \}/.test(canvas.src),
+  'git_admin 任务节点明细卡挂载 TaskGitFlow 二级入口（仅 git_admin 岗位显示，传当前项目目录与任务 id）'
+)
+assert(
+  /:directory="rootDirectory"/.test(page.tpl) && /<SessionGraphCanvas[\s\S]{0,400}:directory="rootDirectory"[\s\S]{0,200}@open-bubble="openBubbleSession"/.test(page.tpl),
+  '关系图页面把当前项目目录 rootDirectory 传给画布（Git 提交流程按当前项目过滤）'
+)
+
+// ===== TaskGitFlow：git_admin 任务明细 Git 提交流程（2026-12-23 用户要求，复用首页 GitAdminLog 逻辑） =====
+assert(
+  /from '\.\.\/dashboard\/GitAdminLog\.vue'/.test(tgf.script)
+    && /buildProjectGroups/.test(tgf.script) && /normalizeDirectory/.test(tgf.script)
+    && /shortHash/.test(tgf.script) && /formatHm/.test(tgf.script)
+    && /formatMd/.test(tgf.script) && /localDateStr/.test(tgf.script)
+    && /getAmuiRpc/.test(tgf.script) && /gitLogList/.test(tgf.script),
+  'Git 提交流程复用首页 GitAdminLog 导出的纯函数与 gitlog.list RPC 口径'
+)
+assert(
+  /const expanded = ref\(false\)/.test(tgf.script)
+    && /@click="onToggle"/.test(tgf.tpl) && /:aria-expanded="expanded"/.test(tgf.tpl)
+    && /v-if="expanded" class="tgf-panel"/.test(tgf.tpl)
+    && /async function onToggle\(\)[\s\S]{0,160}expanded\.value = !expanded\.value[\s\S]{0,80}refresh\(\)/.test(tgf.script),
+  'Git 流程默认收起（expanded=false），点击二级按钮后才展开并拉取数据'
+)
+assert(
+  /const projectKey = computed\(\(\) => normalizeDirectory\(props\.directory\)\)/.test(tgf.script)
+    && /groups\.value\.find\(\(g\) => normalizeDirectory\(g\.directory\) === key\)/.test(tgf.script)
+    && /当前会话未记录项目目录/.test(tgf.tpl) && /当前项目暂无 git_admin 提交记录/.test(tgf.tpl),
+  '按当前项目目录过滤 gitlog 分组，无目录/无记录时给出明确提示'
+)
+assert(
+  /class="tgf-summary"/.test(tgf.tpl) && /class="tgf-timeline"/.test(tgf.tpl)
+    && /group\.currentBranch/.test(tgf.tpl) && /group\.latestTag/.test(tgf.tpl) && /group\.latestCommit/.test(tgf.tpl)
+    && /v-for="e in group\.entries"/.test(tgf.tpl) && /v-for="\(c, idx\) in e\.commits"/.test(tgf.tpl)
+    && /已推送 →/.test(tgf.tpl) && /未推送/.test(tgf.tpl) && /有冲突/.test(tgf.tpl),
+  '展开区展示当前项目汇总（分支/tag/最新提交）与提交历史时间线（推送/冲突/commit 列表）'
+)
+assert(
+  /class="tgf-copy is-branch"[\s\S]{0,200}@click\.stop="copyValue\([^)]*'分支名'\)"/.test(tgf.tpl)
+    && /class="tgf-copy is-tag"[\s\S]{0,200}@click\.stop="copyValue\([^)]*'tag'\)"/.test(tgf.tpl)
+    && /navigator\.clipboard[\s\S]{0,120}writeText\(text\)/.test(tgf.script)
+    && /document\.execCommand\('copy'\)/.test(tgf.script)
+    && /ElMessage\.success\(`已复制\$\{label\}：\$\{text\}`\)/.test(tgf.script)
+    && /ElMessage\.error\(`复制失败，请手动复制\$\{label\}：\$\{text\}`\)/.test(tgf.script),
+  '分支名称与 tag 渲染为可点击按钮，点击自动复制（clipboard API + execCommand 降级 + 成败提示）'
+)
+assert(
+  /watch\(\(\) => props\.taskId[\s\S]{0,220}expanded\.value = false[\s\S]{0,120}entries\.value = \[\]/.test(tgf.script)
+    && /if \(seq !== requestSeq\) return/.test(tgf.script),
+  '切换任务收起并清空旧数据，晚到旧响应按请求序号丢弃'
 )
 assert(
   !/ResizeObserver/.test(canvas.src) && !/layoutSessionLanes|layoutAggregatedLanes/.test(canvas.src),
@@ -620,7 +741,7 @@ assert(
 // 无 sessionId（首页员工事项入口进入）：自动定位默认任务（运行中首席技术官优先，其次最近创建）
 assert(
   /route\.query\.sessionId/.test(page.src)
-    && /function resolveDefaultSession\(\)[\s\S]{0,1400}pickDefaultRoleTask\([\s\S]{0,200}router\.replace\(\{ path: '\/session-graph', query: \{ sessionId: picked \} \}\)/.test(page.src)
+    && /function resolveDefaultSession\(\)[\s\S]{0,1400}pickDefaultRoleTask\([\s\S]{0,200}replaceSessionQuery\(picked\)/.test(page.src)
     && /resolveDefaultSession\(\)/.test(page.src)
     && /暂无可查看的首席技术官会话/.test(page.tpl)
     && /正在定位首席技术官任务/.test(page.tpl)
@@ -644,8 +765,14 @@ assert(
   '顶部展示每 5 秒自动刷新状态与手动刷新按钮 loading 态'
 )
 assert(
-  /<SessionGraphCanvas[\s\S]{0,260}:graph="graph"[\s\S]{0,80}:status-filter="statusFilter"[\s\S]{0,80}:now="nowTs"[\s\S]{0,120}:root-latest-message="rootLatestMessage"[\s\S]{0,120}:task-latest-messages="taskLatestMessages"[\s\S]{0,140}@open-node="openNode"[\s\S]{0,80}@open-file="openFile"[\s\S]{0,40}\/>/.test(page.tpl),
-  '画布接收 graph / statusFilter / now / rootLatestMessage / taskLatestMessages 并接住 open-node / open-file'
+  /<SessionGraphCanvas[\s\S]{0,260}:graph="graph"[\s\S]{0,80}:status-filter="statusFilter"[\s\S]{0,80}:now="nowTs"[\s\S]{0,120}:root-latest-message="rootLatestMessage"[\s\S]{0,120}:task-latest-messages="taskLatestMessages"[\s\S]{0,140}@open-node="openNode"[\s\S]{0,80}@open-file="openFile"[\s\S]{0,80}@open-bubble="openBubbleSession"[\s\S]{0,80}>[\s\S]{0,80}<template #root-stats>/.test(page.tpl),
+  '画布接收 graph / statusFilter / now / rootLatestMessage / taskLatestMessages 并接住 open-node / open-file / open-bubble，四态统计通过 root-stats 插槽传入'
+)
+assert(
+  page.tpl.indexOf('<template #root-stats>') > page.tpl.indexOf('<SessionGraphCanvas')
+    && page.tpl.indexOf('<template #root-stats>') < page.tpl.indexOf('</SessionGraphCanvas>')
+    && /class="sg-stat sg-stat-total"/.test(page.tpl.slice(page.tpl.indexOf('<template #root-stats>'), page.tpl.indexOf('</SessionGraphCanvas>'))),
+  '子会话 / 四态统计按钮整体迁入画布根会话行插槽（不再留在顶部栏右侧）'
 )
 assert(
   /class="sg-stat sg-stat-total"/.test(page.tpl) && /@click="setStatusFilter\('all'\)"/.test(page.tpl),
@@ -707,15 +834,16 @@ assert(
 
 assert(
   /import SessionConversationDrawer from '\.\.\/workbench\/SessionConversationDrawer\.vue'/.test(page.src)
-    && /<SessionConversationDrawer[\s\S]{0,260}v-model="ctoChatVisible"[\s\S]{0,260}:session-id="ctoChatSessionId"/.test(page.tpl)
-    && /leader-name="首席技术官"/.test(page.tpl) && /:leader-agent-id="CTO_AGENT_ID"/.test(page.tpl),
-  '页面引入并挂载 SessionConversationDrawer 用于首席技术官会话续聊'
+    && /<SessionConversationDrawer[\s\S]{0,260}v-model="chatVisible"[\s\S]{0,260}:session-id="chatSessionId"/.test(page.tpl)
+    && /:leader-name="chatLeaderName"/.test(page.tpl) && /:leader-agent-id="chatLeaderAgentId"/.test(page.tpl),
+  '页面引入并挂载 SessionConversationDrawer 用于首席技术官会话续聊与气泡任务会话查看'
 )
 assert(
-  /const ctoChatVisible = ref\(false\)/.test(page.src)
+  /const chatVisible = ref\(false\)/.test(page.src)
+    && /const chatNode = ref\(null\)/.test(page.src)
     && /const ctoChatSessionId = computed\(\(\) => \{[\s\S]{0,180}r\.roleKey !== 'cto'/.test(page.src)
-    && /function openCtoChat\(\)[\s\S]{0,120}ctoChatVisible\.value = true/.test(page.src),
-  '页面维护首席技术官会话抽屉开关与可用根会话 id，打开函数校验后置开'
+    && /function openCtoChat\(\)[\s\S]{0,160}chatVisible\.value = true/.test(page.src),
+  '页面维护会话抽屉开关、气泡目标节点与可用根会话 id，打开函数校验后置开'
 )
 assert(
   /class="sg-cto-chat-btn"/.test(page.tpl) && /:disabled="!ctoChatSessionId"/.test(page.tpl)
@@ -724,24 +852,31 @@ assert(
   '顶部栏新增「首席技术官会话」按钮，非首席技术官根会话时禁用'
 )
 assert(
-  /:session-title="rootNode \? rootNode\.title : ''"/.test(page.tpl)
+  /:session-title="chatSessionTitle"/.test(page.tpl)
+    && /:session-time="chatSessionTime"/.test(page.tpl)
     && /:directory="rootDirectory"/.test(page.tpl)
     && /const rootDirectory = computed\(\(\) => \{/.test(page.src),
-  '会话抽屉绑定根会话标题与项目目录'
+  '会话抽屉绑定标题 / 发起时间（按气泡目标或根会话切换）与项目目录'
 )
 assert(
-  /function resetState\(\)[\s\S]{0,1600}ctoChatVisible\.value = false/.test(page.src),
-  '切换会话或离开时关闭首席技术官会话抽屉'
+  /function resetState\(\)[\s\S]{0,1600}chatVisible\.value = false/.test(page.src)
+    && /function resetState\(\)[\s\S]{0,1600}chatNode\.value = null/.test(page.src),
+  '切换会话或离开时关闭会话抽屉并清空气泡目标'
 )
 assert(
   /function openNode\(node\)[\s\S]{0,420}ctoChatSessionId\.value[\s\S]{0,120}openCtoChat\(\)[\s\S]{0,160}dialogVisible\.value = true/.test(page.src),
   '点击首席技术官根节点打开与首页一致的续聊会话抽屉，子会话仍走只读详情弹窗'
 )
+assert(
+  /function openBubbleSession\(node\)[\s\S]{0,200}chatNode\.value = snapshotNode\(node\)[\s\S]{0,80}chatVisible\.value = true/.test(page.src)
+    && /const chatSessionId = computed\(\(\) => \{[\s\S]{0,200}n\.id[\s\S]{0,120}ctoChatSessionId\.value/.test(page.src),
+  '点击任务气泡打开会话抽屉并记录子会话快照，sessionId 取气泡目标任务会话（自动定位到该会话）'
+)
 
 // ===== 任务筛选：首席技术官全部任务（2026-12-22 改为全部时间轨迹） =====
 
 assert(
-  /listAllRoleTasks[\s\S]{0,80}from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(page.src)
+  /listAllRoleTasks[\s\S]{0,160}from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(page.src)
     && /CTO_AGENT_ID/.test(page.src) && /toSessionList/.test(page.src) && /formatDuration/.test(page.src)
     && /pickDefaultRoleTask/.test(page.src),
   '页面引入 listAllRoleTasks / pickDefaultRoleTask / CTO_AGENT_ID / toSessionList / formatDuration'
@@ -755,13 +890,30 @@ assert(
   '筛选条标题为「首席技术官 · 全部任务」'
 )
 assert(
-  !/<el-select/.test(page.tpl) && !/el-option/.test(page.tpl) && !/sg-task-select/.test(page.tpl),
-  '任务筛选不使用下拉选择（已按用户反馈移除 el-select）'
+  /class="sg-project-filter"/.test(page.tpl)
+    && /<el-select[\s\S]{0,220}v-model="projectFilter"[\s\S]{0,260}<el-option label="全部项目" value="" \/>[\s\S]{0,180}v-for="name in projectOptions"/.test(page.tpl)
+    && page.tpl.indexOf('class="sg-project-filter"') < page.tpl.indexOf('class="sg-task-track-wrap"')
+    && page.tpl.indexOf('class="sg-project-filter"') > page.tpl.indexOf('class="sg-task-filter"'),
+  '任务卡片轨道上方新增项目下拉过滤（全部项目 + 任务列表项目选项）'
 )
 assert(
-  /class="sg-task-chips"/.test(page.tpl) && /class="sg-task-chip"/.test(page.tpl)
-    && /v-for="t in visibleTaskOptions"[\s\S]{0,520}@click="onPickTask\(t\.id\)"/.test(page.tpl),
-  '候选取任务渲染为可直接点击的按钮胶囊，点击走 onPickTask'
+  /const projectFilter = ref\(''\)/.test(page.src)
+    && /const projectOptions = computed\(\(\) => \{[\s\S]{0,420}projectName/.test(page.src)
+    && /const projectFilteredTaskOptions = computed\(\(\) => \{[\s\S]{0,240}t\.projectName === key/.test(page.src)
+    && /const list = projectFilteredTaskOptions\.value/.test(page.src)
+    && /watch\(projectOptions, \(opts\) => \{[\s\S]{0,120}projectFilter\.value = ''/.test(page.src),
+  '项目过滤状态、去重项目选项与过滤后任务列表计算落地（已选项目消失时恢复全部）'
+)
+assert(
+  /class="sg-task-track"/.test(page.tpl) && /class="sg-task-card"/.test(page.tpl)
+    && /v-for="t in visibleTaskOptions"[\s\S]{0,700}@click="onPickTask\(t\.id\)"/.test(page.tpl),
+  '任务候选渲染为横向轨道任务卡片按钮，点击走 onPickTask'
+)
+assert(
+  /class="sg-task-bar"/.test(page.tpl) && /RoleAvatar[\s\S]{0,200}:role-key="t\.roleKey"[\s\S]{0,160}:size="40"/.test(page.tpl)
+    && /class="sg-task-card-title"/.test(page.tpl) && /v-if="t\.projectName"/.test(page.tpl)
+    && /class="sg-task-pill"/.test(page.tpl) && /class="sg-task-card-time"/.test(page.tpl),
+  '任务卡片含状态竖条、40px 岗位色头像卡片、标题、项目名（空则不渲染）、状态胶囊与时间'
 )
 assert(
   /const TASK_VISIBLE_LIMIT = 10/.test(page.src)
@@ -771,22 +923,39 @@ assert(
   '任务默认只展示最近更新的 10 条，其余通过 visibleTaskOptions 折叠并支持 toggleTaskMore 切换'
 )
 assert(
-  /v-if="taskOptions\.length > TASK_VISIBLE_LIMIT"[\s\S]{0,520}@click="toggleTaskMore"[\s\S]{0,200}点击更多/.test(page.tpl)
+  /v-if="projectFilteredTaskOptions\.length > TASK_VISIBLE_LIMIT"[\s\S]{0,520}@click="toggleTaskMore"[\s\S]{0,200}展开全部/.test(page.tpl)
     && /taskExpanded \? '收起'/.test(page.tpl) && /:aria-expanded="taskExpanded"/.test(page.tpl),
-  '超过 10 条时展示「点击更多」按钮（展开后显示收起，带 aria-expanded）'
+  '过滤后超过 10 条时展示「展开全部 N 条」按钮（展开后显示收起，带 aria-expanded）'
+)
+assert(
+  /class="sg-task-track"\s+:class="\{ 'is-expanded': taskExpanded \}"/.test(page.tpl)
+    && /v-if="!taskExpanded && canScrollLeft"[\s\S]{0,200}@click="scrollTrack\(-1\)"/.test(page.tpl)
+    && /v-if="!taskExpanded && canScrollRight"[\s\S]{0,200}@click="scrollTrack\(1\)"/.test(page.tpl)
+    && /@scroll\.passive="updateTrackArrows"/.test(page.tpl)
+    && /@wheel="onTrackWheel"/.test(page.tpl)
+    && /role="group"/.test(page.tpl) && /aria-label="首席技术官全部任务"/.test(page.tpl),
+  '轨道支持展开态换行、两端箭头按可滚动显隐、滚动与滚轮横滑、无障碍分组标签'
+)
+assert(
+  /function taskCardStep\(\)/.test(page.src)
+    && /new ResizeObserver\(\(\) => updateTrackArrows\(\)\)/.test(page.src)
+    && /prefers-reduced-motion: reduce[\s\S]{0,120}behavior: reduce \? 'auto' : 'smooth'/.test(page.src),
+  '箭头步进取实测卡片宽，ResizeObserver 同步箭头显隐，减少动效时关闭平滑滚动'
 )
 assert(
   /function resetState\(\)[\s\S]{0,1600}taskExpanded\.value = false/.test(page.src)
-    && /\.sg-task-more\s*\{/.test(page.src),
-  '切换会话时重置展开状态，点击更多按钮样式已补齐'
+    && /\.sg-task-toggle\s*\{/.test(page.src)
+    && /scrollActiveCardIntoView\(\)/.test(page.src),
+  '切换会话时重置展开状态，展开按钮样式与选中卡片滚入视口已补齐'
 )
 assert(
   /'is-active': t\.id === selectedTaskId/.test(page.tpl) && /:aria-pressed="t\.id === selectedTaskId"/.test(page.tpl),
-  '当前查看任务胶囊高亮（is-active + aria-pressed）'
+  '当前查看任务卡片高亮（is-active + aria-pressed）'
 )
 assert(
-  /function onPickTask\(id\)[\s\S]{0,420}router\.replace\(\{ path: '\/session-graph', query: \{ sessionId: id \} \}\)/.test(page.src),
-  '切换筛选任务用 router.replace 更新 sessionId（不污染返回历史）'
+  /function replaceSessionQuery\(id\)[\s\S]{0,260}props\.embedded \? route\.path : '\/session-graph'[\s\S]{0,160}router\.replace\(\{ path, query: \{ \.\.\.route\.query, sessionId: id \} \}\)/.test(page.src)
+    && /function onPickTask\(id\)[\s\S]{0,260}replaceSessionQuery\(id\)/.test(page.src),
+  '切换筛选任务用 router.replace 更新 sessionId（嵌入工作台写当前路径并保留 query，不污染返回历史）'
 )
 assert(
   /client\.session\.list\(\{ limit: SESSION_LIMIT \}\)/.test(page.src) && /const SESSION_LIMIT = 500/.test(page.src)
@@ -798,9 +967,10 @@ assert(
   'roleTasks 由 listAllRoleTasks(allSessions + activeMap + CTO_AGENT_ID + nowTs) 计算（不限今日）'
 )
 assert(
-  /running: t\.status === 'running'/.test(page.src) && /activityAt: t\.activityAt/.test(page.src)
-    && /statusLabel\} · \$\{formatTaskTime\(t\.activityAt\)\}/.test(page.src),
-  '胶囊不区分是否运行（运行中显示脉动与耗时，其余显示状态与最后运行时间）'
+  /const running = t\.status === 'running'/.test(page.src) && /activityAt: t\.activityAt/.test(page.src)
+    && /statusLabel\} · \$\{formatTaskTime\(t\.activityAt\)\}/.test(page.src)
+    && /statusKey: GRAPH_STATUS\[t\.status\] \? t\.status : 'waiting'/.test(page.src),
+  '任务卡片区分四态（运行中耗时，其余显示状态与最后运行时间）'
 )
 assert(
   /function formatTaskTime\(ts\)/.test(page.src)
@@ -813,24 +983,79 @@ assert(
 )
 assert(
   /暂无首席技术官任务/.test(page.tpl) && !/今日暂无首席技术官任务/.test(page.tpl)
-    && /sg-task-chip-meta/.test(page.tpl) && /sg-task-chip-dot/.test(page.tpl),
-  '无任务时给空态提示，运行中任务胶囊带脉动点与耗时附注'
+    && /sg-task-card-meta/.test(page.tpl) && /sg-task-bar/.test(page.tpl),
+  '无任务时给空态提示，任务卡片带状态竖条与状态时间行'
 )
 assert(
-  /\.sg-task-filter \{[\s\S]{0,260}border-radius: 12px/.test(page.src) && /\.sg-task-chip\.is-active \{[\s\S]{0,120}border-color: #b8860b/.test(page.src),
-  '筛选条与任务胶囊（含选中态）样式落地'
+  /\.sg-task-filter \{[\s\S]{0,260}border-radius: 12px/.test(page.src)
+    && /\.sg-task-card\.is-active \{[\s\S]{0,120}border-color: #b8860b/.test(page.src)
+    && /\.sg-task-card\.is-active::after/.test(page.src)
+    && /\.sg-task-card\.st-running \.sg-task-bar \{ background: #2563eb; \}/.test(page.src)
+    && /prefers-reduced-motion: reduce/.test(page.src),
+  '筛选条与任务卡片（状态竖条、选中态金边与底部三角、减少动效）样式落地'
+)
+assert(
+  /import \{[^}]*buildTaskActiveRoleMap[^}]*projectNameOfDirectory[^}]*\} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(page.src)
+    && /const activeRoleByTask = computed\(\(\) => buildTaskActiveRoleMap\(allSessions\.value, activeMap\.value\)\)/.test(page.src)
+    && /projectName: projectNameOfDirectory\(directory\)/.test(page.src)
+    && /function taskRoleKeyOf\(task\)/.test(page.src),
+  '任务卡片接入活跃子会话岗位映射（无子会话回退任务自身岗位）与项目名口径'
 )
 assert(
   /\[rootForFiles, \.\.\.children\]/.test(page.src),
   '根会话文件差异与子会话一起拉取（根节点点击查看时可见文件清单）'
+)
+assert(
+  /<span class="sg-page-title"[^>]*>\{\{ rootNode \? rootNode\.title : '会话关系图' \}\}<\/span>/.test(page.tpl)
+    && !/sg-root-role/.test(page.tpl) && !/\.sg-root-role\s*\{/.test(page.src),
+  '顶部标题改为当前会话名称，移除旁边的首席技术官岗位标识'
+)
+assert(
+  /class="sg-task-brief"/.test(page.tpl) && /class="sg-task-brief-label">任务说明<\/span>/.test(page.tpl)
+    && /\{\{ taskBriefText \}\}/.test(page.tpl) && /:aria-expanded="taskBriefExpanded"/.test(page.tpl)
+    && /:disabled="!taskBrief"/.test(page.tpl) && /@click="toggleTaskBrief"/.test(page.tpl)
+    && /class="sg-task-brief-panel"/.test(page.tpl) && /@click="collapseTaskBrief"/.test(page.tpl)
+    && /class="sg-task-brief-full"[^>]*>\{\{ taskBrief \}\}/.test(page.tpl),
+  '顶部栏中部任务说明条可点击展开内联全文面板（带 aria-expanded、收起按钮与无说明置灰）'
+)
+assert(
+  /import \{ getOpencodeClient \} from '\.\.\/\.\.\/api\/client\.js'/.test(page.src)
+    && /const taskBrief = ref\(''\)/.test(page.src)
+    && /const BRIEF_MSG_LIMIT = '1'/.test(page.src)
+    && /client\.message\.list\(\{ sessionID: sid, limit: BRIEF_MSG_LIMIT, order: 'asc' \}\)/.test(page.src)
+    && /taskBriefOfRows\(briefRows\)/.test(page.src)
+    && !/taskboardList|taskCards|loadTaskCards|taskCardOfSession|getAmuiRpc/.test(page.src),
+  '任务说明改为读取根会话首条用户消息（message.list order asc limit 1）解析任务单任务描述，不再读任务卡 description'
+)
+assert(
+  /const taskBriefText = computed\(\(\) => taskBrief\.value \|\| '暂无任务说明'\)/.test(page.src)
+    && /const taskBriefExpanded = ref\(false\)/.test(page.src)
+    && /function toggleTaskBrief\(\)[\s\S]{0,160}taskBriefExpanded\.value = !taskBriefExpanded\.value/.test(page.src)
+    && /function collapseTaskBrief\(\)[\s\S]{0,80}taskBriefExpanded\.value = false/.test(page.src)
+    && /if \(e\.key === 'Escape' && taskBriefExpanded\.value\) taskBriefExpanded\.value = false/.test(page.src)
+    && /if \(brief\) \{[\s\S]{0,120}taskBrief\.value = brief[\s\S]{0,80}taskBriefSessionId = sid/.test(page.src)
+    && /taskBrief\.value = ''[\s\S]{0,80}taskBriefSessionId = ''[\s\S]{0,80}taskBriefExpanded\.value = false/.test(page.src),
+  '任务说明按会话 id 缓存、取到后不重复拉取，未取到显示占位文案；点击/收起/Esc 控制全文面板，切换会话重置，失败保留旧值'
 )
 
 // ===== 路由与 App.vue =====
 
 assert(
   /path: '\/session-graph'/.test(routerSrc) && /name: 'SessionGraph'/.test(routerSrc)
-    && /import\('\.\.\/components\/session\/SessionGraphPage\.vue'\)/.test(routerSrc),
-  'router 注册 /session-graph（懒加载 SessionGraphPage）'
+    && /redirect: \(to\) => \(\{ path: '\/workbench', query: to\.query \}\)/.test(routerSrc)
+    && !/components\/session\/SessionGraphPage\.vue/.test(routerSrc),
+  'router /session-graph 重定向到 /workbench 并保留 sessionId 查询参数（关系图不再独立成页）'
+)
+assert(
+  /const props = defineProps\(\{[\s\S]{0,160}embedded: \{ type: Boolean, default: false \}/.test(page.src)
+    && /v-if="!props\.embedded" size="small" class="sg-back-btn"/.test(page.tpl)
+    && /:class="\{ 'is-embedded': props\.embedded \}"/.test(page.tpl),
+  'SessionGraphPage 支持 embedded 嵌入属性：隐藏返回按钮并标记嵌入样式'
+)
+assert(
+  /\.sg-task-brief-full \{[\s\S]{0,160}white-space: pre-wrap/.test(page.src)
+    && /\.sg-task-brief-panel \{[\s\S]{0,200}background: #fffdf7/.test(page.src),
+  '任务说明全文面板样式就位（折行、限高滚动、内联不遮挡）'
 )
 assert(
   /const activeMenu = computed\(\(\) => \{\s*return route\.path\.replace\('\/', ''\) \|\| 'dashboard'\s*\}\)/.test(app.src),
@@ -887,6 +1112,93 @@ assert(
     && headerActions.indexOf('会话关系图') > headerActions.indexOf('查看全部')
     && headerActions.indexOf('会话关系图') < headerActions.indexOf('刷新'),
   '会话关系图入口位于「查看全部」与「刷新」之间'
+)
+
+// ===== 任务明细岗位专项面板（2026-12-23 用户确认：通用变更概览 + 各岗位二级入口） =====
+assert(
+  /import \{ taskPanelKeyOf \} from '\.\.\/\.\.\/utils\/taskDetailPanels\.js'/.test(canvas.script)
+    && /const selectedPanelKey = computed\(\(\) => taskPanelKeyOf\(selectedItem\.value\?\.node\?\.roleKey\)\)/.test(canvas.script)
+    && /const receiptMode = computed\(\(\) => \(selectedItem\.value\?\.node\?\.roleKey === 'frontend' \? 'frontend' : 'tester'\)\)/.test(canvas.script)
+    && /function openSelectedFile\(f\)[\s\S]{0,120}emit\('open-file', f, selectedItem\.value\.node\)/.test(canvas.script),
+  '画布通过 taskDetailPanels 注册表解析岗位面板 key，并提供回执模式与文件差异透传'
+)
+assert(
+  /<TaskChangeSummary :files="selectedFiles" \/>/.test(canvas.tpl)
+    && /<TaskDdlPanel[\s\S]{0,160}v-else-if="selectedPanelKey === 'ddl'"[\s\S]{0,200}:task-id="selectedTaskId"[\s\S]{0,120}:created="selectedItem\.node\.created"[\s\S]{0,120}:updated="selectedItem\.node\.updated"/.test(canvas.tpl)
+    && /<TaskReceiptPanel[\s\S]{0,160}v-else-if="selectedPanelKey === 'receipt'"[\s\S]{0,220}:mode="receiptMode"[\s\S]{0,120}@open-file="openSelectedFile"/.test(canvas.tpl)
+    && /<TaskBackendPanel[\s\S]{0,160}v-else-if="selectedPanelKey === 'backend-change'"[\s\S]{0,160}:files="selectedFiles"[\s\S]{0,120}@open-file="openSelectedFile"/.test(canvas.tpl)
+    && /<TaskArchitectDocPanel[\s\S]{0,160}v-else-if="selectedPanelKey === 'docs'"[\s\S]{0,220}:directory="directory"[\s\S]{0,120}@open-file="openSelectedFile"/.test(canvas.tpl),
+  '明细卡挂载通用变更概览与四类岗位专项面板（DBA / 测试与前端 / 后端 / 架构师），git_admin 保留原有分支'
+)
+assert(
+  /import \{ buildChangeSummary \} from '\.\.\/\.\.\/utils\/taskDetailPanels\.js'/.test(tcs.script)
+    && /class="tcs"/.test(tcs.tpl) && /summary\.fileCount/.test(tcs.tpl)
+    && /summary\.additions/.test(tcs.tpl) && /summary\.deletions/.test(tcs.tpl)
+    && /v-for="c in summary\.categories"/.test(tcs.tpl) && /本次任务无文件变更/.test(tcs.tpl),
+  'TaskChangeSummary 直接读 node.files 统计文件数 / 增删行 / 分类，零请求'
+)
+assert(
+  /from '\.\.\/dashboard\/DdlAuditCard\.vue'/.test(tdp.script)
+    && /matchDdlEntries/.test(tdp.script) && /ddlDisplaySummary/.test(tdp.script) && /ddlSqlStatements/.test(tdp.script)
+    && /ddlList\(\{ agent: 'db_admin', limit: 100 \}\)/.test(tdp.script)
+    && /const expanded = ref\(false\)/.test(tdp.script) && /@click="onToggle"/.test(tdp.tpl)
+    && /:aria-expanded="expanded"/.test(tdp.tpl) && /v-if="expanded" class="tdp-panel"/.test(tdp.tpl),
+  'TaskDdlPanel 默认收起，点开才调 ddlList（agent=db_admin），复用 DdlAuditCard 摘要与 SQL 提取纯函数'
+)
+assert(
+  /const matchedResult = computed\(\(\) =>[\s\S]{0,240}matchDdlEntries\(/.test(tdp.script)
+    && /const matched = computed\(\(\) => matchedResult\.value\.entries\)/.test(tdp.script)
+    && /const inferred = computed\(\(\) => matchedResult\.value\.inferred\)/.test(tdp.script)
+    && /v-if="matched\.length"/.test(tdp.tpl) && /v-for="e in matched"/.test(tdp.tpl),
+  'TaskDdlPanel 匹配结果拆成数组（matched）与推断标记（inferred），列表不会把对象当数组误判为空'
+)
+assert(
+  /watch\(\(\) => props\.taskId[\s\S]{0,200}expanded\.value = false[\s\S]{0,120}entries\.value = \[\]/.test(tdp.script)
+    && /if \(seq !== requestSeq\) return/.test(tdp.script)
+    && /navigator\.clipboard|copyText/.test(tdp.script)
+    && /按时间窗匹配/.test(tdp.tpl) && /原始命令（已做密码遮蔽）/.test(tdp.tpl)
+    && /ddlDisplaySummary\(e\)/.test(tdp.tpl) && /v-for="\(s, i\) in ddlSqlStatements\(e\)"/.test(tdp.tpl)
+    && /copySql\(e\)/.test(tdp.tpl) && /未执行 SQL/.test(tdp.tpl),
+  'TaskDdlPanel 切换任务收起清空、请求序号守卫，列表展示 SQL 语句（无 SQL 标注未执行）并可复制'
+)
+assert(
+  /getOpencodeClient[\s\S]{0,60}from '\.\.\/\.\.\/api\/client\.js'/.test(trp.script)
+    && /client\.message\.list\(\{ sessionID: sid, limit: '20', order: 'desc' \}\)/.test(trp.script)
+    && /latestAssistantReceipt/.test(trp.script) && /parseReceiptText/.test(trp.script)
+    && /const expanded = ref\(false\)/.test(trp.script) && /v-if="expanded" class="trp-panel"/.test(trp.tpl),
+  'TaskReceiptPanel 默认收起，点开才拉最近消息并用 latestAssistantReceipt / parseReceiptText 生成回执'
+)
+assert(
+  /props\.mode === 'frontend' \? '校验与组件' : '验证回执'/.test(trp.script)
+    && trp.script.includes('verify-[^/]+') && trp.script.includes('.vue$/i')
+    && /v-for="f in componentFiles"/.test(trp.tpl) && /v-for="f in scriptFiles"/.test(trp.tpl)
+    && /@click="openFile\(f\)"/.test(trp.tpl)
+    && /PASS \{\{ parsed\.passCount \}\}/.test(trp.tpl) && /FAIL \{\{ parsed\.failCount \}\}/.test(trp.tpl)
+    && /v-for="\(line, idx\) in parsed\.failures"/.test(trp.tpl),
+  'TaskReceiptPanel 前端模式列出改动组件与校验脚本（点击看差异），测试/前端均展示 PASS/FAIL 计数与失败条目'
+)
+assert(
+  /classifyFilePath/.test(tbp.script) && /extractRouteCandidates/.test(tbp.script)
+    && /const expanded = ref\(false\)/.test(tbp.script) && /@click="expanded = !expanded"/.test(tbp.tpl)
+    && /v-if="expanded" class="tbp-panel"/.test(tbp.tpl)
+    && /v-for="\(r, idx\) in routes"/.test(tbp.tpl) && /路由声明候选（来自新增代码行）/.test(tbp.tpl)
+    && /v-for="item in fileItems"/.test(tbp.tpl) && /@click="emit\('open-file', item\.raw\)"/.test(tbp.tpl),
+  'TaskBackendPanel 默认收起，展示新增行路由候选与分类改动文件清单，点击文件打开差异'
+)
+assert(
+  /getAmuiRpc/.test(tap.script) && /docsTree\(\)/.test(tap.script)
+    && /docsOpen\(doc\.rootId, doc\.path\)/.test(tap.script)
+    && /extractMarkdownOutline/.test(tap.script) && /filterProjectDocs/.test(tap.script)
+    && /const expanded = ref\(false\)/.test(tap.script) && /@click="onToggle"/.test(tap.tpl)
+    && /v-if="expanded" class="tap-panel"/.test(tap.tpl)
+    && /本次任务无 Markdown 文档产出/.test(tap.tpl) && /方案文档目录候选/.test(tap.tpl),
+  'TaskArchitectDocPanel 默认收起，展示本次 Markdown 大纲与方案文档目录候选（docs.tree 匹配项目名，docs.open 本机打开）'
+)
+assert(
+  /watch\(\(\) => props\.taskId/.test(trp.script) && /requestSeq \+= 1/.test(trp.script)
+    && /watch\(\(\) => props\.taskId/.test(tbp.script) && /expanded\.value = false/.test(tbp.script)
+    && /watch\(\(\) => props\.taskId/.test(tap.script) && /docGroups\.value = \[\]/.test(tap.script),
+  '三类岗位面板切换任务节点均自动收起并清空旧数据（回执 / 文档带请求序号守卫）'
 )
 
 console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)
