@@ -314,5 +314,155 @@ assert(
   `src/ 下（除 src/style.css 白名单）不再出现 prefers-color-scheme 媒体查询${mediaQueryLeftovers.length ? `（残留：${mediaQueryLeftovers.map((p) => p.slice(rootDir.length + 1)).join('、')}）` : ''}`
 )
 
+// ---------- 13. 三态循环切换与持久化（v1.1 追加：顶栏主题切换按钮） ----------
+// 安装假 localStorage：记录读写；返回还原函数
+function installFakeLocalStorage(initial = {}) {
+  const store = new Map(Object.entries(initial))
+  const original = globalThis.localStorage
+  globalThis.localStorage = {
+    getItem(k) { return store.has(k) ? store.get(k) : null },
+    setItem(k, v) { store.set(k, String(v)) },
+    removeItem(k) { store.delete(k) },
+  }
+  return {
+    store,
+    uninstall() {
+      if (original === undefined) delete globalThis.localStorage
+      else globalThis.localStorage = original
+    },
+  }
+}
+
+assert(theme.MODE_STORAGE_KEY === 'amui.theme.mode.v1', 'MODE_STORAGE_KEY === "amui.theme.mode.v1"')
+assert(
+  JSON.stringify(theme.THEME_MODES) === JSON.stringify(['system', 'light', 'dark']),
+  'THEME_MODES === ["system","light","dark"]（循环顺序：跟随系统→浅色→深色）'
+)
+assert(theme.resolveIsDark('dark', false) === true, 'resolveIsDark("dark", false) === true')
+assert(theme.resolveIsDark('light', true) === false, 'resolveIsDark("light", true) === false')
+assert(theme.resolveIsDark('system', true) === true, 'resolveIsDark("system", true) === true')
+assert(theme.resolveIsDark('system', false) === false, 'resolveIsDark("system", false) === false')
+
+{
+  const root = makeFakeRoot()
+  const mql = makeFakeMql(true) // 系统当前深色
+  const fakeWin = installFakeWindow(mql)
+  const restoreDoc = installFakeDocument(root)
+  const fakeLs = installFakeLocalStorage() // 空存储 → 默认跟随系统
+
+  const cleanup = theme.initTheme(root)
+  assert(theme.getThemeMode() === 'system', '空存储默认模式为 system')
+  assert(root.classList.contains('dark') === true, 'system 模式 + 系统深色 → 加 dark')
+
+  const got = []
+  const unsub = theme.onThemeChange((isDark) => got.push(isDark))
+
+  assert(theme.cycleThemeMode(root) === 'light', 'cycle: system → light')
+  assert(root.classList.contains('dark') === false, 'light 模式移除 dark')
+  assert(fakeLs.store.get('amui.theme.mode.v1') === 'light', 'light 模式写入 localStorage')
+  assert(got.length === 1 && got[0] === false, '手动切到浅色通知订阅者 isDark=false')
+
+  // 手动模式下系统切换不改变主题，但系统最新值被记录
+  mql._dispatch(false)
+  mql._dispatch(true)
+  assert(root.classList.contains('dark') === false, '手动 light 模式不随系统切到深色而变化')
+
+  assert(theme.cycleThemeMode(root) === 'dark', 'cycle: light → dark')
+  assert(root.classList.contains('dark') === true, 'dark 模式加上 dark')
+  assert(fakeLs.store.get('amui.theme.mode.v1') === 'dark', 'dark 模式写入 localStorage')
+
+  assert(theme.cycleThemeMode(root) === 'system', 'cycle: dark → system')
+  assert(root.classList.contains('dark') === true, '切回 system 立即对齐系统最新值（深色）')
+  assert(fakeLs.store.get('amui.theme.mode.v1') === 'system', 'system 模式写回 localStorage')
+
+  assert(theme.setThemeMode('bogus') === 'system', '非法模式被忽略并返回当前模式')
+  assert(theme.getThemeMode() === 'system', '非法模式不改变当前模式')
+
+  unsub()
+  cleanup()
+  restoreDoc()
+  fakeWin.uninstall()
+  fakeLs.uninstall()
+}
+
+// 持久化读取：存储 dark 时 initTheme 直接进入 dark（不受系统浅色影响）；非法值回退 system
+{
+  const root = makeFakeRoot()
+  const mql = makeFakeMql(false) // 系统浅色
+  const fakeWin = installFakeWindow(mql)
+  const restoreDoc = installFakeDocument(root)
+  const fakeLs = installFakeLocalStorage({ [theme.MODE_STORAGE_KEY]: 'dark' })
+
+  const cleanup = theme.initTheme(root)
+  assert(theme.getThemeMode() === 'dark', 'initTheme 读取 localStorage 持久化模式 dark')
+  assert(root.classList.contains('dark') === true, '持久化 dark 模式不受系统浅色影响 → dark')
+
+  fakeLs.store.set(theme.MODE_STORAGE_KEY, 'rainbow')
+  const cleanup2 = theme.initTheme(root)
+  assert(theme.getThemeMode() === 'system', '存储值非法时回退 system')
+  assert(root.classList.contains('dark') === false, '回退 system 后对齐系统浅色 → 移除 dark')
+
+  cleanup()
+  cleanup2()
+  restoreDoc()
+  fakeWin.uninstall()
+  fakeLs.uninstall()
+}
+
+// 手动切换通知：无 matchMedia 宿主也能收到 setThemeMode 的通知
+{
+  const root = makeFakeRoot()
+  const restoreDoc = installFakeDocument(root)
+  const originalWindow = globalThis.window
+  globalThis.window = {} // 无 matchMedia
+  const fakeLs = installFakeLocalStorage()
+  const got = []
+  const unsub = theme.onThemeChange((isDark) => got.push(isDark))
+  theme.setThemeMode('dark', root)
+  assert(got.length === 1 && got[0] === true, '无 matchMedia 时 setThemeMode("dark") 仍通知订阅者 true')
+  unsub()
+  theme.setThemeMode('light', root)
+  assert(got.length === 1, 'unsub 后手动切换不再通知')
+  // 复位模块状态，避免影响后续脚本
+  theme.setThemeMode('system', root)
+  fakeLs.uninstall()
+  if (originalWindow === undefined) delete globalThis.window
+  else globalThis.window = originalWindow
+  restoreDoc()
+}
+
+// ---------- 14. App.vue 顶栏主题切换按钮断言（v1.1 追加） ----------
+const appVuePath = join(rootDir, 'src/App.vue')
+let appVue = ''
+try {
+  appVue = readFileSync(appVuePath, 'utf-8')
+  pass('文件存在: src/App.vue')
+} catch {
+  fail('文件不存在: src/App.vue')
+}
+assert(
+  /import\s*\{[^}]*getThemeMode[^}]*cycleThemeMode[^}]*\}/.test(appVue) && appVue.includes("'./utils/theme.js'"),
+  'App.vue 从 ./utils/theme.js 导入 getThemeMode 与 cycleThemeMode'
+)
+assert(/import\s*\{[^}]*Sunny[^}]*Moon[^}]*\}/.test(appVue) || /import\s*\{[^}]*Moon[^}]*Sunny[^}]*\}/.test(appVue), 'App.vue 导入 Sunny 与 Moon 图标')
+const headerRightIdx = appVue.indexOf('class="header-right"')
+const themeToggleIdx = appVue.indexOf('class="theme-toggle"')
+const loadedTagIdx = appVue.indexOf('el-tag v-if="opencodeStore.loaded"')
+assert(
+  headerRightIdx >= 0 && themeToggleIdx > headerRightIdx && loadedTagIdx > themeToggleIdx,
+  '切换按钮 .theme-toggle 位于顶栏右侧 .header-right 内、已加载标签之前'
+)
+assert(appVue.includes('@click="toggleTheme"'), '切换按钮绑定 @click="toggleTheme"')
+assert(appVue.includes(':title="themeToggleTitle"') && appVue.includes(':aria-label="themeToggleTitle"'), '切换按钮带 title 与 aria-label 提示')
+assert(appVue.includes('cycleThemeMode()'), 'toggleTheme 调用 cycleThemeMode()')
+assert(
+  appVue.includes('跟随系统') && appVue.includes('浅色') && appVue.includes('深色'),
+  '三种模式文案齐全（跟随系统 / 浅色 / 深色）'
+)
+assert(
+  /\.theme-toggle\s*\{[^}]*var\(--am-border\)[^}]*var\(--am-bg-card\)[^}]*var\(--am-text-secondary\)/.test(appVue),
+  '.theme-toggle 样式使用 --am-border / --am-bg-card / --am-text-secondary 变量'
+)
+
 console.log(failedCount ? `\n${failedCount} 项失败` : '\ntheme.js 行为断言全部通过')
 process.exit(failedCount ? 1 : 0)

@@ -165,6 +165,16 @@ Run: `node scripts/verify-theme.mjs`（期望 PASS）与 `npm run build`（期�
 
 ---
 
+### Task 7: 顶栏三态主题切换按钮（2026-12-24 追加，v1.1）
+
+**Files:**
+- Modify: `src/utils/theme.js`、`src/App.vue`、`scripts/verify-theme.mjs`、`docs/superpowers/specs/2026-12-23-system-dark-theme-design.md`
+
+- [x] **Step 1:** `theme.js` 增加模式状态（`THEME_MODES = ['system','light','dark']`、`MODE_STORAGE_KEY = 'amui.theme.mode.v1'`、`getThemeMode`、`setThemeMode`、`cycleThemeMode`、`resolveIsDark`）；`initTheme` 读存储模式；手动模式不随系统变化但记录系统最新值；`onThemeChange` 增加手动切换通知；存储读写 try/catch 兜底。
+- [x] **Step 2:** `App.vue` 顶栏 `.header-right` 内新增 `.theme-toggle` 按钮（Monitor/Sunny/Moon 图标 + 跟随系统/浅色/深色文案 + title/aria-label 提示下一模式），点击调用 `cycleThemeMode()` 同步展示；样式引用 `--am-*` 变量。
+- [x] **Step 3:** `verify-theme.mjs` 追加第 13、14 节断言（假 localStorage / 假 window / 假 root 桩）。
+- [x] **Step 4:** 验证 `node scripts/verify-theme.mjs` 全 PASS、`npm run build` 退出码 0、28 个 verify 脚本通过（2 个环境性失败与主题无关）。
+
 ### Task 6: 自动交付（git_admin）
 
 **Files:**

@@ -1,8 +1,8 @@
 > 需求编号：REQ-2026-12-23-THEME-11
 > 规格编号：SPEC-2026-12-23-THEME-11
-> 版本：v1.0
+> 版本：v1.1（v1.1 于 2026-12-24 追加顶栏三态主题切换按钮）
 > 日期：2026-12-23
-> covers：跟随系统明暗实时切换的夜间 UI 主题方案（方案 A）：主题初始化脚本、Element Plus 暗色变量接入、全局语义变量层、组件硬编码色变量化、mermaid 图表主题跟随、验证脚本
+> covers：跟随系统明暗实时切换的夜间 UI 主题方案（方案 A）：主题初始化脚本、Element Plus 暗色变量接入、全局语义变量层、组件硬编码色变量化、mermaid 图表主题跟随、验证脚本；v1.1 追加：顶栏右侧三态循环切换按钮（跟随系统 → 浅色 → 深色）与 localStorage 记忆
 
 # Agent 管理中心夜间 UI 主题方案（跟随系统实时切换）
 
@@ -110,6 +110,18 @@
 ## 数据库设计
 
 无数据库表结构变更，无 SQL，不调用数据库类技能。
+
+## v1.1 追加：顶栏三态主题切换按钮
+
+用户 2026-12-24 确认：新增主题切换按钮，采用三态循环并持久化，位置在顶栏右侧「已加载」标签旁。
+
+- 模式集合 `THEME_MODES = ['system', 'light', 'dark']`，循环顺序：跟随系统 → 浅色 → 深色 → 跟随系统。
+- 存储键 `MODE_STORAGE_KEY = 'amui.theme.mode.v1'`（值即模式字符串）；读写走 `localStorage`，读非法值/异常回退 `system`，写失败只保留内存生效。
+- `theme.js` v1.1 契约新增导出：`MODE_STORAGE_KEY`、`THEME_MODES`、`getThemeMode()`、`setThemeMode(mode, root?) → mode`、`cycleThemeMode(root?) → mode`、`resolveIsDark(mode, systemPrefersDark) → boolean`。
+- `initTheme` 先读存储模式；`system` 模式跟系统 `matchMedia` 实时变化，`light`/`dark` 模式下系统变化不改变主题（但持续记录系统最新值，切回 `system` 时立即对齐）。
+- `onThemeChange(cb)` 保持系统变化回调，并新增手动切换（`setThemeMode`/`cycleThemeMode` 造成明暗变化时）回调；`cleanup` 同时移除两种订阅。mermaid 依赖该订阅在手动切换后重渲染。
+- 按钮（`src/App.vue` 顶栏 `.header-right` 内）：`<button class="theme-toggle">`，图标/文案随当前模式显示：跟随系统（Monitor）/浅色（Sunny）/深色（Moon）；`title` 与 `aria-label` 为「主题：当前模式（点击切换为下一模式）」，点击调用 `cycleThemeMode()` 后同步本地 `themeMode` ref。样式使用 `--am-*` 变量，昼夜自适应。
+- 验证：`scripts/verify-theme.mjs` 追加第 13、14 节断言（三态循环、持久化、手动模式不随系统、非法值回退、手动切换回调、App.vue 按钮模板与样式）。
 
 ## 涉及文件与验证
 

@@ -74,6 +74,17 @@
             </div>
           </div>
           <div class="header-right">
+            <!-- 主题切换按钮：三态循环（跟随系统 → 浅色 → 深色），点击切换并持久化 -->
+            <button
+              class="theme-toggle"
+              type="button"
+              :title="themeToggleTitle"
+              :aria-label="themeToggleTitle"
+              @click="toggleTheme"
+            >
+              <el-icon :size="15"><component :is="themeModeIcon" /></el-icon>
+              <span class="theme-toggle-text">{{ themeModeMeta.label }}</span>
+            </button>
             <el-tag v-if="opencodeStore.loaded" type="success" effect="dark" size="small">
               已加载
             </el-tag>
@@ -159,8 +170,9 @@ import {
   Odometer, Monitor, Guide, Postcard, Collection, Calendar, Search,
   MagicStick, Tickets, Lock, SetUp, Cpu, Avatar, Connection,
   FolderOpened, Switch, Link, Refresh, DocumentChecked, Files,
-  Loading, Fold, Expand
+  Loading, Fold, Expand, Sunny, Moon
 } from '@element-plus/icons-vue'
+import { getThemeMode, cycleThemeMode } from './utils/theme.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -296,6 +308,24 @@ const currentPage = computed(() => {
 })
 
 const pageTitle = computed(() => currentPage.value?.title || '管理中心')
+
+// ===== 主题切换：三态循环（跟随系统 → 浅色 → 深色），按钮位于顶栏右侧 =====
+// 模式与存储由 src/utils/theme.js 管理，这里只维护按钮展示用的响应式状态
+const THEME_MODE_META = {
+  system: { label: '跟随系统', icon: Monitor, nextLabel: '浅色' },
+  light: { label: '浅色', icon: Sunny, nextLabel: '深色' },
+  dark: { label: '深色', icon: Moon, nextLabel: '跟随系统' }
+}
+const themeMode = ref(getThemeMode())
+const themeModeMeta = computed(() => THEME_MODE_META[themeMode.value] || THEME_MODE_META.system)
+const themeModeIcon = computed(() => themeModeMeta.value.icon)
+const themeToggleTitle = computed(
+  () => `主题：${themeModeMeta.value.label}（点击切换为${themeModeMeta.value.nextLabel}）`
+)
+// 点击后按 cycleThemeMode 返回值同步按钮展示（system → light → dark → system）
+const toggleTheme = () => {
+  themeMode.value = cycleThemeMode()
+}
 
 const navigateTo = (path) => {
   router.push(`/${path}`)
@@ -687,6 +717,48 @@ body {
   justify-content: space-between;
   padding: 0 24px;
   height: 56px;
+}
+
+/* 顶栏右侧操作区：主题切换按钮与已加载标签横向排列 */
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 主题切换按钮：展示当前模式图标与文案，点击三态循环切换 */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--am-border);
+  border-radius: 6px;
+  background: var(--am-bg-card);
+  color: var(--am-text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.theme-toggle:hover {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+  background: var(--am-bg-hover);
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
+}
+
+.theme-toggle-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .breadcrumb {
