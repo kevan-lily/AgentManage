@@ -940,13 +940,13 @@ if (/清理被移除附件/.test(boardSetup) && /附件不存在/.test(boardSetu
 
 // ---------- 14. 摘要卡 + 编辑抽屉（2026-12-16 三轮返工） ----------
 // 14.1 摘要卡形态：单行摘要结构 + emit open/save，无动作按钮与行内编辑草稿
-if (/defineEmits\(\['open', 'save'\]\)/.test(cardSetupSummary) && /@click="emit\('open', card\)"/.test(cardTplSummary)) {
-  pass('摘要卡整卡点击 emit open（TaskBoard 据此打开编辑抽屉）')
+if (/defineEmits\(\['open', 'save', 'toggle-select'\]\)/.test(cardSetupSummary) && /@click="onCardClick"/.test(cardTplSummary) && /emit\('open', props\.card\)/.test(cardSetupSummary)) {
+  pass('摘要卡整卡点击走 onCardClick → 非批量模式 emit open（TaskBoard 据此打开编辑抽屉）')
 } else {
-  fail('摘要卡缺 open 事件接线（点击整卡应开抽屉）')
+  fail('摘要卡缺 open 事件接线（点击整卡应在非批量模式 emit open）')
 }
-if (/defineEmits\(\['open', 'save'\]\)/.test(cardSetupSummary)) pass('摘要卡 emit 契约精简为 open/save（动作按钮移除，编辑在抽屉）')
-else fail('摘要卡 emit 契约不对（应只剩 open/save）')
+if (/defineEmits\(\['open', 'save', 'toggle-select'\]\)/.test(cardSetupSummary)) pass('摘要卡 emit 契约：open/save/toggle-select（动作按钮移除，编辑在抽屉；批量模式切换勾选）')
+else fail('摘要卡 emit 契约不对（应为 open/save/toggle-select）')
 if (!/card-actions/.test(cardTplSummary)) pass('摘要卡无动作按钮区（摘要形态）')
 else fail('摘要卡仍有 card-actions（摘要形态被破坏）')
 if (!/draftTitle|draftDesc/.test(cardSetupSummary)) pass('摘要卡不持行内编辑草稿（草稿只在编辑抽屉）')
@@ -1098,6 +1098,84 @@ if (!boardPlain) {
     }
   }
 }
+
+// ---------- 16. 批量删除（2026-12-24 用户要求） ----------
+// 16.1 TaskBoard 批量状态与右上角入口
+if (/const batchMode = ref\(false\)/.test(boardSetup) && /const selectedIds = ref\(\[\]\)/.test(boardSetup) && /const batchDeleting = ref\(false\)/.test(boardSetup)) {
+  pass('TaskBoard 批量删除状态：batchMode / selectedIds / batchDeleting')
+} else {
+  fail('TaskBoard 缺批量删除状态（batchMode / selectedIds / batchDeleting）')
+}
+const headStartIdx = boardTpl.indexOf('class="board-head"')
+const headActionsIdx = boardTpl.indexOf('class="board-actions"')
+const boardEmptyIdx = boardTpl.indexOf('class="board-empty"')
+if (headStartIdx !== -1 && headActionsIdx > headStartIdx && (boardEmptyIdx === -1 || headActionsIdx < boardEmptyIdx)) {
+  pass('批量操作区位于标题行 .board-head 内（右上角）')
+} else {
+  fail('批量操作区不在 .board-head 标题行内')
+}
+if (boardTpl.includes('批量删除') && /@click="enterBatchMode"/.test(boardTpl)) pass('右上角「批量删除」入口按钮 → enterBatchMode')
+else fail('缺「批量删除」入口按钮或未接 enterBatchMode')
+if (/batch-entry-btn/.test(boardTpl) && /:disabled="!displayCards\.length"/.test(boardTpl)) pass('无任务卡时「批量删除」入口禁用')
+else fail('「批量删除」入口未在无任务卡时禁用')
+if (boardTpl.includes('全选') && boardTpl.includes('已选 {{ selectedIds.length }}') && /删除选中 \(\{\{ selectedIds\.length \}\}\)</.test(boardTpl) && /@click="onBatchDelete"/.test(boardTpl) && /@click="exitBatchMode"/.test(boardTpl)) {
+  pass('批量模式操作条：全选 + 已选数 + 删除选中(N)（onBatchDelete）+ 取消（exitBatchMode）')
+} else {
+  fail('批量模式操作条缺全选/已选数/删除选中(N)/取消 或未接线')
+}
+if (/:batch-mode="batchMode"/.test(boardTpl) && /:selected="batchMode && selectedIds\.includes\(card\.id\)"/.test(boardTpl) && /@toggle-select="toggleSelect\(card\.id\)"/.test(boardTpl)) {
+  pass('TaskBoard 向 TaskCard 透传 batch-mode / selected 并接 toggle-select')
+} else {
+  fail('TaskCard 未绑定 batch-mode / selected / toggle-select')
+}
+if (/<div\s+v-if="!batchMode"\s+class="new-card-slot"/.test(boardTpl)) pass('批量模式隐藏新建放置位')
+else fail('批量模式未隐藏新建放置位')
+// 16.2 TaskBoard 批量交互行为
+if (/function enterBatchMode\(\)[\s\S]*?batchMode\.value = true/.test(boardSetup) && /selectedIds\.value = \[\]/.test(boardSetup)) pass('enterBatchMode 清空勾选并进入批量模式')
+else fail('enterBatchMode 未清空勾选或未置 batchMode')
+if (/function exitBatchMode\(\)[\s\S]*?if \(batchDeleting\.value\) return[\s\S]*?batchMode\.value = false[\s\S]*?selectedIds\.value = \[\]/.test(boardSetup)) pass('exitBatchMode 删除中禁退、退出清空勾选')
+else fail('exitBatchMode 缺删除中禁退或未清空勾选')
+const toggleIdx = boardSetup.indexOf('function toggleSelect(')
+const toggleBody = toggleIdx === -1 ? '' : boardSetup.slice(toggleIdx, boardSetup.indexOf('\n}', toggleIdx))
+if (/selectedIds\.value\.indexOf\(id\)/.test(toggleBody) && /splice/.test(toggleBody) && /push/.test(toggleBody)) pass('toggleSelect 已选则移除、未选则加入')
+else fail('toggleSelect 勾选切换逻辑缺失')
+if (/function toggleSelectAll\(checked\)[\s\S]*?checked === false[\s\S]*?selectedIds\.value = displayCards\.value\.map/.test(boardSetup)) pass('toggleSelectAll 全选/取消全选')
+else fail('toggleSelectAll 全选逻辑缺失')
+// 16.3 批量删除二次确认与部分失败
+const batchDelIdx = boardSetup.indexOf('async function onBatchDelete(')
+const batchDelBody = batchDelIdx === -1 ? '' : boardSetup.slice(batchDelIdx, boardSetup.indexOf('\n}', batchDelIdx))
+if (/ElMessageBox\.confirm/.test(batchDelBody) && /confirmButtonType: 'danger'/.test(batchDelBody) && /autofocus: false/.test(batchDelBody) && /确定删除选中的 \$\{ids\.length\} 个任务卡？删除后不可恢复/.test(batchDelBody)) {
+  pass('批量删除二次确认：危险按钮 + 默认不聚焦 + 不可恢复文案')
+} else {
+  fail('批量删除缺二次确认或确认弹窗口径不对')
+}
+if (/\/\/ 取消 \/ 关闭 \/ ESC：默认取消，不执行删除/.test(batchDelBody)) pass('取消/关闭/ESC 默认取消不删除')
+else fail('批量删除取消分支缺默认取消说明')
+if (/for \(const id of ids\)/.test(batchDelBody) && /await store\.removeTaskboard\(id\)/.test(batchDelBody) && /failed\.push\(/.test(batchDelBody)) pass('批量删除逐个调 store.removeTaskboard 并收集失败项')
+else fail('批量删除未逐个调 store.removeTaskboard 或未收集失败项')
+if (/if \(failed\.length === 0\)[\s\S]*?ElMessage\.success\(`已删除 \$\{succeeded\.length\} 个任务卡`\)/.test(batchDelBody)) pass('全部成功：toast 成功数量并退出批量模式')
+else fail('批量删除全部成功处理缺失')
+if (/ElMessage\.warning\(`已删除 \$\{succeeded\.length\} 个，\$\{failed\.length\} 个删除失败`\)/.test(batchDelBody) && /failed\.map\(\(f\) => f\.id\)/.test(batchDelBody)) pass('部分失败：成功项移除、失败项保留勾选并提示数量')
+else fail('批量删除部分失败处理缺失（须保留失败项勾选并 warning 提示成功/失败数量）')
+// 16.4 TaskCard 批量模式：props / 点击分支 / 勾选框 / 展开详情 / 抖动动效
+if (/batchMode: \{ type: Boolean, default: false \}/.test(cardSetupSummary) && /selected: \{ type: Boolean, default: false \}/.test(cardSetupSummary)) pass('TaskCard props 增加 batchMode / selected')
+else fail('TaskCard 缺 batchMode / selected props')
+if (/function onCardClick\(\)[\s\S]*?if \(props\.batchMode\)[\s\S]*?emit\('toggle-select'\)[\s\S]*?emit\('open', props\.card\)/.test(cardSetupSummary)) pass('批量模式整卡点击切换勾选、非批量照旧 emit open')
+else fail('onCardClick 批量模式分支不对')
+if (/function onDragOver\(\)[\s\S]*?if \(props\.batchMode\) return/.test(cardSetupSummary) && /if \(props\.batchMode\) return\s*\n\s*const name = e\.dataTransfer\.getData\('text\/agent-name'\)/.test(cardSetupSummary)) pass('批量模式禁用拖拽入队（onDragOver/onDrop 均拦截）')
+else fail('批量模式未拦截拖拽入队')
+if (/const membersText = computed\([\s\S]*?filter\(\(m\) => m && m !== props\.card\.leader\)/.test(cardSetupSummary) && /const createdAtText = computed\(\(\) => formatTime\(props\.card\.createdAt\)\)/.test(cardSetupSummary)) pass('展开详情数据：队员名单（排除队长）与创建时间')
+else fail('展开详情缺 membersText / createdAtText')
+if (/<el-checkbox[\s\S]*?v-if="batchMode"[\s\S]*?class="batch-check"[\s\S]*?@click\.stop[\s\S]*?@change="emit\('toggle-select'\)"/.test(cardTplSummary)) pass('批量模式卡片右上角勾选框（click.stop 防冒泡 + 切换勾选）')
+else fail('批量模式缺右上角勾选框或事件接线')
+if (/v-if="batchMode"[\s\S]*?class="task-card-detail"[\s\S]*?class="detail-desc"[\s\S]*?detail-label">队长[\s\S]*?detail-label">队员[\s\S]*?detail-label">创建时间/.test(cardTplSummary)) pass('批量模式展开多行详情卡（描述 + 队长/队员/创建时间）')
+else fail('批量模式展开详情卡缺描述/队长/队员/创建时间')
+if (/\.task-card\.is-batch\s*\{[^}]*animation:\s*task-batch-shake[^}]*\b1\s*;[^}]*\}/.test(stylesSummary) && !/task-batch-shake[^;]*infinite/.test(stylesSummary)) pass('批量模式抖动只播放 1 次后静止（task-batch-shake 1）')
+else fail('批量模式抖动须为一次性（task-batch-shake 播放 1 次、不得 infinite）')
+if (/@keyframes task-batch-shake/.test(stylesSummary) && /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.task-card\.is-batch\s*\{[^}]*animation:\s*none/.test(stylesSummary)) pass('减少动效偏好下关闭抖动')
+else fail('缺少 @keyframes task-batch-shake 或 reduced-motion 关闭抖动')
+if (/\.batch-check\s*\{[^}]*position:\s*absolute[^}]*top:[^}]*right:/.test(stylesSummary) && /\.task-card\.is-selected\s*\{[^}]*border-color/.test(stylesSummary)) pass('勾选框定位卡片右上角 + 选中态高亮')
+else fail('勾选框定位或选中态样式缺失')
 
 console.log(failed ? `\n${failed} 项失败` : '\nTaskBoard 拖拽任务栏全部契约断言通过')
 process.exit(failed ? 1 : 0)

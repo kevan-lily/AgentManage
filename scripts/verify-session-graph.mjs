@@ -1,7 +1,8 @@
 // 会话关系图纯函数断言（Node 直跑，无测试框架，与项目 verify-*.mjs 同风格）
 // 运行方式：node scripts/verify-session-graph.mjs
 // 覆盖：状态判定四态与优先级、字段归一容错、耗时与格式化、图谱构建与排序统计、
-//       文件挂载、补丁解析（行分类/截断/空）、任务级时间线排列与排序、岗位映射与兜底
+//       文件挂载、补丁解析（行分类/截断/空）、任务级时间线排列与排序、岗位映射与兜底、
+//       文档泳道（.md/.mdx 过滤去重、增删值兜底、前 2 篇直出、同分钟多任务按行错开、不改入参）
 import {
   GRAPH_STATUS,
   ctoStatusOf,
@@ -21,6 +22,7 @@ import {
   taskFailureReason,
   taskResultText,
   lastMessageOf,
+  recentMessagesOf,
   formatListTime,
   roleKeyOfAgent,
   roleFxOfAgent,
@@ -35,7 +37,13 @@ import {
   projectNameOfDirectory,
   buildTaskActiveRoleMap,
   taskSheetDescriptionOf,
-  taskBriefOfRows
+  taskBriefOfRows,
+  groupAgentsOfTask,
+  agentKeyOf,
+  UNASSIGNED_AGENT,
+  docFilesOf,
+  buildDocLane,
+  DOC_MAX_SHOWN
 } from '../src/utils/sessionGraph.js'
 
 let passCount = 0
@@ -310,7 +318,31 @@ const twoToday = buildTaskTimeline([
 assert(twoToday.trackWidth - twoPast.trackWidth === TIMELINE_SLOT_WIDTH - TIMELINE_COMPACT_SLOT_WIDTH,
   '同样 2 条任务，过去同一天时间线比当天短 72px')
 
-// 同一时刻的多个任务同样按原下标排序等距排列，不重叠
+// 过去天同一天紧凑槽位：相邻任一为同分钟多任务簇时回退为当天槽距（204），避免卡片/气泡横向重叠
+const compactDense = buildTaskTimeline([
+  timelineNode({ id: 'cd1', created: new Date(2026, 11, 20, 8, 0, 0).getTime() }),
+  timelineNode({ id: 'cd2', created: new Date(2026, 11, 20, 8, 0, 30).getTime() }),
+  timelineNode({ id: 'cd3', created: new Date(2026, 11, 20, 8, 5, 0).getTime() }),
+  timelineNode({ id: 'cd4', created: new Date(2026, 11, 20, 8, 10, 0).getTime() }),
+  timelineNode({ id: 'cd5', created: new Date(2026, 11, 20, 8, 15, 0).getTime() }),
+  timelineNode({ id: 'cd6', created: new Date(2026, 11, 20, 8, 15, 20).getTime() })
+], { now: mixNow })
+const cdById = Object.fromEntries(compactDense.items.map((it) => [it.node.id, it]))
+assert(
+  cdById.cd1.x === 36 && cdById.cd2.x === 36
+    && cdById.cd3.x === 36 + TIMELINE_SLOT_WIDTH
+    && cdById.cd4.x === cdById.cd3.x + TIMELINE_COMPACT_SLOT_WIDTH
+    && cdById.cd5.x === cdById.cd4.x + TIMELINE_SLOT_WIDTH
+    && cdById.cd6.x === cdById.cd5.x,
+  '过去天同一天：多任务簇相邻槽位回退为当天槽距 204px，两个单任务簇之间仍保持紧凑 132px'
+)
+assert(
+  cdById.cd3.compact === false && cdById.cd4.compact === true
+    && cdById.cd5.compact === false && cdById.cd2.compact === false,
+  '回退槽距的簇 compact 标记为 false，仅纯单任务相邻的紧凑槽位为 true'
+)
+
+// 同一分钟多个任务共享同一横坐标并沿纵轴上下两列叠加（2026-12-24 用户要求：同分钟任务横轴叠加纵轴）
 const dense = [
   timelineNode({ id: 'd1', created: DAY_BASE }),
   timelineNode({ id: 'd2', created: DAY_BASE }),
@@ -318,10 +350,77 @@ const dense = [
   timelineNode({ id: 'd4', created: DAY_BASE })
 ]
 const denseView = buildTaskTimeline(dense, { now: DAY_BASE + 10 * MIN })
-assert(new Set(denseView.items.map((it) => it.x)).size === 4
-  && denseView.items.map((it) => it.seq).join(',') === '0,1,2,3',
-  '同一派发时刻的任务按原下标依次排开且坐标互不相同')
-assert(denseView.items.every((it) => it.timeLabel === '14:00'), '同一时刻任务时间标签一致')
+assert(
+  denseView.items.every((it) => it.x === 36)
+    && denseView.items.map((it) => it.seq).join(',') === '0,1,2,3'
+    && denseView.trackWidth === 36 + 15 + TIMELINE_CARD_WIDTH + 36,
+  '同一分钟的任务共享同一横坐标、只占一个时间点槽位（总宽按一张卡片计算）'
+)
+assert(
+  denseView.items.map((it) => `${it.side}:${it.lane}`).join(',') === 'down:1,up:1,down:2,up:2',
+  '同一分钟簇内上下两列交错叠加：第 1 个下 1 层、第 2 个上 1 层、第 3 个下 2 层、第 4 个上 2 层'
+)
+assert(
+  denseView.items.every((it, i) => it.dotX === 36 + i * 10)
+    && new Set(denseView.items.map((it) => it.dotX)).size === 4,
+  '同一分钟簇内圆点沿轴向右依次错开（步距 10px），仍可逐个点选'
+)
+assert(
+  denseView.items.filter((it) => it.isTimeLeader).length === 1 && denseView.items[0].isTimeLeader === true
+    && denseView.items.every((it) => it.timeLabel === '14:00'),
+  '同一时间点只由簇首显示一个时间标签，其余成员共用该时间'
+)
+
+// 同分钟按分钟粒度归簇：同分钟内秒级差异也合并；跨分钟边界（xx:59 → xx+1:00）分属两个时间点
+const sameMinuteSecs = buildTaskTimeline([
+  timelineNode({ id: 's1', created: DAY_BASE + 10 * 1000 }),
+  timelineNode({ id: 's2', created: DAY_BASE + 55 * 1000 })
+], { now: DAY_BASE + 2 * MIN })
+assert(
+  sameMinuteSecs.items.every((it) => it.x === 36)
+    && sameMinuteSecs.items.map((it) => `${it.side}:${it.lane}`).join(',') === 'down:1,up:1',
+  '同一分钟内不同秒的任务归入同一时间点并上下叠加'
+)
+const minuteEdge = buildTaskTimeline([
+  timelineNode({ id: 'e1', created: DAY_BASE + 59 * 1000 }),
+  timelineNode({ id: 'e2', created: DAY_BASE + 60 * 1000 })
+], { now: DAY_BASE + 3 * MIN })
+assert(
+  minuteEdge.items[0].x === 36 && minuteEdge.items[1].x === 36 + TIMELINE_SLOT_WIDTH
+    && minuteEdge.items.every((it) => it.lane === 1),
+  '跨分钟边界的任务分属两个时间点，按槽位等距排列不叠加'
+)
+
+// 同分钟簇只占一个槽位：簇后下一个不同分钟从簇心 + slotWidth 开始；单任务簇按簇序号上下交替
+const afterCluster = buildTaskTimeline([
+  timelineNode({ id: 'a1', created: DAY_BASE }),
+  timelineNode({ id: 'a2', created: DAY_BASE }),
+  timelineNode({ id: 'a3', created: DAY_BASE }),
+  timelineNode({ id: 'a4', created: DAY_BASE + 5 * MIN })
+], { now: DAY_BASE + 10 * MIN })
+const afterById = Object.fromEntries(afterCluster.items.map((it) => [it.node.id, it]))
+assert(
+  afterById.a1.x === 36 && afterById.a2.x === 36 && afterById.a3.x === 36
+    && afterById.a4.x === 36 + TIMELINE_SLOT_WIDTH,
+  '同分钟簇只占一个时间点槽位，下一个不同分钟接在其后一个槽位'
+)
+assert(
+  afterById.a1.lane === 1 && afterById.a2.lane === 1 && afterById.a3.lane === 2
+    && afterById.a4.side === 'up' && afterById.a4.lane === 1,
+  '同分钟簇后不同分钟仍按时间点序号上下交替（簇序号为 1 的单任务在上侧 lane 1）'
+)
+
+// 大量同分钟任务：上下层数继续增大，圆点步距自适应限制总跨度
+const manySame = []
+for (let i = 0; i < 12; i += 1) manySame.push(timelineNode({ id: 'n' + i, created: DAY_BASE }))
+const manyView = buildTaskTimeline(manySame, { now: DAY_BASE + 10 * MIN })
+assert(
+  manyView.items.every((it) => it.x === 36)
+    && Math.max(...manyView.items.map((it) => it.lane)) === 6
+    && manyView.items.filter((it) => it.side === 'up' && it.lane === 6).length === 1
+    && manyView.items[11].dotX - manyView.items[0].dotX <= 100,
+  '同分钟任务超过两层时 lane 继续递增（12 个任务到第 6 层），圆点总错开跨度不超过 100px'
+)
 
 // 默认选中：失败 > 运行中 > 等待中 > 已完成；同状态取创建时间最近
 const defaultPick = buildTaskTimeline([
@@ -348,9 +447,12 @@ assert(crossDay.items[0].timeLabel === '12-21 23:30' && crossDay.items[1].timeLa
 const badTimeline = buildTaskTimeline([timelineNode({})], { now: NaN, slotWidth: 'x' })
 assert(badTimeline.items.length === 1 && badTimeline.slotWidth === TIMELINE_SLOT_WIDTH,
   '非法 now / slotWidth 回退默认值不崩溃')
-const wideSlot = buildTaskTimeline([timelineNode({}), timelineNode({})], { now: DAY_BASE, slotWidth: 260 })
+const wideSlot = buildTaskTimeline([
+  timelineNode({ created: DAY_BASE }),
+  timelineNode({ created: DAY_BASE + 1 * MIN })
+], { now: DAY_BASE, slotWidth: 260 })
 assert(wideSlot.slotWidth === 260 && wideSlot.items[0].x === 36 && wideSlot.items[1].x === 36 + 260,
-  '自定义槽位间距按入参计算相邻任务坐标')
+  '自定义槽位间距按入参计算相邻不同分钟时间点坐标')
 
 // 全部缺失时间：按原下标等距排列，标签均为未记录时间
 const allUntimed = buildTaskTimeline([
@@ -817,4 +919,128 @@ assert(
   'lastMessageOf 兼容新接口扁平 text 字段'
 )
 
+// ===== groupAgentsOfTask（2026-12-24：任务时间线左上角各 agent 小头像与子任务数） =====
+{
+  const nodes = [
+    { agent: 'frontend_dev', status: 'completed' },
+    { agent: 'frontend_dev', status: 'running' },
+    { agent: 'backend_dev', status: 'failed' },
+    { agent: 'lizhengkai_skill', status: 'waiting' },
+    { agent: '', status: 'completed' },
+    { agent: 'unknown_agent', status: 'executing' }
+  ]
+  const before = JSON.stringify(nodes)
+  const groups = groupAgentsOfTask(nodes)
+  assert(JSON.stringify(nodes) === before, 'groupAgentsOfTask 不修改入参数组')
+  assert(groups.length === 5 && groups[0].agent === 'frontend_dev' && groups[0].count === 2, 'groupAgentsOfTask 按 agent 分组计数并按数量降序')
+  assert(groups[0].roleKey === 'frontend' && groups[0].running === 1, '分组带岗位 key 并统计运行中数量（running 计入）')
+  assert(groups.find((g) => g.agent === 'backend_dev')?.failed === 1, '分组统计失败任务数')
+  assert(groups.find((g) => g.agent === 'unknown_agent')?.roleKey === '', '未映射 agent 的 roleKey 为空串')
+  assert(groups.find((g) => g.agent === UNASSIGNED_AGENT)?.count === 1, '空 agent 归入未指派分组')
+  assert(groupAgentsOfTask([]).length === 0 && groupAgentsOfTask(null).length === 0 && groupAgentsOfTask('bad').length === 0, '空/非法入参返回空数组')
+  assert(groupAgentsOfTask([{ agent: 'db_admin', status: 'executing' }])[0].running === 1, 'executing 状态计入运行中')
+}
+
+// ===== 首席技术官根会话划入时间线（2026-12-24 v1.2 用户确认：按创建时间排、计入统计） =====
+{
+  const root = { id: 'root', title: '根任务', agent: 'lizhengkai_skill', status: 'completed', created: 1000, updated: 1500 }
+  const kids = [
+    { id: 'c1', title: '子任务 1', agent: 'frontend_dev', status: 'completed', created: 61000, updated: 62000 },
+    { id: 'c2', title: '子任务 2', agent: 'backend_dev', status: 'running', created: 121000, updated: 122000 }
+  ]
+  const tl = buildTaskTimeline([root, ...kids], { now: 180000 })
+  const byId = Object.fromEntries(tl.items.map((it) => [it.node.id, it]))
+  assert(
+    tl.items.length === 3 && byId.root && byId.c1 && byId.c2,
+    '根会话并入节点数组后出现在时间线中（共 3 个节点）'
+  )
+  assert(
+    byId.root.x < byId.c1.x && byId.c1.x < byId.c2.x,
+    '根会话按创建时间定位（最早创建，排在时间线最左）'
+  )
+  assert(
+    byId.root.index === 0 && tl.items.some((it) => it.node.id === 'root' && it.status === 'completed'),
+    '根会话节点保留原状态与下标，可被选中查看详情'
+  )
+  const groups = groupAgentsOfTask([root, ...kids])
+  const cto = groups.find((g) => g.agent === 'lizhengkai_skill')
+  assert(
+    cto && cto.count === 1 && cto.roleKey === 'cto',
+    '首席技术官根会话计入头像组统计（count 1，岗位 cto）'
+  )
+}
+
+// ===== agentKeyOf（2026-12-24：头像筛选与分组共用归属口径） =====
+assert(
+  agentKeyOf({ agent: 'frontend_dev' }) === 'frontend_dev'
+    && agentKeyOf({ agent: '' }) === UNASSIGNED_AGENT
+    && agentKeyOf({ agent: '   ' }) === UNASSIGNED_AGENT
+    && agentKeyOf({ agent: null }) === UNASSIGNED_AGENT
+    && agentKeyOf(null) === UNASSIGNED_AGENT
+    && agentKeyOf('bad') === UNASSIGNED_AGENT,
+  'agentKeyOf 合法 agent 原样返回，空/空白/非字符串/非对象归入未指派'
+)
+
+// ===== recentMessagesOf（2026-12-24：详情卡右侧「最近会话」面板，最近 N 条带正文消息） =====
+{
+  const rows = [
+    { id: 'm1', type: 'assistant', time: { created: 1000 }, content: [{ type: 'text', text: '  收到任务，开始定位相关文件  ' }] },
+    { id: 'm2', type: 'user', time: { created: 3000 }, text: '把任务标题栏整栏去掉' },
+    { id: 'm3', type: 'assistant', time: { created: 2000 }, content: [{ type: 'reasoning', text: '思考过程' }] },
+    { id: 'm4', type: 'assistant', time: { created: 2500 }, content: [{ type: 'text', text: '正在分析组件依赖，准备修改代码并补充测试' }] },
+    { id: 'm5', type: 'user' },
+    { id: 'm6', type: 'assistant', time: { created: 3500 }, text: '最新一条' }
+  ]
+  const list = recentMessagesOf(rows, 10, 3)
+  assert(list.length === 3, 'recentMessagesOf 按 limit 截取最近条数（默认最多 5 条）')
+  assert(list[0].id === 'm6' && list[1].id === 'm2' && list[2].id === 'm4', 'recentMessagesOf 按 time.created 倒序排列（最新在前）')
+  assert(list.every((m) => m.text), 'recentMessagesOf 跳过仅思考/工具调用与无正文消息')
+  assert(list[0].role === 'assistant' && list[0].roleLabel === '助手' && list[1].roleLabel === '用户', 'recentMessagesOf 给出角色与中文角色文案')
+  assert(list[2].text === '正在分析组件依赖，准…' && list[0].text === '最新一条', 'recentMessagesOf 超过 maxChars 截断并附省略号，未超不截断')
+  assert(list[0].created === 3500 && list[1].created === 3000, 'recentMessagesOf 保留消息时间戳')
+  assert(recentMessagesOf(rows).length === 4 && recentMessagesOf(rows)[0].id === 'm6', 'recentMessagesOf 默认最多返回 5 条且过滤无正文消息')
+  const noTime = [
+    { id: 't2', type: 'assistant', text: '有时间' },
+    { id: 't0', type: 'user', text: '无时间一' },
+    { id: 't1', type: 'user', text: '无时间二', time: { created: 500 } }
+  ]
+  const ordered = recentMessagesOf(noTime)
+  assert(ordered[0].id === 't1' && ordered[1].id === 't2' && ordered[2].id === 't0', 'recentMessagesOf 时间缺失排最后，同为缺失按输入顺序稳定')
+  assert(recentMessagesOf(null).length === 0 && recentMessagesOf('bad').length === 0 && recentMessagesOf([]).length === 0, 'recentMessagesOf 空/非法入参返回空数组')
+  const badLimit = recentMessagesOf(rows, -1, -3)
+  assert(badLimit.length === 4 && badLimit[0].text === '最新一条', 'recentMessagesOf 非法 maxChars 不截断、非法 limit 按 5')
+  const before = JSON.stringify(rows)
+  recentMessagesOf(rows, 10, 3)
+  assert(JSON.stringify(rows) === before, 'recentMessagesOf 不修改入参数组')
+}
+
+// ===== 文档泳道（2026-12-24：时间线任务轴下方按任务对齐展示 .md/.mdx 产出文档） =====
+// 文档泳道：过滤 .md/.mdx、去重、增删值兜底、前 2 篇直出、同分钟多任务按行错开、不修改入参
+const docNode = {
+  files: [
+    { file: 'docs/specs/a.md', additions: 10, deletions: 2 },
+    { file: 'src/x.vue', additions: 8, deletions: 0 },
+    { file: 'docs/plans/p.MDX', additions: -1, deletions: 'x' },
+    { file: 'docs/specs/a.md', additions: 1, deletions: 1 }
+  ]
+}
+const docList = docFilesOf(docNode)
+assert(docList.length === 2, 'docFilesOf 仅保留 .md/.mdx 并按 file 去重')
+assert(docList[0].name === 'a.md' && docList[0].additions === 10 && docList[0].deletions === 2, 'docFilesOf 拆文件名并保留增删值')
+assert(docList[1].name === 'p.MDX' && docList[1].additions === 0 && docList[1].deletions === 0, 'docFilesOf 非法增删值归 0')
+const laneItems = [
+  { index: 2, x: 36, seq: 0, node: docNode },
+  { index: 0, x: 36, seq: 1, node: { files: [{ file: 'docs/b.md' }] } },
+  { index: 1, x: 200, seq: 2, node: { files: [{ file: 'src/no.ts' }] } }
+]
+const laneSnapshot = JSON.stringify(laneItems)
+const lane = buildDocLane(laneItems)
+assert(lane.entries.length === 2 && lane.total === 3, 'buildDocLane 统计文档总数并跳过无文档任务')
+assert(lane.entries[0].x === 21 && lane.entries[0].shown.length === 2 && lane.entries[0].more === 0, 'buildDocLane 左缘对齐卡片 (x-15) 且 <=2 篇无 more')
+assert(lane.entries.find((e) => e.index === 0).row !== lane.entries.find((e) => e.index === 2).row, 'buildDocLane 同 x 文档组换行避让')
+assert(lane.entries.find((e) => e.index === 0).row === 1 || lane.entries.find((e) => e.index === 2).row === 1, '同 x 两组占用第 0、1 行')
+assert(JSON.stringify(laneItems) === laneSnapshot, 'buildDocLane 不修改入参')
+assert(buildDocLane(null).entries.length === 0 && buildDocLane('x').rowCount === 0, 'buildDocLane 非法入参返回空结构')
+assert(docFilesOf({ files: [{ file: 'a/b/c.md', additions: 3 }, {}, { file: 1 }, { file: '   ' }] }).length === 1, 'docFilesOf 非法条目跳过')
+assert(DOC_MAX_SHOWN === 2, 'DOC_MAX_SHOWN 固定为 2')
 console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)

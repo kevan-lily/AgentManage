@@ -52,7 +52,8 @@ export function buildNewTaskDropInput(defaultLeader, agentName) {
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete } from '@element-plus/icons-vue'
 import TaskCard from './TaskCard.vue'
 import TaskCardEditor from './TaskCardEditor.vue'
 // crownVisible：最高管理员判定纯函数（AvatarIcon 非 setup 块导出，与皇冠徽章/队长标注同一口径）
@@ -85,6 +86,104 @@ const agentDescMap = computed(() => Object.fromEntries(props.agents.map((a) => [
 // 展示顺序：正式卡按 createdAt 倒序（最新的在上）——新建保存成功后自然出现在列表顶部。
 // 只调展示顺序，文件里的存储顺序（按创建先后 push）不动——存储顺序是数据，展示顺序是交互
 const displayCards = computed(() => [...store.taskCards].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)))
+
+// ===== 批量删除（2026-12-24 用户要求）：右上角入口 → 展开全部卡片 + 抖动 + 勾选框 → 二次确认删除 =====
+
+// 批量模式开关：进入后所有任务卡展开多行详情并抖动一次后静止，右上角出现勾选框
+const batchMode = ref(false)
+// 已勾选的任务卡 id 列表（数组便于模板 includes 判定与计数）
+const selectedIds = ref([])
+// 删除进行中：禁用勾选/取消/按钮并防连点
+const batchDeleting = ref(false)
+// 全选态：当前列表全部任务卡都在勾选列表里（列表为空不算全选）
+const allSelected = computed(
+  () => displayCards.value.length > 0 && displayCards.value.every((c) => selectedIds.value.includes(c.id))
+)
+// 半选态：有勾选但未全选（el-checkbox indeterminate 展示）
+const someSelected = computed(() => selectedIds.value.length > 0 && !allSelected.value)
+
+// 进入批量模式：清空勾选、关闭编辑抽屉（避免抽屉草稿在批量勾选其间误触保存/遮挡列表）
+function enterBatchMode() {
+  if (!displayCards.value.length) return
+  editorVisible.value = false
+  editingCard.value = null
+  selectedIds.value = []
+  batchMode.value = true
+}
+
+// 退出批量模式：删除进行中不允许退出；退出即清空勾选
+function exitBatchMode() {
+  if (batchDeleting.value) return
+  batchMode.value = false
+  selectedIds.value = []
+}
+
+// 勾选/取消单个任务卡（整卡点击与右上角勾选框共用同一入口）
+function toggleSelect(id) {
+  const idx = selectedIds.value.indexOf(id)
+  if (idx >= 0) selectedIds.value.splice(idx, 1)
+  else selectedIds.value.push(id)
+}
+
+// 全选/取消全选：只对当前展示列表生效
+function toggleSelectAll(checked) {
+  if (checked === false) selectedIds.value = []
+  else selectedIds.value = displayCards.value.map((c) => c.id).filter(Boolean)
+}
+
+// 批量删除：二次确认（默认取消，ESC/遮罩关闭不删除）→ 逐个调 store.removeTaskboard；
+// 成功项随 store 重拉从列表消失，失败项保留勾选便于重试并提示数量；全部成功退出批量模式
+async function onBatchDelete() {
+  if (batchDeleting.value) return
+  const ids = selectedIds.value.filter(Boolean)
+  if (!ids.length) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${ids.length} 个任务卡？删除后不可恢复。`,
+      '批量删除任务卡',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        confirmButtonType: 'danger',
+        type: 'warning',
+        autofocus: false
+      }
+    )
+  } catch {
+    // 取消 / 关闭 / ESC：默认取消，不执行删除
+    return
+  }
+  batchDeleting.value = true
+  const succeeded = []
+  const failed = []
+  try {
+    for (const id of ids) {
+      try {
+        await store.removeTaskboard(id)
+        succeeded.push(id)
+      } catch (e) {
+        failed.push({ id, message: e?.message || String(e) })
+      }
+    }
+  } finally {
+    batchDeleting.value = false
+  }
+  if (failed.length === 0) {
+    selectedIds.value = []
+    batchMode.value = false
+    ElMessage.success(`已删除 ${succeeded.length} 个任务卡`)
+    return
+  }
+  // 部分失败：勾选收敛到仍存在于列表中的失败项；成功项已移出列表
+  const remainIds = new Set(store.taskCards.map((c) => c.id))
+  selectedIds.value = failed.map((f) => f.id).filter((id) => remainIds.has(id))
+  if (store.taskCards.length === 0) batchMode.value = false
+  if (succeeded.length === 0) {
+    ElMessage.error(`删除失败：${failed.length} 个任务卡未删除（${failed[0].message}）`)
+  } else {
+    ElMessage.warning(`已删除 ${succeeded.length} 个，${failed.length} 个删除失败`)
+  }
+}
 
 // ===== 编辑抽屉（2026-12-16 第三轮返工）：单一实例，editingCard 数据驱动 =====
 
@@ -215,11 +314,42 @@ async function onRemoveCard(id, localCard) {
 
 <template>
   <div class="task-board">
-    <!-- 头部：仅标题（2026-12-17 用户反馈：删除头部新建按钮，避免「头部按钮 + 放置位」双入口并存）。
-         创建入口收敛为两个互斥位置：列表顶部放置位（点击开抽屉 + 拖拽快速建卡）与空态按钮——
-         有卡时只见放置位，空态时只见按钮，同一时刻只有一个入口 -->
+    <!-- 头部：标题 + 右上角批量删除入口（2026-12-24 用户要求）。
+         非批量模式显示「批量删除」；批量模式显示全选 / 已选数 / 删除选中(N) / 取消 -->
     <div class="board-head">
       <span class="board-title">组队任务栏</span>
+      <div class="board-actions">
+        <template v-if="!batchMode">
+          <el-button
+            class="batch-entry-btn"
+            size="small"
+            type="danger"
+            plain
+            :icon="Delete"
+            :disabled="!displayCards.length"
+            @click="enterBatchMode"
+          >批量删除</el-button>
+        </template>
+        <template v-else>
+          <el-checkbox
+            class="batch-all-check"
+            :model-value="allSelected"
+            :indeterminate="someSelected"
+            :disabled="batchDeleting || !displayCards.length"
+            @change="toggleSelectAll"
+          >全选</el-checkbox>
+          <span class="batch-selected-count">已选 {{ selectedIds.length }}</span>
+          <el-button
+            class="batch-delete-submit"
+            size="small"
+            type="danger"
+            :loading="batchDeleting"
+            :disabled="!selectedIds.length || batchDeleting"
+            @click="onBatchDelete"
+          >删除选中 ({{ selectedIds.length }})</el-button>
+          <el-button size="small" :disabled="batchDeleting" @click="exitBatchMode">取消</el-button>
+        </template>
+      </div>
     </div>
 
     <!-- 空态：无任务卡时给拖拽引导 -->
@@ -234,8 +364,10 @@ async function onRemoveCard(id, localCard) {
          点击开抽屉、拖 agent 落卡入队都在 TaskCard 上 -->
     <div v-else class="board-list">
       <!-- 常驻新建放置位（2026-12-16 缺陷修复）：点击开完整表单抽屉，拖 agent 落上直接建卡；
-           高亮视觉语言照抄 TaskCard 的 is-dragover（虚线变色框），drop 契约与其一致 -->
+           高亮视觉语言照抄 TaskCard 的 is-dragover（虚线变色框），drop 契约与其一致。
+           批量删除模式下隐藏（删除态不让新建/拖拽入队） -->
       <div
+        v-if="!batchMode"
         class="new-card-slot"
         :class="{ 'is-dragover': newCardDragover }"
         title="点击打开完整表单，或直接拖 agent 到此快速建卡"
@@ -248,13 +380,17 @@ async function onRemoveCard(id, localCard) {
         <span class="new-card-slot-title">＋ 新建任务卡</span>
         <span class="new-card-slot-sub">拖 Agent 到此快速建卡，点击打开完整表单</span>
       </div>
+      <!-- 批量删除模式：所有任务卡展开为多行详情卡（TaskCard 内部按 batchMode 展开），右上角勾选框 -->
       <TaskCard
         v-for="card in displayCards"
         :key="card.id"
         :card="card"
         :agent-desc-map="agentDescMap"
+        :batch-mode="batchMode"
+        :selected="batchMode && selectedIds.includes(card.id)"
         @open="openEditor"
         @save="onSaveCard"
+        @toggle-select="toggleSelect(card.id)"
       />
     </div>
 
@@ -299,6 +435,21 @@ async function onRemoveCard(id, localCard) {
   font-size: 15px;
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+
+/* 头部右侧批量操作区（2026-12-24）：批量删除入口 / 全选 / 已选数 / 删除选中 / 取消 */
+.board-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.batch-selected-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
 }
 
 /* 列表区：单列纵向（2026-12-16 第三轮返工撤销双列 grid），不做内部滚动、随内容加长 */

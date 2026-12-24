@@ -45,6 +45,9 @@ export const ROLE_LABELS = {
 // 首席技术官 agent id（岗位 key cto）：关系图页任务筛选与默认任务定位口径
 export const CTO_AGENT_ID = 'lizhengkai_skill'
 
+// 未指派分组名：子任务 agent 为空/非字符串时归入该组（与员工简报口径一致）
+export const UNASSIGNED_AGENT = '未指派'
+
 // 岗位 key → 主色（与 agentRoles.js 的 AGENT_ROLES 配色一致，避免跨模块读取整表）
 export const ROLE_COLORS = {
   cto: '#B8860B',
@@ -606,13 +609,28 @@ function pickDefaultTimelineIndex(items) {
   return best ? best.index : -1
 }
 
+// 时间点分钟 key：同一自然分钟（同一日期同一 HH:mm，秒级差异归为同一时间点）
+function minuteKeyOf(ts) {
+  return isFiniteNumber(ts) ? Math.floor(ts / 60000) : null
+}
+
+// 同一时间点簇内圆点沿轴向右微错开：最大步距 10px、总跨度 ≤ 100px，
+// 防止多个任务圆点完全重叠无法逐个点选，同时不侵入相邻时间点槽位（最窄槽位 132 > 100 + 圆点直径 10）
+const TIMELINE_DOT_STEP = 10
+const TIMELINE_DOT_SPAN = 100
+
 /**
- * 任务级时间线布局（2026-12-22 用户要求：不按每小时画网格，按任务数量与任务时间点实时排列）：
- * 任务按派发时间 created 升序（缺失时间的排最前「未记录时间」，同值按原下标）排成一列，最右为最新任务；
- * 第 1 个在时间轴下侧、第 2 个在上侧交替排布（lane 固定 1）。
+ * 任务级时间线布局（2026-12-22 用户要求：不按每小时画网格，按任务数量与任务时间点实时排列；
+ * 2026-12-24 用户要求：同一分钟多个任务不排成一条线，横轴同一时间点向上叠加纵轴多层）：
+ * 任务按派发时间 created 升序（缺失时间的排最前「未记录时间」，同值按原下标）排列；
+ * 同一分钟（created 按分钟取整相同）的任务共享同一个横坐标（只占一个时间点槽位），
+ * 簇内第 1 个下侧 lane 1、第 2 个上侧 lane 1、第 3 个下侧 lane 2、第 4 个上侧 lane 2……上下两列交错叠加；
+ * 簇内圆点沿轴向右小幅错开（dotX），只有簇首渲染时间标签（isTimeLeader）；
+ * 单任务时间点仍按既有节奏上下交替（lane 1）。
  * 间距动态计算：当天任务用 TIMELINE_SLOT_WIDTH（204）；过去天数同一天的任务用
- * TIMELINE_COMPACT_SLOT_WIDTH（132）更紧凑；跨天额外加 TIMELINE_DAY_GAP（24）。
- * 时间轴刻度改为每个任务自己的时间标签，总宽度只随任务数量与日期分组变化。不修改入参数组。
+ * TIMELINE_COMPACT_SLOT_WIDTH（132）更紧凑（相邻任一为同分钟多任务簇时回退为
+ * slotWidth，避免多任务簇两侧卡片与气泡在 132px 槽距下横向重叠）；跨天额外加 TIMELINE_DAY_GAP（24）。
+ * 时间标签为每个时间点自己的时间，总宽度只随时间点数量与日期分组变化。不修改入参数组。
  * @param {Array} children 图谱子节点数组（buildSessionGraph + attachFiles 产物）
  * @param {{ now?: number, slotWidth?: number }} opts
  * @returns {{ items: Array, trackWidth: number, slotWidth: number, defaultIndex: number }}
@@ -643,17 +661,41 @@ export function buildTaskTimeline(children, opts = {}) {
   const ordered = untimed.concat(timed)
   const todayKey = localDayKeyOf(now)
 
+  // 按分钟聚簇：缺时间任务各占一个独立簇；同分钟任务归入同一时间点簇
+  const clusters = []
+  for (let i = 0; i < ordered.length;) {
+    const first = ordered[i]
+    const key = minuteKeyOf(first.created)
+    const members = [first]
+    i += 1
+    if (key !== null) {
+      while (i < ordered.length && minuteKeyOf(ordered[i].created) === key) {
+        members.push(ordered[i])
+        i += 1
+      }
+    }
+    clusters.push(members)
+  }
+
   let x = TIMELINE_PAD_X
   let prev = null
-  const items = ordered.map((e, seq) => {
-    const dayKey = localDayKeyOf(e.created)
+  let prevLen = 0
+  let seq = 0
+  const items = []
+  for (let ci = 0; ci < clusters.length; ci += 1) {
+    const members = clusters[ci]
+    const first = members[0]
+    const dayKey = localDayKeyOf(first.created)
     let compact = false
-    if (seq > 0) {
-      const prevDay = prev ? localDayKeyOf(prev.created) : null
+    if (prev !== null) {
+      const prevDay = localDayKeyOf(prev.created)
       const sameDay = dayKey !== null && prevDay !== null && dayKey === prevDay
       const bothUntimed = dayKey === null && prevDay === null
       if (sameDay) {
         compact = dayKey !== todayKey
+        // 相邻任一为同分钟多任务簇时回退为当天槽距：多任务簇上下两侧都有卡片，
+        // 紧凑槽位 132px 小于卡片宽 188px 与气泡最大宽 196px，会让相邻簇同层卡片/气泡横向重叠
+        if (compact && (members.length > 1 || prevLen > 1)) compact = false
         x += compact ? TIMELINE_COMPACT_SLOT_WIDTH : slotWidth
       } else if (bothUntimed) {
         x += slotWidth
@@ -661,21 +703,33 @@ export function buildTaskTimeline(children, opts = {}) {
         x += slotWidth + TIMELINE_DAY_GAP
       }
     }
-    prev = e
-    return {
-      index: e.index,
-      node: e.node,
-      status: e.status,
-      activityAt: e.activityAt,
-      created: e.created,
-      seq,
-      x: Math.round(x),
-      side: seq % 2 === 0 ? 'down' : 'up',
-      lane: 1,
-      compact,
-      timeLabel: e.created !== null ? formatListTime(e.created, now) : '未记录时间'
+    prev = first
+    prevLen = members.length
+    const clusterX = Math.round(x)
+    const n = members.length
+    const dotStep = n > 1 ? Math.min(TIMELINE_DOT_STEP, TIMELINE_DOT_SPAN / (n - 1)) : 0
+    for (let k = 0; k < n; k += 1) {
+      const e = members[k]
+      // 单任务时间点沿用上下交错节奏；同分钟多任务簇内固定第 1 个下侧，上下两列按 lane 逐层叠加
+      const side = n === 1 ? (ci % 2 === 0 ? 'down' : 'up') : (k % 2 === 0 ? 'down' : 'up')
+      const lane = n === 1 ? 1 : Math.floor(k / 2) + 1
+      items.push({
+        index: e.index,
+        node: e.node,
+        status: e.status,
+        activityAt: e.activityAt,
+        created: e.created,
+        seq: seq++,
+        x: clusterX,
+        dotX: Math.round(clusterX + k * dotStep),
+        side,
+        lane,
+        compact,
+        isTimeLeader: k === 0,
+        timeLabel: e.created !== null ? formatListTime(e.created, now) : '未记录时间'
+      })
     }
-  })
+  }
   // 输出顺序恢复为传入子会话顺序，便于与图谱/状态筛选一致
   items.sort((a, b) => a.index - b.index)
 
@@ -785,6 +839,47 @@ export function taskBriefOfRows(rows) {
   return ''
 }
 
+// 节点归属 agent：agent 为空/纯空白/非字符串归入未指派（分组与筛选共用口径）
+export function agentKeyOf(node) {
+  if (!node || typeof node !== 'object') return UNASSIGNED_AGENT
+  return typeof node.agent === 'string' && node.agent.trim() !== '' ? node.agent : UNASSIGNED_AGENT
+}
+
+/**
+ * 当前任务（图谱子节点）按 agent 分组统计（2026-12-24 用户要求：任务时间线左上角显示
+ * 各 agent 小头像，并统计每个 agent 在本次任务的子任务数量）。
+ * 口径：agent 为空/非法归入「未指派」；running 统计 running/executing，failed 统计 failed；
+ * 不修改入参；按数量降序、同为数量按名字升序排序。
+ * @param {Array} nodes 图谱子节点数组（graph.children）
+ * @returns {Array<{agent: string, roleKey: string, count: number, running: number, failed: number}>}
+ */
+export function groupAgentsOfTask(nodes) {
+  const list = Array.isArray(nodes) ? nodes : []
+  const groups = new Map()
+  for (const n of list) {
+    if (!n || typeof n !== 'object') continue
+    const agent = agentKeyOf(n)
+    let g = groups.get(agent)
+    if (!g) {
+      g = {
+        agent,
+        roleKey: agent === UNASSIGNED_AGENT ? '' : roleKeyOfAgent(agent),
+        count: 0,
+        running: 0,
+        failed: 0
+      }
+      groups.set(agent, g)
+    }
+    g.count++
+    if (n.status === 'running' || n.status === 'executing') g.running++
+    if (n.status === 'failed') g.failed++
+  }
+  return [...groups.values()].sort((a, b) => {
+    if (a.count !== b.count) return b.count - a.count
+    return a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0
+  })
+}
+
 /**
  * 最后一次会话内容（2026-12-22 用户要求）：从 message.list 原始消息中取最新一条带正文文本的消息。
  * 口径：按 time.created 倒序选第一条有 text 段的消息（仅思考/工具调用的消息跳过）；
@@ -824,4 +919,152 @@ export function lastMessageOf(rows, maxChars = 600) {
     created: hit.created,
     text
   }
+}
+
+/**
+ * 最近若干条会话消息（2026-12-24 用户确认方案B：详情卡右侧「最近会话」面板）：
+ * 从 message.list 原始消息（order=desc）中筛选带正文文本的消息，按 time.created 倒序取前 limit 条；
+ * 时间缺失排最后，同时间按输入顺序稳定；正文超过 maxChars 截断并附省略号。
+ * @param {Array} rows message.list 返回的原始消息数组（通常 order=desc）
+ * @param {number} [maxChars] 正文最大字符数（默认 160，非法值不截断）
+ * @param {number} [limit] 最多返回条数（默认 5，非法值按 5）
+ * @returns {Array<{ id: string, role: string, roleLabel: string, created: number|null, text: string }>}
+ *   无有效消息或无正文返回空数组
+ */
+export function recentMessagesOf(rows, maxChars = 160, limit = 5) {
+  const list = Array.isArray(rows) ? rows : []
+  const max = isFiniteNumber(limit) && limit > 0 ? Math.floor(limit) : 5
+  const candidates = list
+    .map((message, index) => ({ message, index }))
+    .filter((it) => it.message && typeof it.message === 'object')
+    .map((it) => ({
+      ...it,
+      created: isFiniteNumber(it.message?.time?.created) ? it.message.time.created : null,
+      text: messageTextOf(it.message)
+    }))
+    .filter((it) => it.text)
+    .sort((a, b) => {
+      if (a.created === null && b.created === null) return a.index - b.index
+      if (a.created === null) return 1
+      if (b.created === null) return -1
+      if (a.created !== b.created) return b.created - a.created
+      return a.index - b.index
+    })
+    .slice(0, max)
+  const textLimit = isFiniteNumber(maxChars) && maxChars > 0 ? Math.floor(maxChars) : 0
+  return candidates.map((it) => {
+    const role = typeof it.message.type === 'string' ? it.message.type : ''
+    const text = textLimit > 0 && it.text.length > textLimit ? `${it.text.slice(0, textLimit)}…` : it.text
+    return {
+      id: typeof it.message.id === 'string' ? it.message.id : '',
+      role,
+      roleLabel: LAST_MESSAGE_ROLE_LABELS[role] || '会话',
+      created: it.created,
+      text
+    }
+  })
+}
+
+// ===== 时间线输出文档泳道（2026-12-24：任务时间轴下方按任务对齐展示各任务产出的 Markdown 文档） =====
+// 泳道文档组宽度：与任务卡片同宽 188，组左缘对齐任务卡片左缘
+export const DOC_CHIP_WIDTH = 188
+// 泳道单行文档高度与行间距
+export const DOC_ROW_HEIGHT = 28
+export const DOC_ROW_GAP = 6
+// 文档组横向避让间距：下一组左缘与已占右缘须至少保持该距离
+export const DOC_GROUP_GAP = 16
+// 每个任务直出显示的文档数上限，超出部分折叠为「+N」
+export const DOC_MAX_SHOWN = 2
+
+// 文件名拆分：取 file 最后一段（/ 与 \ 都视为分隔符），缺失时回退完整 file
+function docFileNameOf(file) {
+  const parts = String(file).split(/[\\/]/)
+  const last = parts[parts.length - 1]
+  return typeof last === 'string' && last.trim() ? last : file
+}
+
+// 增删行数兜底：非有限数值或小于 0 归 0
+function docDiffCountOf(v) {
+  return isFiniteNumber(v) && v > 0 ? v : 0
+}
+
+/**
+ * 取任务的输出文档列表：仅保留 file 匹配 .md/.mdx 的条目（与 TaskArchitectDocPanel 的 mdFiles 同口径）。
+ * 条目非对象、file 非字符串或去空白后为空、同一 file 重复只保留首次；增删行数非法归 0。
+ * 返回 [{ file, name, additions, deletions }]；node 非对象或 files 非数组返回空数组，不修改入参。
+ */
+export function docFilesOf(node) {
+  const files = node && typeof node === 'object' && Array.isArray(node.files) ? node.files : []
+  const seen = new Set()
+  const list = []
+  for (const f of files) {
+    if (!f || typeof f !== 'object') continue
+    const file = typeof f.file === 'string' ? f.file : ''
+    if (!file.trim() || !/\.(md|mdx)$/i.test(file) || seen.has(file)) continue
+    seen.add(file)
+    list.push({
+      file,
+      name: docFileNameOf(file),
+      additions: docDiffCountOf(f.additions),
+      deletions: docDiffCountOf(f.deletions)
+    })
+  }
+  return list
+}
+
+/**
+ * 时间线输出文档泳道排布：逐任务收集 .md/.mdx 产出并按行避让放置。
+ * - items 为 buildTaskTimeline 返回的 items（含 index/node/x/seq）；非数组按空数组，不修改入参。
+ * - entries 按任务原下标（数组遍历序）输出，字段：index/x（卡片左缘 item.x - 15）/row/total/shown/more。
+ * - 行分配：按 item.seq 升序依次放置，优先放到第一个满足「该行已占右缘 + DOC_GROUP_GAP <= 当前 x」的行，
+ *   都放不下时新增一行，防止同分钟多任务文档组横向重叠。
+ * - 返回 { entries, total, rowCount }：total 为全部任务文档总数，rowCount 为占用行数（无文档为 0）。
+ */
+export function buildDocLane(items, opts = {}) {
+  const list = Array.isArray(items) ? items : []
+  const valid = []
+  list.forEach((raw, at) => {
+    if (!raw || typeof raw !== 'object') return
+    const docs = docFilesOf(raw.node)
+    if (docs.length === 0) return
+    valid.push({
+      index: raw.index,
+      at,
+      x: isFiniteNumber(raw.x) ? raw.x - 15 : 0,
+      seq: isFiniteNumber(raw.seq) ? raw.seq : 0,
+      docs
+    })
+  })
+  // 行分配：按 seq 升序（非有限按 0，同 seq 按数组原序稳定排序）依次放置
+  const ordered = valid.slice().sort((a, b) => (a.seq - b.seq) || (a.at - b.at))
+  const rowRight = []
+  const rowOfAt = new Map()
+  for (const it of ordered) {
+    let row = -1
+    for (let r = 0; r < rowRight.length; r += 1) {
+      if (rowRight[r] + DOC_GROUP_GAP <= it.x) {
+        row = r
+        break
+      }
+    }
+    if (row === -1) {
+      row = rowRight.length
+      rowRight.push(-Infinity)
+    }
+    rowRight[row] = it.x + DOC_CHIP_WIDTH
+    rowOfAt.set(it.at, row)
+  }
+  const entries = valid.map((it) => {
+    const shown = it.docs.slice(0, DOC_MAX_SHOWN)
+    return {
+      index: it.index,
+      x: it.x,
+      row: rowOfAt.get(it.at),
+      total: it.docs.length,
+      shown,
+      more: it.docs.length - shown.length
+    }
+  })
+  const total = entries.reduce((sum, e) => sum + e.total, 0)
+  return { entries, total, rowCount: rowRight.length }
 }

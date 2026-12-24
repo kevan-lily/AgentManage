@@ -1,6 +1,6 @@
 <!--
   RoleAvatar：岗位色头像卡片（2026-12-23 用户要求：按岗位颜色区分头像卡片，全项目统一替换裸头像）
-  - 外框为圆角方形卡片，底色与边框取岗位色（AGENT_ROLES.color），未知或空岗位回退中性灰 #90A4AE
+  - 外框默认圆角方形卡片（`round` 为 true 时 50% 正圆，供时间线统计头像使用），底色与边框取岗位色（AGENT_ROLES.color），未知或空岗位回退中性灰 #90A4AE
   - 内部复用 AvatarIcon 卡通头像（边长 = 卡片边长 × 0.76），保留皇冠与 working 打字动效
   - working 时外圈叠加岗位色脉冲光环；prefers-reduced-motion 下关闭脉冲动画
   - 颜色透明度优先用 color-mix 实现，不支持时回退白底 + 岗位色实线边框
@@ -24,7 +24,9 @@ const props = defineProps({
   // 卡片外框边长（px）
   size: { type: Number, default: 32 },
   // 是否运行中：外圈岗位色脉冲光环 + 内部打字动效
-  working: { type: Boolean, default: false }
+  working: { type: Boolean, default: false },
+  // 是否圆形头像（2026-12-24 用户要求：时间线 agent 统计头像改圆形；默认仍为圆角方形卡片）
+  round: { type: Boolean, default: false }
 })
 
 // 未知岗位统一回退中性灰
@@ -51,7 +53,7 @@ const avatarSize = computed(() => Math.max(12, Math.round(cardSize.value * 0.76)
 const cardStyle = computed(() => ({
   width: cardSize.value + 'px',
   height: cardSize.value + 'px',
-  borderRadius: Math.round(cardSize.value * 0.3) + 'px',
+  borderRadius: props.round ? '50%' : Math.round(cardSize.value * 0.3) + 'px',
   '--ra-color': roleColor.value
 }))
 </script>

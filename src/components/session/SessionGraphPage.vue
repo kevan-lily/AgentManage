@@ -1,9 +1,11 @@
 <!--
   SessionGraphPage：会话全屏关系流程图页（路由 /session-graph?sessionId=xxx）
-  - 结构：顶部栏（返回 · 标题与根会话信息 · 首席技术官会话按钮 · 可点击四态统计 · 刷新状态 · 手动刷新）+
-    关系图画布（SessionGraphCanvas 任务级时间线：根会话行 + 每个任务一个时间节点 + 下方任务详情卡）+ 状态图例
-  - 工作台嵌入（2026-12-23）：传 embedded 属性隐藏「返回」按钮，路由会话参数写入当前工作台路径；
-    顶部「任务说明」点击后在内联面板展开全文（不遮挡画布），再次点击/收起按钮/Esc 收起
+  - 结构：任务卡片轨道（首席技术官全部任务 + 项目过滤，置于最上方）+
+    关系图画布（SessionGraphCanvas 任务级时间线：顶部经 #timeline-meta 插槽展示项目标识与任务说明，
+    下接根会话行 + 每个任务一个时间节点 + 下方任务详情卡）+ 状态图例；
+    2026-12-24 用户要求：去掉中间的任务标题栏（任务标题 + 首席技术官会话按钮整栏移除）
+  - 工作台嵌入（2026-12-23）：传 embedded 属性标记嵌入样式，路由会话参数写入当前工作台路径；
+    时间线卡片顶部的「任务说明」点击后在其下方内联面板展开全文（不遮挡画布），再次点击/收起按钮/Esc 收起
   - 状态筛选：顶部四态统计为可点击按钮，点击只看该状态子会话，其余时间站点/明细卡变淡；
     点击「子会话 N」或再次点击已选状态恢复全部
   - 数据：全部走 OpenCode 只读接口（前端 getOpencodeClient）：
@@ -14,7 +16,7 @@
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
     请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
   - 抽屉：点击子会话节点打开 SubSessionDialog 只读抽屉（消息流 + 文件清单）；
-    点击首席技术官根节点或顶部「首席技术官会话」按钮打开 SessionConversationDrawer 续聊抽屉
+    点击首席技术官根节点打开 SessionConversationDrawer 续聊抽屉
     （2026-12-22 用户要求：与首页卡片会话抽屉保持一致，支持消息流、自动刷新、续聊输入与可点选项）；
     2026-12-23 用户要求：点击运行中任务节点旁气泡同样打开 SessionConversationDrawer，
     按气泡所属任务会话自动拉消息并定位到最新一条；
@@ -23,75 +25,176 @@
     不只是今日任务；不用下拉，不区分是否运行，按最后运行时间倒序；默认展示最近更新的 10 条，其余点击「展开全部」展开）；
     2026-12-23 方案 A 改版：横向任务卡片轨道，卡片含状态竖条 + 活跃子会话岗位色头像卡片 + 标题 + 项目名 + 状态与时间，
     两端箭头控制横滑；展开态改为换行网格展示全部
+  - 任务卡片轨道批量删除（2026-12-24 用户要求）：标题行右侧「批量删除」进入批量模式，
+    自动展开全部任务（隐藏项目过滤与展开/收起按钮），卡片展开详情并在进入批量模式时抖动一次后静止（reduced-motion 关闭），
+    右上角勾选框 / 整卡点击切换勾选、全选、已选数、删除选中(N)、取消；
+    删除二次确认（默认取消）后逐个调 client.session.remove 连带删除全部子会话（先删子会话再删任务），
+    成功项即时剔除、失败项保留勾选并提示数量；删除当前查看任务时自动切到剩余最近任务，无剩余显示空态
   - 边界：无 sessionId 自动定位默认任务（今日任务优先），无结果显示空态；首屏失败显示错误态 + 重试；无子会话由画布显示空态提示
 -->
 <template>
   <div class="sg-page" :class="{ 'is-embedded': props.embedded }">
-    <!-- 顶部栏（2026-12-23 优化：标题改会话名称并去掉首席技术官标识；任务说明取当前会话首条用户消息里的任务描述） -->
-    <div class="sg-topbar">
-      <div class="sg-topbar-left">
-        <el-button v-if="!props.embedded" size="small" class="sg-back-btn" @click="goBack">
-          <el-icon><ArrowLeft /></el-icon>
-          <span>返回</span>
-        </el-button>
-        <div class="sg-title-block">
-          <div class="sg-title-row">
-            <span class="sg-page-title" :title="rootNode ? rootNode.title : '会话关系图'">{{ rootNode ? rootNode.title : '会话关系图' }}</span>
-          </div>
-          <span v-if="rootNode" class="sg-root-meta" :title="rootDirName">{{ rootDirName || '子会话关系与实时任务流转' }}</span>
-          <span v-else class="sg-root-meta">子会话关系与实时任务流转</span>
-        </div>
-        <el-button
-          size="small"
-          class="sg-cto-chat-btn"
-          :disabled="!ctoChatSessionId"
-          :title="ctoChatSessionId ? '打开首席技术官会话，可续聊与点选选项' : '当前根会话不是首席技术官会话'"
-          @click="openCtoChat"
-        >
-          <el-icon><ChatDotRound /></el-icon>
-          <span>首席技术官会话</span>
-        </el-button>
-      </div>
-
-      <!-- 任务说明：点击后在顶栏下方内联展开全文面板（不遮挡画布；无说明时按钮置灰） -->
-      <button
-        v-if="sessionId"
-        type="button"
-        class="sg-task-brief"
-        :class="{ 'is-open': taskBriefExpanded, 'is-empty': !taskBrief }"
-        :aria-expanded="taskBriefExpanded"
-        :disabled="!taskBrief"
-        :title="taskBrief ? (taskBriefExpanded ? '点击收起任务说明全文' : '点击展开任务说明全文') : '当前会话暂无任务说明'"
-        @click="toggleTaskBrief"
-      >
-        <span class="sg-task-brief-label">任务说明</span>
-        <span class="sg-task-brief-text">{{ taskBriefText }}</span>
-        <span class="sg-task-brief-toggle" aria-hidden="true">{{ taskBriefExpanded ? '收起' : '展开' }}</span>
-      </button>
-
-      <div class="sg-topbar-right">
-        <span class="sg-refresh-info" :class="{ 'is-error': !!refreshError }">
-          <template v-if="refreshError">{{ refreshError }}</template>
-          <template v-else>
-            每 5 秒自动刷新<template v-if="lastRefreshAt"> · 最近 {{ clockOf(lastRefreshAt) }}</template>
+    <!-- 岗位任务筛选（2026-12-21 用户要求，2026-12-22 改为全部时间轨迹；2026-12-24 用户要求移到任务标题栏上方，与标题栏上下对调）：
+         2026-12-23 方案 A 改版为横向任务卡片轨道：状态竖条 + 岗位色头像卡片 + 标题 + 项目名 + 状态与时间，
+         默认展示最近 10 条、右侧按钮展开全部并改为换行网格，两端箭头控制横向滚动 -->
+    <div v-if="hasLoaded" class="sg-task-filter">
+      <div class="sg-task-filter-head">
+        <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
+        <span class="sg-task-filter-title">首席技术官 · 全部任务</span>
+        <span class="sg-task-filter-count">{{ projectFilteredTaskOptions.length }}</span>
+        <!-- 右侧操作区（2026-12-24 用户要求）：展开/收起 + 批量删除入口；批量模式换成全选 / 已选数 / 删除选中(N) / 取消 -->
+        <div class="sg-task-actions">
+          <button
+            v-if="projectFilteredTaskOptions.length > TASK_VISIBLE_LIMIT"
+            v-show="!batchMode"
+            type="button"
+            class="sg-task-toggle"
+            :aria-expanded="taskExpanded"
+            :title="taskExpanded ? '收起任务列表（只看最近 10 条）' : '展开全部 ' + projectFilteredTaskOptions.length + ' 条任务'"
+            @click="toggleTaskMore"
+          >{{ taskExpanded ? '收起' : '展开全部 ' + projectFilteredTaskOptions.length + ' 条' }}</button>
+          <template v-if="!batchMode">
+            <el-button
+              class="sg-batch-entry"
+              size="small"
+              type="danger"
+              plain
+              :icon="Delete"
+              :disabled="!projectFilteredTaskOptions.length"
+              @click="enterBatchMode"
+            >批量删除</el-button>
           </template>
-        </span>
-        <el-button
+          <template v-else>
+            <el-checkbox
+              class="sg-batch-all"
+              :model-value="allTasksSelected"
+              :indeterminate="someTasksSelected"
+              :disabled="batchDeleting || !projectFilteredTaskOptions.length"
+              @change="toggleTaskSelectAll"
+            >全选</el-checkbox>
+            <span class="sg-batch-count">已选 {{ batchSelectedIds.length }}</span>
+            <el-button
+              class="sg-batch-delete"
+              size="small"
+              type="danger"
+              :loading="batchDeleting"
+              :disabled="!batchSelectedIds.length || batchDeleting"
+              @click="onBatchTaskDelete"
+            >删除选中 ({{ batchSelectedIds.length }})</el-button>
+            <el-button size="small" :disabled="batchDeleting" @click="exitBatchMode">取消</el-button>
+          </template>
+        </div>
+      </div>
+      <!-- 项目过滤（2026-12-23 优化）：按任务卡项目名过滤任务卡片列表；批量模式展示全部任务故隐藏 -->
+      <div v-if="taskOptions.length > 0 && !batchMode" class="sg-project-filter">
+        <span class="sg-project-filter-label">项目过滤</span>
+        <el-select
+          v-model="projectFilter"
           size="small"
-          :loading="refreshing"
-          :disabled="!sessionId || loading"
-          @click="onManualRefresh"
-        >刷新</el-button>
+          class="sg-project-select"
+          placeholder="全部项目"
+          aria-label="按项目过滤任务"
+        >
+          <el-option label="全部项目" value="" />
+          <el-option v-for="name in projectOptions" :key="name" :label="name" :value="name" />
+        </el-select>
       </div>
-    </div>
-
-    <!-- 任务说明全文：点击任务说明条后内联展开，再次点击/收起按钮/Esc 收起，不遮挡关系图画布 -->
-    <div v-if="taskBriefExpanded && taskBrief" class="sg-task-brief-panel" role="region" aria-label="任务说明全文">
-      <div class="sg-task-brief-panel-head">
-        <span class="sg-task-brief-label">任务说明</span>
-        <button type="button" class="sg-task-brief-collapse" @click="collapseTaskBrief">收起</button>
+      <div v-if="taskOptions.length > 0" class="sg-task-track-wrap">
+        <button
+          v-if="!taskExpanded && canScrollLeft"
+          type="button"
+          class="sg-task-arrow is-left"
+          aria-label="向左滚动任务"
+          title="向左滚动"
+          @click="scrollTrack(-1)"
+        >‹</button>
+        <div
+          ref="trackRef"
+          class="sg-task-track"
+          :class="{ 'is-expanded': taskExpanded }"
+          role="group"
+          aria-label="首席技术官全部任务"
+          @scroll.passive="updateTrackArrows"
+          @wheel="onTrackWheel"
+        >
+          <div
+            v-for="t in visibleTaskOptions"
+            :key="t.id"
+            role="button"
+            tabindex="0"
+            class="sg-task-card"
+            :class="['st-' + t.statusKey, { 'is-active': t.id === selectedTaskId, 'is-running': t.running, 'is-batch': batchMode, 'is-selected': batchMode && batchSelectedIds.includes(t.id) }]"
+            :aria-pressed="batchMode ? batchSelectedIds.includes(t.id) : t.id === selectedTaskId"
+            :title="batchMode ? `勾选「${t.title || '未命名任务'}」以批量删除` : t.title + ' · ' + t.roleLabel + ' · ' + t.metaText + '（点击切换关系图）'"
+            @click="onTaskCardClick(t.id)"
+            @keydown.enter.prevent="onTaskCardClick(t.id)"
+            @keydown.space.prevent="onTaskCardClick(t.id)"
+          >
+            <span class="sg-task-bar" aria-hidden="true" />
+            <div class="sg-task-card-main">
+              <RoleAvatar
+                class="sg-task-avatar-card"
+                :role-key="t.roleKey"
+                :agent-name="t.agent"
+                :size="40"
+              />
+              <span class="sg-task-card-body">
+                <span class="sg-task-card-title">{{ t.title }}</span>
+                <span v-if="t.projectName" class="sg-task-card-project">
+                  <el-icon :size="11"><Folder /></el-icon>{{ t.projectName }}
+                </span>
+                <span class="sg-task-card-meta">
+                  <span class="sg-task-pill">{{ t.statusLabel }}</span>
+                  <span class="sg-task-card-time">{{ t.timeText }}</span>
+                </span>
+              </span>
+            </div>
+            <!-- 批量删除模式（2026-12-24）：右上角勾选框，点击不冒泡触发整卡切换，避免双切换 -->
+            <el-checkbox
+              v-if="batchMode"
+              class="sg-batch-check"
+              :model-value="batchSelectedIds.includes(t.id)"
+              :aria-label="`选择任务：${t.title || '未命名任务'}`"
+              @click.stop
+              @change="toggleTaskSelect(t.id)"
+            />
+            <!-- 批量删除模式：自动展开任务详情（完整标题 / 岗位 / 项目 / 状态时间 / 会话 ID） -->
+            <div v-if="batchMode" class="sg-task-card-detail">
+              <p class="sg-task-detail-title">{{ t.title || '（无标题）' }}</p>
+              <div class="sg-task-detail-line">
+                <span class="sg-task-detail-label">岗位</span>
+                <span class="sg-task-detail-value">{{ t.roleLabel }}</span>
+              </div>
+              <div class="sg-task-detail-line">
+                <span class="sg-task-detail-label">项目</span>
+                <span class="sg-task-detail-value">{{ t.directory || '（未关联项目）' }}</span>
+              </div>
+              <div class="sg-task-detail-line">
+                <span class="sg-task-detail-label">状态</span>
+                <span class="sg-task-detail-value">{{ t.statusLabel }}{{ t.timeText ? ' · ' + t.timeText : '' }}</span>
+              </div>
+              <div class="sg-task-detail-line">
+                <span class="sg-task-detail-label">会话</span>
+                <span class="sg-task-detail-value">{{ t.id }}</span>
+              </div>
+              <div class="sg-task-detail-line">
+                <span class="sg-task-detail-label">子会话</span>
+                <span class="sg-task-detail-value">删除任务时一并删除</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button
+          v-if="!taskExpanded && canScrollRight"
+          type="button"
+          class="sg-task-arrow is-right"
+          aria-label="向右滚动任务"
+          title="向右滚动"
+          @click="scrollTrack(1)"
+        >›</button>
+        <div v-if="!taskExpanded && canScrollRight" class="sg-task-track-fade" aria-hidden="true" />
       </div>
-      <div class="sg-task-brief-full" tabindex="0">{{ taskBrief }}</div>
+      <span v-else class="sg-task-filter-hint">暂无首席技术官任务</span>
     </div>
 
     <!-- 缺少会话标识：自动定位默认任务（运行中首席技术官任务优先，其次最近创建的首席技术官会话） -->
@@ -122,109 +225,51 @@
 
     <!-- 关系流程画布 -->
     <template v-else-if="hasLoaded">
-      <!-- 岗位任务筛选（2026-12-21 用户要求，2026-12-22 改为全部时间轨迹）：
-           2026-12-23 方案 A 改版为横向任务卡片轨道：状态竖条 + 岗位色头像卡片 + 标题 + 项目名 + 状态与时间，
-           默认展示最近 10 条、右侧按钮展开全部并改为换行网格，两端箭头控制横向滚动 -->
-      <div class="sg-task-filter">
-        <div class="sg-task-filter-head">
-          <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
-          <span class="sg-task-filter-title">首席技术官 · 全部任务</span>
-          <span class="sg-task-filter-count">{{ projectFilteredTaskOptions.length }}</span>
-          <button
-            v-if="projectFilteredTaskOptions.length > TASK_VISIBLE_LIMIT"
-            type="button"
-            class="sg-task-toggle"
-            :aria-expanded="taskExpanded"
-            :title="taskExpanded ? '收起任务列表（只看最近 10 条）' : '展开全部 ' + projectFilteredTaskOptions.length + ' 条任务'"
-            @click="toggleTaskMore"
-          >{{ taskExpanded ? '收起' : '展开全部 ' + projectFilteredTaskOptions.length + ' 条' }}</button>
-        </div>
-        <!-- 项目过滤（2026-12-23 优化）：按任务卡项目名过滤任务卡片列表 -->
-        <div v-if="taskOptions.length > 0" class="sg-project-filter">
-          <span class="sg-project-filter-label">项目过滤</span>
-          <el-select
-            v-model="projectFilter"
-            size="small"
-            class="sg-project-select"
-            placeholder="全部项目"
-            aria-label="按项目过滤任务"
-          >
-            <el-option label="全部项目" value="" />
-            <el-option v-for="name in projectOptions" :key="name" :label="name" :value="name" />
-          </el-select>
-        </div>
-        <div v-if="taskOptions.length > 0" class="sg-task-track-wrap">
-          <button
-            v-if="!taskExpanded && canScrollLeft"
-            type="button"
-            class="sg-task-arrow is-left"
-            aria-label="向左滚动任务"
-            title="向左滚动"
-            @click="scrollTrack(-1)"
-          >‹</button>
-          <div
-            ref="trackRef"
-            class="sg-task-track"
-            :class="{ 'is-expanded': taskExpanded }"
-            role="group"
-            aria-label="首席技术官全部任务"
-            @scroll.passive="updateTrackArrows"
-            @wheel="onTrackWheel"
-          >
-            <button
-              v-for="t in visibleTaskOptions"
-              :key="t.id"
-              type="button"
-              class="sg-task-card"
-              :class="['st-' + t.statusKey, { 'is-active': t.id === selectedTaskId, 'is-running': t.running }]"
-              :aria-pressed="t.id === selectedTaskId"
-              :title="t.title + ' · ' + t.roleLabel + ' · ' + t.metaText + '（点击切换关系图）'"
-              @click="onPickTask(t.id)"
-            >
-              <span class="sg-task-bar" aria-hidden="true" />
-              <RoleAvatar
-                class="sg-task-avatar-card"
-                :role-key="t.roleKey"
-                :agent-name="t.agent"
-                :size="40"
-              />
-              <span class="sg-task-card-body">
-                <span class="sg-task-card-title">{{ t.title }}</span>
-                <span v-if="t.projectName" class="sg-task-card-project">
-                  <el-icon :size="11"><Folder /></el-icon>{{ t.projectName }}
-                </span>
-                <span class="sg-task-card-meta">
-                  <span class="sg-task-pill">{{ t.statusLabel }}</span>
-                  <span class="sg-task-card-time">{{ t.timeText }}</span>
-                </span>
-              </span>
-            </button>
-          </div>
-          <button
-            v-if="!taskExpanded && canScrollRight"
-            type="button"
-            class="sg-task-arrow is-right"
-            aria-label="向右滚动任务"
-            title="向右滚动"
-            @click="scrollTrack(1)"
-          >›</button>
-          <div v-if="!taskExpanded && canScrollRight" class="sg-task-track-fade" aria-hidden="true" />
-        </div>
-        <span v-else class="sg-task-filter-hint">暂无首席技术官任务</span>
-      </div>
-
       <div class="sg-canvas-scroll">
         <SessionGraphCanvas
           :graph="graph"
           :status-filter="statusFilter"
           :now="nowTs"
           :root-latest-message="rootLatestMessage"
+          :task-recent-messages="taskRecentMessages"
           :task-latest-messages="taskLatestMessages"
           :directory="rootDirectory"
           @open-node="openNode"
           @open-file="openFile"
           @open-bubble="openBubbleSession"
+          @select-task="onCanvasSelectTask"
         >
+          <!-- 时间线卡片顶部：项目标识 + 任务说明（2026-12-24 用户要求：从任务标题模块移入时间线卡片顶部） -->
+          <template #timeline-meta>
+            <div class="sg-timeline-meta">
+              <span v-if="rootDirName" class="sg-project-badge" :title="'项目：' + rootDirName">
+                <el-icon :size="12"><Folder /></el-icon>
+                <span class="sg-project-name">{{ rootDirName }}</span>
+              </span>
+              <!-- 任务说明：点击后在时间线卡片顶部内联展开全文面板（不遮挡画布；无说明时按钮置灰） -->
+              <button
+                type="button"
+                class="sg-task-brief"
+                :class="{ 'is-open': taskBriefExpanded, 'is-empty': !taskBrief }"
+                :aria-expanded="taskBriefExpanded"
+                :disabled="!taskBrief"
+                :title="taskBrief ? (taskBriefExpanded ? '点击收起任务说明全文' : '点击展开任务说明全文') : '当前会话暂无任务说明'"
+                @click="toggleTaskBrief"
+              >
+                <span class="sg-task-brief-label">任务说明</span>
+                <span class="sg-task-brief-text">{{ taskBriefText }}</span>
+                <span class="sg-task-brief-toggle" aria-hidden="true">{{ taskBriefExpanded ? '收起' : '展开' }}</span>
+              </button>
+            </div>
+            <!-- 任务说明全文：点击任务说明条后内联展开，再次点击/收起按钮/Esc 收起，不遮挡关系图画布 -->
+            <div v-if="taskBriefExpanded && taskBrief" class="sg-task-brief-panel" role="region" aria-label="任务说明全文">
+              <div class="sg-task-brief-panel-head">
+                <span class="sg-task-brief-label">任务说明</span>
+                <button type="button" class="sg-task-brief-collapse" @click="collapseTaskBrief">收起</button>
+              </div>
+              <div class="sg-task-brief-full" tabindex="0">{{ taskBrief }}</div>
+            </div>
+          </template>
           <template #root-stats>
             <div v-if="hasLoaded" class="sg-stats" role="group" aria-label="按状态筛选子会话">
               <button
@@ -305,7 +350,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ChatDotRound, Connection, Folder, Loading } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Connection, Delete, Folder, Loading } from '@element-plus/icons-vue'
 import { getOpencodeClient } from '../../api/client.js'
 import {
   GRAPH_STATUS,
@@ -322,6 +368,7 @@ import {
   listAllRoleTasks,
   pickDefaultRoleTask,
   lastMessageOf,
+  recentMessagesOf,
   taskBriefOfRows,
   sessionStatusOf,
   formatDuration
@@ -333,7 +380,7 @@ import SessionConversationDrawer from '../workbench/SessionConversationDrawer.vu
 import RoleAvatar from '../workbench/RoleAvatar.vue'
 
 const props = defineProps({
-  // embedded：嵌入工作台模式（隐藏返回按钮；路由会话参数写入当前工作台路径）
+  // embedded：嵌入工作台模式（标记嵌入样式；路由会话参数写入当前工作台路径）
   embedded: { type: Boolean, default: false }
 })
 
@@ -352,6 +399,9 @@ const ROOT_MSG_MAX_CHARS = 600
 // 运行中任务气泡最新消息：最近 8 条里取最新带正文一条，正文限 160 字（气泡最多展示 3 行）
 const RUNNING_MSG_LIMIT = '8'
 const RUNNING_MSG_MAX_CHARS = 160
+// 选中任务右侧「最近会话」面板：最近 5 条消息，正文摘要最多 160 字（两行截断兜底）
+const RECENT_MSG_LIMIT = '5'
+const RECENT_MSG_MAX_CHARS = 160
 // 任务列表拉取上限：与首页员工事项 loadProjectSessions(500) 同口径，覆盖首席技术官全部任务的时间轨迹
 const SESSION_LIMIT = 500
 // 子会话 diff 并发受控上限
@@ -381,6 +431,10 @@ const rootInfo = ref(null)
 const rootLatestMessage = ref(null)
 // 运行中子会话最新一条带正文消息映射：{ [sessionID]: message|null }，随轮询实时更新时间线气泡
 const taskLatestMessages = ref({})
+// 选中任务最近 5 条会话消息映射：{ [sessionID]: { loading, loaded, error, list } }（画布 select-task 触发拉取）
+const taskRecentMessages = ref({})
+// 画布当前选中任务会话 id：轮询时据此刷新运行中任务的最近会话
+const selectedCanvasTaskId = ref('')
 const childrenRaw = ref([])
 const allSessions = ref([])
 const activeMap = ref({})
@@ -412,6 +466,26 @@ const projectFilter = ref('')
 const trackRef = ref(null)
 const canScrollLeft = ref(false)
 const canScrollRight = ref(false)
+
+// ===== 任务卡片轨道批量删除（2026-12-24 v1.9 用户要求）：右上角入口 → 展开全部任务 + 抖动 + 勾选框 → 二次确认删除 =====
+// 批量模式开关
+const batchMode = ref(false)
+// 批量模式勾选的任务会话 id 列表
+const batchSelectedIds = ref([])
+// 删除进行中：禁用勾选/取消/按钮并防连点
+const batchDeleting = ref(false)
+// 进入批量模式前的展开态与项目过滤值：退出批量模式时恢复
+const taskExpandedBeforeBatch = ref(false)
+const projectFilterBeforeBatch = ref('')
+// 批量删除把全部任务删光后置真：不再自动定位默认任务，直接显示空态
+const emptyAfterBatch = ref(false)
+// 全选态：当前展示列表非空且全部勾选
+const allTasksSelected = computed(() => {
+  const list = projectFilteredTaskOptions.value
+  return list.length > 0 && list.every((t) => batchSelectedIds.value.includes(t.id))
+})
+// 半选态：有勾选但未全选（el-checkbox indeterminate）
+const someTasksSelected = computed(() => batchSelectedIds.value.length > 0 && !allTasksSelected.value)
 
 // 请求序号守卫：切会话或新请求发出后，旧响应丢弃
 let reqSeq = 0
@@ -673,6 +747,161 @@ function onPickTask(id) {
   if (typeof id !== 'string' || !id || id === sessionId.value) return
   replaceSessionQuery(id)
 }
+
+// 任务卡片点击：批量模式只切换勾选（不切关系图）；普通模式照旧切换关系图任务
+function onTaskCardClick(id) {
+  if (batchMode.value) {
+    toggleTaskSelect(id)
+    return
+  }
+  onPickTask(id)
+}
+
+// 进入批量模式：清空勾选、记住原展开/项目过滤状态；自动展示全部任务（隐藏项目过滤并强制展开全部）
+function enterBatchMode() {
+  if (!taskOptions.value.length) return
+  taskExpandedBeforeBatch.value = taskExpanded.value
+  projectFilterBeforeBatch.value = projectFilter.value
+  projectFilter.value = ''
+  taskExpanded.value = true
+  batchSelectedIds.value = []
+  emptyAfterBatch.value = false
+  batchMode.value = true
+}
+
+// 退出批量模式：删除进行中不允许退出；退出清空勾选并恢复进入前的展开与项目过滤状态
+function exitBatchMode() {
+  if (batchDeleting.value) return
+  batchMode.value = false
+  batchSelectedIds.value = []
+  taskExpanded.value = taskExpandedBeforeBatch.value
+  projectFilter.value = projectFilterBeforeBatch.value
+}
+
+// 勾选/取消单个任务（整卡点击与右上角勾选框共用，避免双切换口径不一致）
+function toggleTaskSelect(id) {
+  if (typeof id !== 'string' || !id) return
+  const idx = batchSelectedIds.value.indexOf(id)
+  if (idx >= 0) batchSelectedIds.value.splice(idx, 1)
+  else batchSelectedIds.value.push(id)
+}
+
+// 全选/取消全选：只对当前展示列表（批量模式即全部任务）生效
+function toggleTaskSelectAll(checked) {
+  if (checked === false) batchSelectedIds.value = []
+  else batchSelectedIds.value = projectFilteredTaskOptions.value.map((t) => t.id).filter(Boolean)
+}
+
+// 删除单个任务及其全部子会话：先逐个删除子会话（parentID=任务 id），全部成功后再删任务本身；
+// 已成功删除的 id 实时记入 removedIds，供上层从本地列表剔除（子会话删除中途失败时已删子会话仍剔除）
+async function removeTaskWithChildren(client, taskId, removedIds) {
+  const childrenRes = await client.session.list({ parentID: taskId, limit: CHILD_LIMIT })
+  const childIds = toSessionList(childrenRes)
+    .map((s) => (s && typeof s.id === 'string' ? s.id : ''))
+    .filter((id) => id && id !== taskId)
+  for (const childId of childIds) {
+    await client.session.remove({ sessionID: childId })
+    removedIds.push(childId)
+  }
+  await client.session.remove({ sessionID: taskId })
+  removedIds.push(taskId)
+}
+
+// 批量删除任务：二次确认（默认取消，ESC/遮罩关闭不删除）→ 逐个连带删除子会话与任务本身；
+// 成功项即时从本地列表剔除，失败项保留勾选便于重试并提示数量；全部成功退出批量模式；
+// 当前查看任务被删时自动切到剩余最近任务，无剩余则清空路由会话并显示空态
+async function onBatchTaskDelete() {
+  if (batchDeleting.value) return
+  const ids = batchSelectedIds.value.filter(Boolean)
+  if (!ids.length) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除选中的 ${ids.length} 个任务？删除后不可恢复，其全部子会话会一并删除。`,
+      '批量删除任务',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        confirmButtonType: 'danger',
+        type: 'warning',
+        autofocus: false
+      }
+    )
+  } catch {
+    // 取消 / 关闭 / ESC：默认取消，不执行删除
+    return
+  }
+  batchDeleting.value = true
+  const succeeded = []
+  const failed = []
+  const removedIds = []
+  try {
+    const client = await getOpencodeClient()
+    for (const id of ids) {
+      try {
+        await removeTaskWithChildren(client, id, removedIds)
+        succeeded.push(id)
+      } catch (e) {
+        failed.push({ id, message: e?.message || String(e) })
+      }
+    }
+  } catch (e) {
+    // 客户端不可用：全部勾选记为失败
+    const msg = e?.message || String(e)
+    for (const id of ids) {
+      if (!succeeded.includes(id) && !failed.some((f) => f.id === id)) failed.push({ id, message: msg })
+    }
+  } finally {
+    batchDeleting.value = false
+  }
+
+  // 本地即时剔除已删除的任务与会话，并关闭指向已删会话的弹窗/抽屉
+  if (removedIds.length) {
+    const dead = new Set(removedIds)
+    allSessions.value = allSessions.value.filter((s) => !dead.has(s.id))
+    childrenRaw.value = childrenRaw.value.filter((c) => !dead.has(c.id))
+    if (dialogNode.value && dead.has(dialogNode.value.id)) {
+      dialogVisible.value = false
+      dialogNode.value = null
+    }
+    if (chatNode.value && dead.has(chatNode.value.id)) {
+      chatVisible.value = false
+      chatNode.value = null
+    }
+  }
+
+  // 当前查看任务被删：自动切到剩余最近任务；无剩余清空路由会话，显示空态（不再自动定位）
+  const currentId = sessionId.value
+  if (currentId && removedIds.includes(currentId)) {
+    const remaining = listAllRoleTasks(allSessions.value, activeMap.value, CTO_AGENT_ID, Date.now())
+    if (remaining.length) {
+      replaceSessionQuery(remaining[0].id)
+    } else {
+      emptyAfterBatch.value = true
+      const path = props.embedded ? route.path : '/session-graph'
+      const query = { ...route.query }
+      delete query.sessionId
+      router.replace({ path, query })
+    }
+  }
+
+  // 全部成功：toast + 退出批量模式并恢复进入前状态
+  if (!failed.length) {
+    ElMessage.success(`已删除 ${succeeded.length} 个任务`)
+    if (batchMode.value) exitBatchMode()
+    return
+  }
+
+  // 部分失败：保留批量模式，勾选收敛为仍在列表中的失败项
+  const remainIds = new Set(taskOptions.value.map((t) => t.id))
+  const failedInList = failed.map((f) => f.id).filter((id) => remainIds.has(id))
+  batchSelectedIds.value = failedInList
+  if (!taskOptions.value.length && batchMode.value) exitBatchMode()
+  if (!succeeded.length) {
+    ElMessage.error(`删除失败：${failed.length} 个任务未删除（${failed[0].message}）`)
+  } else {
+    ElMessage.warning(`已删除 ${succeeded.length} 个，${failedInList.length || failed.length} 个删除失败`)
+  }
+}
 // 状态筛选：点击某状态只看该状态子会话，再次点击已选状态恢复全部
 function toggleStatusFilter(status) {
   if (!GRAPH_STATUS[status]) return
@@ -833,6 +1062,46 @@ async function loadRunningTaskMessages(client, runningChildren, seq) {
   return map
 }
 
+// 拉取选中任务的最近 5 条会话消息（右侧「最近会话」面板）：
+// 已完成任务命中成功缓存不重复请求；运行中任务由轮询 force 刷新；失败给出可重试错误
+async function loadTaskRecentMessages(id, { force = false } = {}) {
+  const sid = typeof id === 'string' ? id : ''
+  if (!sid) return
+  const prev = taskRecentMessages.value ? taskRecentMessages.value[sid] : null
+  if (!force && prev && prev.loaded && !prev.error) return
+  if (prev && prev.loading) return
+  taskRecentMessages.value = {
+    ...taskRecentMessages.value,
+    [sid]: { loading: true, loaded: !!prev?.loaded, error: '', list: prev?.list || [] }
+  }
+  try {
+    const client = await getOpencodeClient()
+    const r = await client.message.list({ sessionID: sid, limit: RECENT_MSG_LIMIT, order: 'desc' })
+    const rows = Array.isArray(r?.data) ? r.data : (Array.isArray(r) ? r : [])
+    const list = recentMessagesOf(rows, RECENT_MSG_MAX_CHARS, Number(RECENT_MSG_LIMIT))
+    // 会话已切走或状态已重置：丢弃过期响应
+    if (!taskRecentMessages.value || !Object.prototype.hasOwnProperty.call(taskRecentMessages.value, sid)) return
+    taskRecentMessages.value = {
+      ...taskRecentMessages.value,
+      [sid]: { loading: false, loaded: true, error: '', list }
+    }
+  } catch (e) {
+    console.warn('[SessionGraphPage] 选中任务最近会话读取失败:', sid, e?.message || e)
+    if (!taskRecentMessages.value || !Object.prototype.hasOwnProperty.call(taskRecentMessages.value, sid)) return
+    taskRecentMessages.value = {
+      ...taskRecentMessages.value,
+      [sid]: { loading: false, loaded: !!prev?.loaded, error: '消息加载失败：' + (e?.message || e), list: prev?.list || [] }
+    }
+  }
+}
+
+// 画布选中任务变化：记录选中会话 id 并拉取该任务最近 5 条会话消息
+function onCanvasSelectTask(node) {
+  const id = node && typeof node.id === 'string' ? node.id : ''
+  selectedCanvasTaskId.value = id
+  if (id) loadTaskRecentMessages(id)
+}
+
 // 拉取关系图数据（首屏 / 轮询 / 手动刷新共用）：失败时首屏展示错误态，轮询保留旧图
 async function loadGraph({ initial = false, manual = false } = {}) {
   const sid = sessionId.value
@@ -913,6 +1182,16 @@ async function loadGraph({ initial = false, manual = false } = {}) {
     activeMap.value = active && typeof active === 'object' ? active : {}
     filesById.value = nextFiles
     taskLatestMessages.value = nextTaskMsgs
+    // 选中任务的最近会话：运行中任务随每轮轮询刷新（已完成任务命中缓存不重复请求）
+    const selectedId = selectedCanvasTaskId.value
+    if (selectedId) {
+      const selectedNode = (root && root.id === selectedId)
+        ? root
+        : children.find((c) => c && c.id === selectedId)
+      if (selectedNode && sessionStatusOf(selectedNode, active && typeof active === 'object' ? active : {}) === 'running') {
+        loadTaskRecentMessages(selectedId, { force: true })
+      }
+    }
     nowTs.value = Date.now()
     lastRefreshAt.value = nowTs.value
     refreshError.value = ''
@@ -1005,6 +1284,8 @@ function resetState() {
   taskBriefSessionId = ''
   taskBriefExpanded.value = false
   taskLatestMessages.value = {}
+  taskRecentMessages.value = {}
+  selectedCanvasTaskId.value = ''
   childrenRaw.value = []
   activeMap.value = {}
   filesById.value = {}
@@ -1042,10 +1323,15 @@ watch(
   sessionId,
   (sid) => {
     resetState()
+    // 批量模式中切换任务（如删掉当前任务自动切剩余最近任务）保持全部展开
+    if (batchMode.value) taskExpanded.value = true
     if (!sid) {
+      // 批量删除把全部任务删光：直接显示空态，不再自动定位默认任务
+      if (emptyAfterBatch.value) return
       resolveDefaultSession()
       return
     }
+    emptyAfterBatch.value = false
     loadGraph({ initial: true })
     startPolling()
   },
@@ -1120,65 +1406,39 @@ onBeforeUnmount(() => {
   padding-bottom: 0;
 }
 
-/* 顶部栏 */
-.sg-topbar {
+/* 时间线卡片顶部：项目标识 + 任务说明（2026-12-24 用户要求：从任务标题模块移入时间线卡片顶部） */
+.sg-timeline-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 12px 16px;
-  margin-bottom: 14px;
-  background: var(--am-bg-card);
+  gap: 8px 12px;
+  margin: 0 14px 10px;
+  padding: 0 2px;
+  min-width: 0;
+}
+.sg-project-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
   border: 1px solid var(--am-border);
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-}
-.sg-topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-.sg-back-btn {
-  flex-shrink: 0;
-}
-/* 首席技术官会话按钮：金色岗位主色，放在标题区右侧 */
-.sg-cto-chat-btn {
-  flex-shrink: 0;
-  margin-left: 6px;
-  border-color: #e6cf8f;
-  color: #8a6508;
-  background: #fffaf0;
-}
-.sg-cto-chat-btn:hover:not(.is-disabled),
-.sg-cto-chat-btn:focus-visible:not(.is-disabled) {
-  border-color: #b8860b;
-  color: #7a5906;
-  background: #fff4dc;
-}
-.sg-title-block {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.sg-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.sg-page-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2937;
-  max-width: 420px;
+  border-radius: 999px;
+  background: var(--am-bg-hover);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--am-text-secondary);
+  box-sizing: border-box;
   white-space: nowrap;
+}
+.sg-project-name {
+  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-/* 任务说明：顶部栏中间展示当前会话任务描述摘要，点击在顶栏下方内联展开全文 */
+/* 任务说明：时间线卡片顶部展示当前会话任务描述摘要，点击在其下方内联展开全文 */
 .sg-task-brief {
   flex: 1 1 320px;
   min-width: 0;
@@ -1235,9 +1495,9 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 任务说明全文内联面板：位于顶栏下方、占正常文档流，不遮挡画布 */
+/* 任务说明全文内联面板：位于时间线卡片顶部任务说明条下方、占正常文档流，不遮挡画布 */
 .sg-task-brief-panel {
-  margin-bottom: 14px;
+  margin: 0 14px 12px;
   padding: 10px 14px 12px;
   border: 1px solid #f1e4c3;
   border-radius: 10px;
@@ -1277,22 +1537,6 @@ onBeforeUnmount(() => {
   outline: 2px solid #b8860b;
   outline-offset: 2px;
 }
-.sg-root-meta {
-  max-width: 560px;
-  font-size: 12px;
-  color: #6b7280;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sg-topbar-right {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
-
 /* 四态统计徽章 */
 .sg-stats {
   display: inline-flex;
@@ -1359,16 +1603,6 @@ onBeforeUnmount(() => {
   background: currentColor;
 }
 
-.sg-refresh-info {
-  font-size: 12px;
-  color: #6b7280;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.sg-refresh-info.is-error {
-  color: #b45309;
-}
-
 /* 状态卡片（缺参 / 加载中 / 首屏失败） */
 .sg-state-card {
   display: flex;
@@ -1433,8 +1667,9 @@ onBeforeUnmount(() => {
 .sg-task-filter-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  height: 30px;
+  min-height: 30px;
   font-size: 13px;
   font-weight: 600;
   color: #374151;
@@ -1458,8 +1693,23 @@ onBeforeUnmount(() => {
   color: #92400e;
   background: #fef3c7;
 }
-.sg-task-toggle {
+/* 标题行右侧操作区（2026-12-24）：展开/收起 + 批量删除入口；批量模式换全选 / 已选数 / 删除选中(N) / 取消 */
+.sg-task-actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sg-batch-count {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--am-text-secondary);
+  white-space: nowrap;
+}
+.sg-task-toggle {
+  margin-left: 0;
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--am-border);
@@ -1509,8 +1759,9 @@ onBeforeUnmount(() => {
   width: 220px;
   min-height: 78px;
   display: flex;
-  align-items: center;
-  gap: 9px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
   padding: 8px 10px 8px 13px;
   border: 1px solid var(--am-border);
   border-radius: 12px;
@@ -1521,6 +1772,13 @@ onBeforeUnmount(() => {
   color: inherit;
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+/* 摘要行：原卡片横向布局拆入 main 容器，批量模式在其下方追加展开详情 */
+.sg-task-card-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
 }
 .sg-task-card:hover,
 .sg-task-card:focus-visible {
@@ -1550,6 +1808,78 @@ onBeforeUnmount(() => {
   border-right: 1px solid #b8860b;
   border-bottom: 1px solid #b8860b;
   transform: rotate(45deg);
+}
+/* ===== 批量删除模式（2026-12-24 用户要求，口径照搬组队任务栏）：展开详情 + 进入时抖动一次后静止 + 右上角勾选框 + 选中危险色 ===== */
+.sg-task-card.is-batch {
+  width: 260px;
+  /* 只在点击「批量删除」进入批量模式时抖动一次（0.32s），播放结束后保持静止 */
+  animation: sg-task-batch-shake 0.32s ease-in-out 1;
+}
+.sg-task-card.is-batch .sg-task-card-main {
+  padding-right: 20px;
+}
+.sg-task-card.is-batch.is-active::after {
+  display: none;
+}
+.sg-batch-check {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  height: auto;
+}
+.sg-task-card.is-batch:hover,
+.sg-task-card.is-batch:focus-visible {
+  border-color: var(--el-color-danger);
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.18);
+}
+.sg-task-card.is-selected {
+  border-color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.22);
+}
+@keyframes sg-task-batch-shake {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  25% { transform: translate(1px, -1px) rotate(0.2deg); }
+  50% { transform: translate(-1px, 1px) rotate(-0.2deg); }
+  75% { transform: translate(1px, 1px) rotate(0.2deg); }
+}
+/* 批量模式展开详情：完整标题 + 岗位 / 项目 / 状态时间 / 会话 / 子会话说明 */
+.sg-task-card-detail {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--am-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+.sg-task-detail-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--am-text);
+  white-space: normal;
+  word-break: break-word;
+}
+.sg-task-detail-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.sg-task-detail-label {
+  flex: none;
+  width: 30px;
+  color: var(--am-text-muted);
+}
+.sg-task-detail-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--am-text-secondary);
+  white-space: normal;
+  word-break: break-all;
 }
 .sg-task-bar {
   position: absolute;
@@ -1676,6 +2006,9 @@ onBeforeUnmount(() => {
   .sg-task-card {
     width: 196px;
   }
+  .sg-task-card.is-batch {
+    width: 100%;
+  }
 }
 
 /* 画布滚动区 */
@@ -1708,15 +2041,6 @@ onBeforeUnmount(() => {
 .lg-failed { background: #ef4444; }
 .lg-waiting { background: #c0c4cc; }
 
-@media (max-width: 1100px) {
-  .sg-topbar {
-    align-items: flex-start;
-  }
-  .sg-root-meta {
-    max-width: 100%;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .sg-page .is-loading {
     animation: none !important;
@@ -1726,24 +2050,13 @@ onBeforeUnmount(() => {
   .sg-task-arrow {
     transition: none !important;
   }
+  /* 批量模式卡片抖动：减少动效偏好下关闭 */
+  .sg-task-card.is-batch {
+    animation: none !important;
+  }
 }
 
 /* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底/浅色状态 pill，白天原值不变 ===== */
-/* 顶栏 CTO 会话按钮：米黄底转琥珀暗底 */
-html.dark .sg-cto-chat-btn {
-  border-color: rgba(245, 158, 11, 0.35);
-  color: #fcd34d;
-  background: rgba(245, 158, 11, 0.16);
-}
-html.dark .sg-cto-chat-btn:hover:not(.is-disabled),
-html.dark .sg-cto-chat-btn:focus-visible:not(.is-disabled) {
-  border-color: rgba(245, 158, 11, 0.5);
-  color: #fcd34d;
-  background: rgba(245, 158, 11, 0.22);
-}
-html.dark .sg-page-title {
-  color: var(--am-text);
-}
 /* 任务说明条与展开面板：米黄系转琥珀半透明 */
 html.dark .sg-task-brief {
   border-color: rgba(245, 158, 11, 0.35);
@@ -1775,9 +2088,6 @@ html.dark .sg-task-brief-collapse {
 html.dark .sg-task-brief-full {
   color: var(--am-text);
 }
-html.dark .sg-root-meta {
-  color: var(--am-text-muted);
-}
 /* 四态统计徽章转半透明暗色 pill */
 html.dark .sg-stat {
   background: var(--am-bg-hover);
@@ -1803,12 +2113,6 @@ html.dark .sg-stat.st-failed {
 }
 html.dark .sg-stat.st-waiting {
   color: var(--am-text-muted);
-}
-html.dark .sg-refresh-info {
-  color: var(--am-text-muted);
-}
-html.dark .sg-refresh-info.is-error {
-  color: #fcd34d;
 }
 html.dark .sg-state-title {
   color: var(--am-text);
@@ -1888,6 +2192,19 @@ html.dark .sg-task-card.st-waiting .sg-task-pill {
 }
 html.dark .sg-task-card-time {
   color: var(--am-text-muted);
+}
+/* 批量模式（2026-12-24）：选中态 / hover 用危险色半透明底，覆盖上面的琥珀色规则 */
+html.dark .sg-task-card.is-batch:hover,
+html.dark .sg-task-card.is-batch:focus-visible,
+html.dark .sg-task-card.is-selected {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.16);
+}
+html.dark .sg-task-card.is-selected .sg-task-card-title {
+  color: var(--am-text);
+}
+html.dark .sg-task-card.is-batch .sg-task-card-detail {
+  border-top-color: var(--am-border);
 }
 html.dark .sg-task-arrow {
   color: var(--am-text-muted);

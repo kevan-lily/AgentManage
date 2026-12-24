@@ -194,14 +194,18 @@ import RoleAvatar from './RoleAvatar.vue'
 // props：card 任务卡数据；agentDescMap 为 agent 名 → description 映射（容器侧注入，岗位识别用）。
 // 第三轮返工后本组件只做摘要展示 + drop 入队：编辑（标题/描述/附件/会话）在 TaskBoard 的编辑抽屉
 // （TaskCardEditor）完成；agents 工位清单（发起会话面板用）只进编辑器，不再透传本组件
+// batchMode / selected（2026-12-24 批量删除）：批量模式下展开多行详情、右上角勾选框、整卡点击切换勾选
 const props = defineProps({
   card: { type: Object, required: true },
-  agentDescMap: { type: Object, default: () => ({}) }
+  agentDescMap: { type: Object, default: () => ({}) },
+  batchMode: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false }
 })
 
 // 动作：open(card) 点击整卡 → 容器打开编辑抽屉；save(input, card) 拖拽入队后的整卡保存
-//（无行内编辑，入参由 buildTaskInput 纯数据组装，容器走 saveTaskboard 持久化）
-const emit = defineEmits(['open', 'save'])
+//（无行内编辑，入参由 buildTaskInput 纯数据组装，容器走 saveTaskboard 持久化）；
+// toggle-select 批量模式下整卡点击/勾选框切换勾选
+const emit = defineEmits(['open', 'save', 'toggle-select'])
 
 // 整卡拖拽高亮态：dragover/dragenter 置真，dragleave/drop 复位（摘要卡整卡即放置目标）
 const dragover = ref(false)
@@ -220,11 +224,35 @@ const crewMembers = computed(() => (props.card.members || []).filter((m) => m &&
 // 最近活动时间：会话有新消息以 lastMessageAt 为准，其次 updatedAt / createdAt（relativeTime 普通块共享）
 const summaryTime = computed(() => relativeTime(props.card.lastMessageAt || props.card.updatedAt || props.card.createdAt))
 
+// 批量模式展开详情用：队员名单（排除队长，与 crewMembers 同口径）与创建时间
+const membersText = computed(() => {
+  const list = (props.card.members || []).filter((m) => m && m !== props.card.leader)
+  return list.length ? list.join('、') : '（暂无）'
+})
+const createdAtText = computed(() => formatTime(props.card.createdAt))
+
+// 整卡点击：批量模式只切换勾选（不进编辑抽屉）；普通模式照旧打开编辑抽屉
+function onCardClick() {
+  if (props.batchMode) {
+    emit('toggle-select')
+    return
+  }
+  emit('open', props.card)
+}
+
+// 拖拽高亮：批量模式禁止拖拽入队（卡片处于勾选删除态），其余照旧
+function onDragOver() {
+  if (props.batchMode) return
+  dragover.value = true
+}
+
 // 拖拽入队：drop 读 text/agent-name（与 AgentEditor dragstart 端类型一致），重复入队 toast 拦截。
-// 摘要卡无行内标题输入，标题校验由编辑抽屉保存时统一兜底（正式卡创建即带默认标题「新任务」）；
-// 抽屉正开着同一张卡时，容器保存成功后会以服务端新卡刷新 editingCard，抽屉表单同步入队结果
+// 批量模式下忽略 drop（批量删除态不允许改队员）；摘要卡无行内标题输入，标题校验由编辑抽屉保存时统一兜底
+// （正式卡创建即带默认标题「新任务」）；抽屉正开着同一张卡时，容器保存成功后会以服务端新卡刷新
+// editingCard，抽屉表单同步入队结果
 function onDrop(e) {
   dragover.value = false
+  if (props.batchMode) return
   const name = e.dataTransfer.getData('text/agent-name')
   if (!name) return
   const res = addMember(props.card.members || [], name)
@@ -241,51 +269,86 @@ function onDrop(e) {
 <template>
   <div
     class="task-card"
-    :class="{ 'is-dragover': dragover }"
-    :title="`${card.title || '未命名任务'}：点击打开编辑抽屉，拖 agent 到卡上入队`"
-    @click="emit('open', card)"
-    @dragover.prevent="dragover = true"
-    @dragenter.prevent="dragover = true"
+    :class="{ 'is-dragover': dragover, 'is-batch': batchMode, 'is-selected': batchMode && selected }"
+    :title="batchMode ? `勾选「${card.title || '未命名任务'}」以批量删除` : `${card.title || '未命名任务'}：点击打开编辑抽屉，拖 agent 到卡上入队`"
+    @click="onCardClick"
+    @dragover.prevent="onDragOver"
+    @dragenter.prevent="onDragOver"
     @dragleave="dragover = false"
     @drop.prevent="onDrop"
   >
-    <!-- 队长特写头像（岗位配色）+ 标题 + 队长岗位徽章 -->
-    <RoleAvatar :role-key="leaderRole?.key || ''" :agent-name="card.leader" :size="24" />
-    <span class="summary-title">{{ card.title || '未命名任务' }}</span>
-    <el-tag v-if="leaderRole" size="small" effect="plain">{{ leaderRole.name }}</el-tag>
+    <!-- 摘要行：队长特写头像（岗位配色）+ 标题 + 队长岗位徽章 + 队员重叠头像组 + 徽章 + 最近活动 -->
+    <div class="task-card-row">
+      <RoleAvatar :role-key="leaderRole?.key || ''" :agent-name="card.leader" :size="24" />
+      <span class="summary-title">{{ card.title || '未命名任务' }}</span>
+      <el-tag v-if="leaderRole" size="small" effect="plain">{{ leaderRole.name }}</el-tag>
 
-    <!-- 队员重叠小头像组（排除队长）：阵容一眼可见不占宽 -->
-    <div v-if="crewMembers.length" class="summary-crew">
-      <RoleAvatar
-        v-for="m in crewMembers"
-        :key="m"
-        class="summary-crew-avatar"
-        :role-key="roleKeyOf(m)"
-        :agent-name="m"
-        :size="20"
-      />
+      <!-- 队员重叠小头像组（排除队长）：阵容一眼可见不占宽 -->
+      <div v-if="crewMembers.length" class="summary-crew">
+        <RoleAvatar
+          v-for="m in crewMembers"
+          :key="m"
+          class="summary-crew-avatar"
+          :role-key="roleKeyOf(m)"
+          :agent-name="m"
+          :size="20"
+        />
+      </div>
+
+      <!-- 「未保存」徽章：无 id 卡展示（抽屉改版后列表理论上全是正式卡，防御性保留） -->
+      <span v-if="!card.id" class="summary-unsaved">未保存</span>
+
+      <!-- 小任务标识徽章（2026-12-17）：勾选 quickTrack 的卡醒目标记，任务列表一眼分辨执行模式 -->
+      <span v-if="card.quickTrack === true" class="summary-quick" title="小任务：按快优先流程执行（inline 顺序执行 + 一次终审）">⚡ 小任务</span>
+
+      <!-- 附件数 / 会话数徽章：有才显示 -->
+      <span v-if="(card.attachments || []).length" class="summary-meta">📎 {{ card.attachments.length }}</span>
+      <span v-if="(card.sessions || []).length" class="summary-meta">💬 {{ card.sessions.length }}</span>
+
+      <!-- 最近活动时间 -->
+      <span v-if="summaryTime" class="summary-time">{{ summaryTime }}</span>
     </div>
 
-    <!-- 「未保存」徽章：无 id 卡展示（抽屉改版后列表理论上全是正式卡，防御性保留） -->
-    <span v-if="!card.id" class="summary-unsaved">未保存</span>
+    <!-- 批量删除模式（2026-12-24）：右上角勾选框（点击不冒泡到整卡，避免双切换） -->
+    <el-checkbox
+      v-if="batchMode"
+      class="batch-check"
+      :model-value="selected"
+      :aria-label="`选择任务卡：${card.title || '未命名任务'}`"
+      @click.stop
+      @change="emit('toggle-select')"
+    />
 
-    <!-- 小任务标识徽章（2026-12-17）：勾选 quickTrack 的卡醒目标记，任务列表一眼分辨执行模式 -->
-    <span v-if="card.quickTrack === true" class="summary-quick" title="小任务：按快优先流程执行（inline 顺序执行 + 一次终审）">⚡ 小任务</span>
-
-    <!-- 附件数 / 会话数徽章：有才显示 -->
-    <span v-if="(card.attachments || []).length" class="summary-meta">📎 {{ card.attachments.length }}</span>
-    <span v-if="(card.sessions || []).length" class="summary-meta">💬 {{ card.sessions.length }}</span>
-
-    <!-- 最近活动时间 -->
-    <span v-if="summaryTime" class="summary-time">{{ summaryTime }}</span>
+    <!-- 批量删除模式：自动展开为多行详情卡（任务描述 + 队长/队员/创建时间等元信息） -->
+    <div v-if="batchMode" class="task-card-detail">
+      <p class="detail-desc">{{ card.description && card.description.trim() ? card.description : '（无任务描述）' }}</p>
+      <div class="detail-line">
+        <span class="detail-label">队长</span>
+        <span class="detail-value">{{ card.leader || '（未设置）' }}</span>
+      </div>
+      <div class="detail-line">
+        <span class="detail-label">队员</span>
+        <span class="detail-value">{{ membersText }}</span>
+      </div>
+      <div class="detail-line">
+        <span class="detail-label">创建时间</span>
+        <span class="detail-value">{{ createdAtText }}</span>
+      </div>
+      <div v-if="card.autoDeliver === true" class="detail-line">
+        <span class="detail-label">自动交付</span>
+        <span class="detail-value">开（提交 + 打 tag + 推送）</span>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/* 摘要卡：单行紧凑（约 40px 高），整卡可点击开抽屉；列表单列纵向排列随内容加长 */
+/* 摘要卡：单行紧凑（约 40px 高），整卡可点击开抽屉；列表单列纵向排列随内容加长。
+   2026-12-24 批量删除模式：外层纵向排列摘要行 + 展开详情，position: relative 供勾选框定位右上角 */
 .task-card {
+  position: relative;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   padding: 8px 12px;
   min-height: 40px;
@@ -294,6 +357,14 @@ function onDrop(e) {
   border-radius: 8px;
   cursor: pointer;
   transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+}
+
+/* 摘要行：单行横向布局（与原摘要卡排版一致） */
+.task-card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .task-card:hover {
@@ -363,5 +434,93 @@ function onDrop(e) {
   color: var(--el-text-color-placeholder);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+/* ===== 批量删除模式（2026-12-24）：点击批量删除时抖动一次后静止 + 选中高亮 + 右上角勾选框 + 展开详情 ===== */
+
+/* 批量模式一次性轻微抖动（0.32s 位移 ±1px）：只在点击「批量删除」进入批量模式时晃一下，播放结束后保持静止 */
+.task-card.is-batch {
+  animation: task-batch-shake 0.32s ease-in-out 1;
+}
+
+/* 批量模式 hover 用危险色提示删除语义 */
+.task-card.is-batch:hover {
+  border-color: var(--el-color-danger-light-5);
+  box-shadow: 0 0 0 1px var(--el-color-danger-light-7);
+}
+
+/* 选中态：危险色边框 + 浅红底，与未选中一眼区分 */
+.task-card.is-selected {
+  border-color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+
+/* 减少动效偏好：关闭抖动（保持静止不晃） */
+@media (prefers-reduced-motion: reduce) {
+  .task-card.is-batch {
+    animation: none;
+  }
+}
+
+@keyframes task-batch-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-1px) rotate(-0.2deg);
+  }
+  75% {
+    transform: translateX(1px) rotate(0.2deg);
+  }
+}
+
+/* 摘要行给右上角勾选框留位，避免遮住最近活动时间 */
+.task-card.is-batch .task-card-row {
+  padding-right: 22px;
+}
+
+/* 右上角勾选框：绝对定位到卡片右上角，点击不冒泡（@click.stop） */
+.batch-check {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  z-index: 1;
+}
+
+/* 展开详情区：任务描述 + 队长/队员/创建时间/自动交付 */
+.task-card-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.detail-desc {
+  margin: 0 0 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-regular);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.detail-line {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.detail-label {
+  flex-shrink: 0;
+  width: 56px;
+  color: var(--el-text-color-placeholder);
+}
+
+.detail-value {
+  color: var(--el-text-color-secondary);
+  word-break: break-word;
 }
 </style>
