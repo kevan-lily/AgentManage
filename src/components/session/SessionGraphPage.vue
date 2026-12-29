@@ -14,7 +14,9 @@
     message.list（根会话最新一条带正文消息，随轮询实时更新根会话行；根会话首条用户消息：任务单里的任务描述，
     供顶部「任务说明」；运行中子会话最新消息，供时间线气泡实时展示）
   - 实时性：每 5 秒轮询一次（用户 2026-12-18 拍板，不用事件流）；document.hidden 时跳过；
-    请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」
+    请求序号守卫丢弃晚到旧响应；轮询失败保留旧图并在顶部提示「刷新失败，将自动重试」；
+    2026-12-25 用户要求：任务卡片轨道（任务栏）不随关系图轮询/切换任务刷新，单独走 5 秒静默定时器
+    （loadTaskList + taskPollTimer，失败保留上一轮，用户无感知）
   - 抽屉：点击子会话节点打开 SubSessionDialog 只读抽屉（消息流 + 文件清单）；
     点击首席技术官根节点打开 SessionConversationDrawer 续聊抽屉
     （2026-12-22 用户要求：与首页卡片会话抽屉保持一致，支持消息流、自动刷新、续聊输入与可点选项）；
@@ -37,7 +39,7 @@
     <!-- 岗位任务筛选（2026-12-21 用户要求，2026-12-22 改为全部时间轨迹；2026-12-24 用户要求移到任务标题栏上方，与标题栏上下对调）：
          2026-12-23 方案 A 改版为横向任务卡片轨道：状态竖条 + 岗位色头像卡片 + 标题 + 项目名 + 状态与时间，
          默认展示最近 10 条、右侧按钮展开全部并改为换行网格，两端箭头控制横向滚动 -->
-    <div v-if="hasLoaded" class="sg-task-filter">
+    <div v-if="trackReady && !emptyAfterBatch" class="sg-task-filter" :class="{ 'is-revealing': trackRevealing }">
       <div class="sg-task-filter-head">
         <i class="sg-task-filter-dot" :style="{ background: CTO_COLOR }" />
         <span class="sg-task-filter-title">首席技术官 · 全部任务</span>
@@ -324,7 +326,7 @@
         <span class="sg-legend-item"><i class="lg-dot lg-completed" />已完成</span>
         <span class="sg-legend-item"><i class="lg-dot lg-failed" />失败 · 节点上下分层排列，头像为执行岗位</span>
         <span class="sg-legend-item"><i class="lg-dot lg-waiting" />等待中</span>
-        <span class="sg-legend-item sg-legend-tip">点击任务节点或时间点查看下方任务详情；点击详情卡小眼睛查看任务会话；点击运行中气泡打开会话抽屉并定位当前会话；首席技术官根节点状态按「执行中 / 下发任务执行中 / 已完成」展示；顶部状态统计可筛选并置灰</span>
+        <span class="sg-legend-item sg-legend-tip">点击任务节点或时间点查看下方任务详情；点击详情卡小眼睛查看任务会话；点击运行中气泡打开会话抽屉并定位当前会话；首席技术官节点状态按该任务最新子会话状态显示，无子会话时按自身状态显示；顶部状态统计可筛选并置灰</span>
       </div>
     </template>
 
@@ -360,6 +362,7 @@ import {
   CTO_AGENT_ID,
   buildSessionGraph,
   buildTaskActiveRoleMap,
+  buildTaskLatestChildMap,
   projectNameOfDirectory,
   roleKeyOfAgent,
   attachFiles,
@@ -395,7 +398,8 @@ const CHILD_LIMIT = 100
 const BRIEF_MSG_LIMIT = '1'
 // 根会话最新消息拉取：最近 8 条里取最新带正文的一条（与消息解析口径一致）
 const ROOT_MSG_LIMIT = '8'
-const ROOT_MSG_MAX_CHARS = 600
+// 根会话最新会话内容不按字数截断（2026-12-28 用户要求：点击展开需展示全部会话内容；0 表示不截断，折叠态由 CSS 两行截断控制）
+const ROOT_MSG_MAX_CHARS = 0
 // 运行中任务气泡最新消息：最近 8 条里取最新带正文一条，正文限 160 字（气泡最多展示 3 行）
 const RUNNING_MSG_LIMIT = '8'
 const RUNNING_MSG_MAX_CHARS = 160
@@ -423,10 +427,17 @@ const refreshing = ref(false)
 const resolving = ref(false)
 const resolveError = ref('')
 const hasLoaded = ref(false)
+// 任务卡片轨道就绪标记：首次加载成功置 true 后不再复位，切换任务/关系图 loading 期间任务卡片保持渲染不闪动
+const trackReady = ref(false)
+// 切换任务时任务卡片轨道重放「从虚到实」淡入动画（不重建 DOM，不丢滚动位置）
+const trackRevealing = ref(false)
+let trackRevealTimer = null
 const error = ref('')
 const refreshError = ref('')
 const lastRefreshAt = ref(0)
 const rootInfo = ref(null)
+// 任务栏独立时间基准（随任务栏定时刷新更新，与关系图 nowTs 解耦）
+const taskNowTs = ref(Date.now())
 // 根会话（首席技术官）最新一条带正文消息：随每轮轮询更新，展示在根会话行
 const rootLatestMessage = ref(null)
 // 运行中子会话最新一条带正文消息映射：{ [sessionID]: message|null }，随轮询实时更新时间线气泡
@@ -438,6 +449,8 @@ const selectedCanvasTaskId = ref('')
 const childrenRaw = ref([])
 const allSessions = ref([])
 const activeMap = ref({})
+// 任务卡片轨道专用活跃映射（任务栏单独 5 秒定时刷新，与关系图 activeMap 解耦，切换任务不重拉任务栏）
+const taskActiveMap = ref({})
 // 当前会话任务说明（根会话首条用户消息里的任务描述）：按会话 id 缓存，取到后不再重复拉取
 const taskBrief = ref('')
 // 任务说明已取到的会话 id（空串 = 尚未取到有效内容，下轮轮询继续尝试）
@@ -493,6 +506,10 @@ let reqSeq = 0
 let busy = false
 // 轮询定时器
 let pollTimer = null
+// 任务卡片轨道独立刷新定时器（每 5 秒静默刷新任务栏，不随关系图切换/轮询联动）
+let taskPollTimer = null
+// 任务栏刷新请求序号守卫：晚到的旧响应不覆盖新结果
+let taskListSeq = 0
 // 子会话文件差异缓存：id -> { updated, files }（仅成功结果入缓存，失败下次重试）
 const filesCache = new Map()
 
@@ -518,13 +535,16 @@ const stats = computed(() => graph.value.stats || { total: 0, running: 0, comple
 // 不限时间范围，不区分是否运行，只按最后运行时间（updated 优先，回退 created）倒序
 const roleTasks = computed(() => listAllRoleTasks(
   allSessions.value,
-  activeMap.value,
+  taskActiveMap.value,
   CTO_AGENT_ID,
-  nowTs.value
+  taskNowTs.value
 ))
 
 // 任务活跃子会话岗位映射：任务卡头像展示该任务活跃子会话的岗位，无子会话时回退任务自身岗位
-const activeRoleByTask = computed(() => buildTaskActiveRoleMap(allSessions.value, activeMap.value))
+const activeRoleByTask = computed(() => buildTaskActiveRoleMap(allSessions.value, taskActiveMap.value))
+
+// 任务最新子会话映射（2026-12-25 用户要求：任务栏任务状态按该任务最新子会话状态显示）
+const taskLatestChildMap = computed(() => buildTaskLatestChildMap(allSessions.value, taskActiveMap.value, taskNowTs.value))
 
 // 任务头像岗位 key：优先活跃子会话岗位，其次任务自身 agent 岗位，兜底首席技术官
 function taskRoleKeyOf(task) {
@@ -542,20 +562,31 @@ function statusKeyOfRoot(status) {
 
 // 任务卡片候选：全部首席技术官任务按最后运行时间倒序；当前查看的任务不在列表时也按活动时间并入，避免选中项空白。
 // 2026-12-23 方案 A：新增 statusKey / statusLabel / timeText / directory / projectName / roleKey / roleLabel
+// 2026-12-25 用户要求：任务栏任务状态按该任务最新子会话状态显示（无子会话时回退任务自身状态）
+// 2026-12-28 修正：任务自身（首席技术官会话）仍在运行/失败/等待时以自身状态为准，仅自身已完成时才按最新子会话状态显示
 const taskOptions = computed(() => {
+  const childMap = taskLatestChildMap.value
   const options = roleTasks.value.map((t) => {
-    const running = t.status === 'running'
+    const child = childMap[t.id] || null
+    const childStatus = child && GRAPH_STATUS[child.status] ? child.status : ''
+    const rootDone = t.status === 'completed'
+    // 仅根任务自身已完成时才采用最新子会话状态；根任务自身状态优先
+    const effStatus = rootDone ? (childStatus || t.status) : t.status
+    const running = effStatus === 'running' || effStatus === 'executing'
     const roleKey = taskRoleKeyOf(t)
     const directory = typeof t.directory === 'string' ? t.directory : ''
+    const durationMs = !rootDone && running ? t.durationMs : (childStatus && running ? child.durationMs : t.durationMs)
+    const label = GRAPH_STATUS[effStatus]?.label || t.statusLabel
     return {
       id: t.id,
       title: t.title,
       agent: typeof t.agent === 'string' ? t.agent : '',
       running,
-      statusKey: GRAPH_STATUS[t.status] ? t.status : 'waiting',
-      statusLabel: running ? '执行中' : t.statusLabel,
+      hasLatestChild: !!childStatus,
+      statusKey: statusKeyOfRoot(effStatus),
+      statusLabel: running ? '执行中' : label,
       timeText: running
-        ? (t.durationMs !== null ? `已运行 ${formatDuration(t.durationMs)}` : '执行中')
+        ? (durationMs !== null ? `已运行 ${formatDuration(durationMs)}` : '执行中')
         : formatTaskTime(t.activityAt),
       activityAt: t.activityAt,
       directory,
@@ -563,8 +594,8 @@ const taskOptions = computed(() => {
       roleKey,
       roleLabel: ROLE_LABELS[roleKey] || ROLE_LABELS.generic,
       metaText: running
-        ? (t.durationMs !== null ? `执行中 · 已运行 ${formatDuration(t.durationMs)}` : '执行中')
-        : `${t.statusLabel} · ${formatTaskTime(t.activityAt)}`
+        ? (durationMs !== null ? `执行中 · 已运行 ${formatDuration(durationMs)}` : '执行中')
+        : `${label} · ${formatTaskTime(t.activityAt)}`
     }
   })
   const root = rootNode.value
@@ -575,7 +606,8 @@ const taskOptions = computed(() => {
   const rootBusy = rootStatus === 'running' || rootStatus === 'executing' || rootStatus === 'dispatching'
   if (root && rootId && rootLabel) {
     const hit = options.find((o) => o.id === rootId)
-    if (hit) {
+    // 有最新子会话时已按子会话状态显示，不再用根复合状态覆盖
+    if (hit && !hit.hasLatestChild) {
       hit.running = rootBusy
       hit.statusKey = statusKeyOfRoot(rootStatus)
       hit.statusLabel = rootLabel
@@ -588,7 +620,14 @@ const taskOptions = computed(() => {
     }
   }
   if (root && rootId && root.roleKey === 'cto' && !options.some((o) => o.id === rootId)) {
-    const statusLabel = rootLabel || '等待中'
+    const rootChild = childMap[rootId] || null
+    const rootChildStatus = rootChild && GRAPH_STATUS[rootChild.status] ? rootChild.status : ''
+    // 仅根任务自身已完成时才采用最新子会话状态；根任务自身运行/失败/等待时以自身复合状态为准
+    const useChild = root.status === 'completed' && !!rootChildStatus
+    const running = useChild ? rootChildStatus === 'running' : rootBusy
+    const statusLabel = useChild
+      ? (running ? '执行中' : GRAPH_STATUS[rootChildStatus].label)
+      : (rootLabel || '等待中')
     const activityAt = typeof root.updated === 'number' && Number.isFinite(root.updated)
       ? root.updated
       : (typeof root.created === 'number' && Number.isFinite(root.created) ? root.created : 0)
@@ -598,8 +637,8 @@ const taskOptions = computed(() => {
       id: rootId,
       title: root.title,
       agent: typeof root.agent === 'string' ? root.agent : '',
-      running: rootBusy,
-      statusKey: statusKeyOfRoot(rootStatus),
+      running,
+      statusKey: useChild ? rootChildStatus : statusKeyOfRoot(rootStatus),
       statusLabel,
       timeText: '当前查看',
       activityAt,
@@ -699,6 +738,19 @@ function scrollActiveCardIntoView() {
   if (active && typeof active.scrollIntoView === 'function') {
     active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
+}
+
+// 切换任务重放任务卡片淡入（从虚到实）：先移除类让浏览器重新识别 animation，再下一帧加回
+function replayTrackReveal() {
+  trackRevealing.value = false
+  if (trackRevealTimer) clearTimeout(trackRevealTimer)
+  nextTick(() => {
+    trackRevealing.value = true
+    trackRevealTimer = setTimeout(() => {
+      trackRevealing.value = false
+      trackRevealTimer = null
+    }, 520)
+  })
 }
 
 // 切换任务列表展开 / 收起：收起后恢复单行轨道并同步箭头状态与选中项可见
@@ -872,7 +924,7 @@ async function onBatchTaskDelete() {
   // 当前查看任务被删：自动切到剩余最近任务；无剩余清空路由会话，显示空态（不再自动定位）
   const currentId = sessionId.value
   if (currentId && removedIds.includes(currentId)) {
-    const remaining = listAllRoleTasks(allSessions.value, activeMap.value, CTO_AGENT_ID, Date.now())
+    const remaining = listAllRoleTasks(allSessions.value, taskActiveMap.value, CTO_AGENT_ID, Date.now())
     if (remaining.length) {
       replaceSessionQuery(remaining[0].id)
     } else {
@@ -1116,11 +1168,8 @@ async function loadGraph({ initial = false, manual = false } = {}) {
   if (manual) refreshing.value = true
   try {
     const client = await getOpencodeClient()
-    // 全局会话列表供「首席技术官 · 全部任务」筛选使用：失败时保留上一轮结果，不拖垮关系图
-    const sessionsPromise = client.session.list({ limit: SESSION_LIMIT }).catch((e) => {
-      console.warn('[SessionGraphPage] 任务筛选会话列表读取失败:', e?.message || e)
-      return null
-    })
+    // 任务卡片轨道（首席技术官 · 全部任务）不随关系图加载 / 切换任务重拉：
+    // 改由独立定时器 loadTaskList 每 5 秒静默刷新，切换任务卡时任务栏数据保持不动
     // 根会话最新消息：失败时保留上一轮结果，不拖垮关系图
     const rootMsgPromise = client.message.list({ sessionID: sid, limit: ROOT_MSG_LIMIT, order: 'desc' }).catch((e) => {
       console.warn('[SessionGraphPage] 根会话最新消息读取失败:', e?.message || e)
@@ -1133,11 +1182,10 @@ async function loadGraph({ initial = false, manual = false } = {}) {
           return null
         })
       : Promise.resolve(null)
-    const [rootRes, childrenRes, activeRes, sessionsRes, rootMsgRes, briefRes] = await Promise.all([
+    const [rootRes, childrenRes, activeRes, rootMsgRes, briefRes] = await Promise.all([
       client.session.get({ sessionID: sid }),
       client.session.list({ parentID: sid, limit: CHILD_LIMIT }),
       client.session.active(),
-      sessionsPromise,
       rootMsgPromise,
       briefPromise
     ])
@@ -1178,7 +1226,6 @@ async function loadGraph({ initial = false, manual = false } = {}) {
       }
     }
     childrenRaw.value = children
-    if (sessionsRes !== null) allSessions.value = toSessionList(sessionsRes)
     activeMap.value = active && typeof active === 'object' ? active : {}
     filesById.value = nextFiles
     taskLatestMessages.value = nextTaskMsgs
@@ -1197,6 +1244,7 @@ async function loadGraph({ initial = false, manual = false } = {}) {
     refreshError.value = ''
     error.value = ''
     hasLoaded.value = true
+    trackReady.value = true
   } catch (e) {
     if (seq !== reqSeq || sessionId.value !== sid) return
     const msg = '关系图加载失败：' + (e?.message || e)
@@ -1216,6 +1264,45 @@ async function loadGraph({ initial = false, manual = false } = {}) {
 
 function onManualRefresh() {
   loadGraph({ manual: true })
+}
+
+// ===== 任务卡片轨道单独定时刷新（2026-12-25 用户要求）=====
+// 静默拉取会话列表与运行中映射更新任务栏数据：不显示 loading、不改 refreshError、失败保留上一轮结果；
+// 切换任务卡片只重载关系图，不重拉任务栏；任务栏每 5 秒由本定时器单独刷新（用户无感知）
+async function loadTaskList() {
+  const seq = ++taskListSeq
+  try {
+    const client = await getOpencodeClient()
+    const [sessionsRes, activeRes] = await Promise.all([
+      client.session.list({ limit: SESSION_LIMIT }),
+      client.session.active()
+    ])
+    if (seq !== taskListSeq) return
+    const sessions = toSessionList(sessionsRes)
+    const active = activeRes?.data ?? activeRes
+    allSessions.value = sessions
+    taskActiveMap.value = active && typeof active === 'object' ? active : {}
+    taskNowTs.value = Date.now()
+  } catch (e) {
+    if (seq !== taskListSeq) return
+    console.warn('[SessionGraphPage] 任务栏静默刷新失败，保留上一轮任务列表:', e?.message || e)
+  }
+}
+
+function stopTaskPolling() {
+  if (taskPollTimer) {
+    clearInterval(taskPollTimer)
+    taskPollTimer = null
+  }
+}
+
+function startTaskPolling() {
+  stopTaskPolling()
+  loadTaskList()
+  taskPollTimer = setInterval(() => {
+    if (document.hidden) return
+    loadTaskList()
+  }, POLL_MS)
 }
 
 function stopPolling() {
@@ -1253,6 +1340,7 @@ async function resolveDefaultSession() {
     const map = active && typeof active === 'object' ? active : {}
     allSessions.value = sessions
     activeMap.value = map
+    taskActiveMap.value = map
     const picked = pickDefaultRoleTask(sessions, map, CTO_AGENT_ID, Date.now())
     if (seq !== reqSeq || !picked) return
     replaceSessionQuery(picked)
@@ -1296,9 +1384,7 @@ function resetState() {
   diffFile.value = null
   chatVisible.value = false
   chatNode.value = null
-  taskExpanded.value = false
-  canScrollLeft.value = false
-  canScrollRight.value = false
+  // 切换任务时任务卡片轨道保持不动：不重置展开态与箭头状态，避免轨道闪烁/高度跳动
 }
 
 function openNode(node) {
@@ -1323,6 +1409,8 @@ watch(
   sessionId,
   (sid) => {
     resetState()
+    // 切换任务时任务栏卡片先重放「从虚到实」淡入（首次进入轨道还没就绪时不播）
+    if (trackReady.value) replayTrackReveal()
     // 批量模式中切换任务（如删掉当前任务自动切剩余最近任务）保持全部展开
     if (batchMode.value) taskExpanded.value = true
     if (!sid) {
@@ -1382,10 +1470,17 @@ watch(trackRef, (el) => {
 onMounted(() => {
   window.addEventListener('resize', onWindowResize, { passive: true })
   window.addEventListener('keydown', onKeydown)
+  // 任务栏独立定时刷新（不随关系图轮询与任务切换联动）
+  startTaskPolling()
 })
 
 onBeforeUnmount(() => {
   stopPolling()
+  stopTaskPolling()
+  if (trackRevealTimer) {
+    clearTimeout(trackRevealTimer)
+    trackRevealTimer = null
+  }
   reqSeq += 1
   window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('keydown', onKeydown)
@@ -1663,6 +1758,14 @@ onBeforeUnmount(() => {
   border: 1px solid var(--am-border);
   border-radius: 12px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+/* 切换任务时任务栏卡片从虚到实淡入（2026-12-25 用户要求）；不重建 DOM 不丢滚动位置 */
+.sg-task-filter.is-revealing .sg-task-card {
+  animation: sg-track-card-in 0.34s ease backwards;
+}
+@keyframes sg-track-card-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .sg-task-filter-head {
   display: flex;
@@ -2052,6 +2155,10 @@ onBeforeUnmount(() => {
   }
   /* 批量模式卡片抖动：减少动效偏好下关闭 */
   .sg-task-card.is-batch {
+    animation: none !important;
+  }
+  /* 切换任务轨道卡片淡入：减少动效偏好下关闭 */
+  .sg-task-filter.is-revealing .sg-task-card {
     animation: none !important;
   }
 }

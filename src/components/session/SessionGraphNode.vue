@@ -86,10 +86,13 @@ const status = computed(() => {
   return GRAPH_STATUS[s] ? s : 'waiting'
 })
 
-// 展示状态：首席技术官根节点用复合状态 ctoStatus（执行中 / 下发任务执行中 / 已完成），其余用自身状态
+// 展示状态：首席技术官根节点优先用 displayStatus（最新子会话状态，无子会话回退复合状态 ctoStatus），其余用自身状态
 const displayStatus = computed(() => {
+  if (!props.isRoot) return status.value
+  const d = props.node?.displayStatus
+  if (typeof d === 'string' && GRAPH_STATUS[d]) return d
   const c = props.node?.ctoStatus
-  if (props.isRoot && typeof c === 'string' && GRAPH_STATUS[c]) return c
+  if (typeof c === 'string' && GRAPH_STATUS[c]) return c
   return status.value
 })
 

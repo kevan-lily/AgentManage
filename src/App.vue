@@ -1,5 +1,5 @@
 <template>
-  <div id="app">
+  <div id="app" :class="{ 'is-fullscreen': isFullscreen }">
     <el-container class="app-container">
       <!-- 左侧导航栏：分区标签 + 全平铺菜单，SVG 图标，支持折叠（状态存 localStorage） -->
       <nav class="app-sidebar" :class="{ collapsed: sidebarCollapsed }">
@@ -88,6 +88,18 @@
             <el-tag v-if="opencodeStore.loaded" type="success" effect="dark" size="small">
               已加载
             </el-tag>
+            <!-- 全屏按钮：进入浏览器全屏并隐藏左侧菜单、页头菜单名称与连接状态条 -->
+            <button
+              class="theme-toggle fullscreen-toggle"
+              type="button"
+              :title="isFullscreen ? '退出全屏' : '全屏'"
+              :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+              :aria-pressed="isFullscreen"
+              @click="toggleFullscreen"
+            >
+              <el-icon :size="15"><FullScreen /></el-icon>
+              <span class="theme-toggle-text">{{ isFullscreen ? '退出全屏' : '全屏' }}</span>
+            </button>
           </div>
         </el-header>
 
@@ -161,7 +173,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useOpenCodeStore } from './stores/opencode.js'
 import { useConnectionStore } from './stores/connection'
@@ -170,7 +182,7 @@ import {
   Odometer, Monitor, Guide, Postcard, Collection, Calendar, Search,
   MagicStick, Tickets, Lock, SetUp, Cpu, Avatar, Connection,
   FolderOpened, Switch, Link, Refresh, DocumentChecked, Files,
-  Loading, Fold, Expand, Sunny, Moon
+  Loading, Fold, Expand, Sunny, Moon, FullScreen
 } from '@element-plus/icons-vue'
 import { getThemeMode, cycleThemeMode } from './utils/theme.js'
 
@@ -326,6 +338,38 @@ const themeToggleTitle = computed(
 const toggleTheme = () => {
   themeMode.value = cycleThemeMode()
 }
+
+// ===== 全屏沉浸模式：右上角按钮进入浏览器全屏，隐藏左侧菜单、页头菜单名称与连接状态条 =====
+const isFullscreen = ref(false)
+
+const toggleFullscreen = async () => {
+  const next = !isFullscreen.value
+  isFullscreen.value = next
+  try {
+    if (next) {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen()
+      }
+    } else if (document.fullscreenElement) {
+      await document.exitFullscreen()
+    }
+  } catch (e) {
+    // 原生全屏不可用或被浏览器拒绝时仍保留页面内沉浸布局
+  }
+}
+
+// 原生全屏状态变化（如按 Esc 退出）时同步沉浸布局
+const onFullscreenChange = () => {
+  isFullscreen.value = Boolean(document.fullscreenElement)
+}
+
+onMounted(() => {
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+})
 
 const navigateTo = (path) => {
   router.push(`/${path}`)
@@ -724,6 +768,13 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+/* 全屏沉浸模式：隐藏左侧菜单栏、页头菜单名称与连接状态条（右上角按钮保留用于退出） */
+.is-fullscreen .app-sidebar,
+.is-fullscreen .header-left,
+.is-fullscreen .connection-bar {
+  display: none;
 }
 
 /* 主题切换按钮：展示当前模式图标与文案，点击三态循环切换 */

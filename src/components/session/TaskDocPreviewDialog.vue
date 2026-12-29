@@ -1,7 +1,7 @@
 <!--
   TaskDocPreviewDialog：时间线输出文档泳道的 Markdown 预览弹窗（只读，2026-12-24）
   - 打开后按 client.file.read 读取文档字节并解码 UTF-8，renderMarkdown 渲染（与 SessionDocsBar 同一读取解码口径）
-  - 左侧文档列表（docs 多于 1 篇时显示）可切换；顶部显示文件名与完整相对路径，提供「复制路径」
+  - 弹窗占窗口 80%（宽 80vw、高 80vh，距顶 10vh），左侧文档列表（docs 多于 1 篇时显示）可切换；顶部显示文件名与完整相对路径，提供「复制路径」
   - 加载中 / 读取失败（显示原因）/ 空文档分别给出状态文案
   - 请求序号守卫：连续切换文档时旧响应丢弃，只接受最后一次响应（与 SessionDocsBar 同一做法）
   - 关闭时清空选中与已读内容；不写 localStorage、不落库
@@ -9,7 +9,8 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    width="760px"
+    width="80vw"
+    top="10vh"
     append-to-body
     destroy-on-close
     class="tdpd-dialog"
@@ -200,16 +201,39 @@ watch(
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* 弹窗整体占窗口 80%：宽 80vw、高 80vh（距顶 10vh），主体区撑满并在内部滚动 */
+:global(.tdpd-dialog) {
+  display: flex;
+  flex-direction: column;
+  height: 80vh;
+  max-height: 80vh;
+  margin-bottom: 0;
+}
+:global(.tdpd-dialog .el-dialog__header) {
+  flex: none;
+}
+:global(.tdpd-dialog .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 /* 主体：左侧文档列表 + 右侧预览区 */
 .tdpd-body {
   display: flex;
   gap: 14px;
-  min-height: 260px;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 .tdpd-list {
   flex: none;
   width: 200px;
-  max-height: 62vh;
+  height: 100%;
+  box-sizing: border-box;
+  max-height: none;
   overflow: auto;
   margin: 0;
   padding: 0 12px 0 0;
@@ -244,9 +268,10 @@ watch(
 .tdpd-view {
   flex: 1;
   min-width: 0;
-  max-height: 62vh;
+  height: 100%;
+  max-height: none;
   overflow: auto;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
   color: #334155;
 }

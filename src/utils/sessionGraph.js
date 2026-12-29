@@ -229,6 +229,22 @@ function nodeOf(session, activeMap, now) {
   }
 }
 
+// 最新子节点：按与任务栏最新子会话同一口径（运行中优先 → updated 回退 created 倒序 → id 升序）选取
+function latestChildNodeOf(nodes) {
+  let best = null
+  for (const n of Array.isArray(nodes) ? nodes : []) {
+    if (!n || typeof n !== 'object') continue
+    const candidate = {
+      node: n,
+      id: typeof n.id === 'string' ? n.id : '',
+      running: n.status === 'running',
+      at: isFiniteNumber(n.updated) ? n.updated : (isFiniteNumber(n.created) ? n.created : 0)
+    }
+    if (!best || isBetterTaskChild(candidate, best)) best = candidate
+  }
+  return best ? best.node : null
+}
+
 /**
  * 构建关系图数据：根节点 + 按创建时间升序的子节点 + 四态统计
  * 不修改入参数组；created 缺失或非法排最后，同值按 id 升序。
@@ -252,9 +268,17 @@ export function buildSessionGraph(input = {}) {
   for (const n of childNodes) {
     if (stats[n.status] !== undefined) stats[n.status] += 1
   }
-  // 首席技术官根节点复合状态（2026-12-23）：root.status 保留会话自身状态，ctoStatus 供节点展示
+  // 首席技术官根节点状态（2026-12-23 复合状态；2026-12-25 用户要求：展示状态按该任务最新子会话状态；
+  // 2026-12-28 修正：仅根会话自身已完成时才按最新子会话状态展示，根会话仍运行中/失败/等待时以根会话自身状态为准，
+  // 避免首席技术官仍在思考中却显示已完成）：
+  // root.status 保留会话自身状态，ctoStatus 保留复合状态，displayStatus 供根节点卡片与时间线节点展示
   if (rootNode && rootNode.roleKey === 'cto') {
     rootNode.ctoStatus = ctoStatusOf(rootNode.status, childNodes.map((n) => n.status))
+    const latestChild = latestChildNodeOf(childNodes)
+    rootNode.latestChildStatus = latestChild && GRAPH_STATUS[latestChild.status] ? latestChild.status : ''
+    rootNode.displayStatus = rootNode.status === 'completed'
+      ? (rootNode.latestChildStatus || rootNode.ctoStatus || rootNode.status)
+      : (rootNode.ctoStatus || rootNode.status)
   }
   return { root: rootNode, children: childNodes, stats }
 }
@@ -382,6 +406,56 @@ function isBetterTaskChild(a, b) {
 }
 
 /**
+ * 任务最新子会话映射（2026-12-25 用户要求：任务卡状态按最新子会话状态显示）：
+ * 组内子会话排序与 buildTaskActiveRoleMap 同一口径——运行中优先；
+ * 其次 updated 优先、回退 created 倒序；同值按 id 升序。取排序第一的子会话。
+ * 无子会话的任务不出现在映射中（调用方回退任务自身状态）。
+ * 映射使用 null 原型对象，避免父任务 id 命中原型链键造成污染。
+ * @param {Array} sessions 会话数组（session.list 全量返回）
+ * @param {object} activeMap session.active() 运行中映射
+ * @param {number} [now] 当前时间戳（计算运行中耗时）
+ * @returns {Object<string, {sessionID: string, agent: string, roleKey: string, status: string, activityAt: number, durationMs: number|null}>}
+ */
+export function buildTaskLatestChildMap(sessions, activeMap, now = Date.now()) {
+  const list = Array.isArray(sessions) ? sessions : []
+  const current = isFiniteNumber(now) ? now : Date.now()
+  const best = new Map()
+  for (const s of list) {
+    if (!s || typeof s !== 'object') continue
+    const id = typeof s.id === 'string' ? s.id : ''
+    const parentID = typeof s.parentID === 'string' ? s.parentID : ''
+    if (!id || !parentID || parentID === id) continue
+    const t = s.time && typeof s.time === 'object' ? s.time : {}
+    const at = isFiniteNumber(t.updated) ? t.updated : (isFiniteNumber(t.created) ? t.created : 0)
+    const status = sessionStatusOf(s, activeMap)
+    const candidate = {
+      id,
+      running: status === 'running',
+      at,
+      roleKey: roleKeyOfAgent(s.agent),
+      agent: typeof s.agent === 'string' ? s.agent : '',
+      status,
+      activityAt: at,
+      durationMs: durationOf(s, current, status)
+    }
+    const prev = best.get(parentID)
+    if (!prev || isBetterTaskChild(candidate, prev)) best.set(parentID, candidate)
+  }
+  const map = Object.create(null)
+  for (const [parentID, c] of best) {
+    map[parentID] = {
+      sessionID: c.id,
+      agent: c.agent,
+      roleKey: c.roleKey,
+      status: c.status,
+      activityAt: c.activityAt,
+      durationMs: c.durationMs
+    }
+  }
+  return map
+}
+
+/**
  * 任务活跃子会话岗位映射（2026-12-23 用户要求：任务卡头像展示该任务活跃子会话的岗位）：
  * 按 parentID 把会话归组到父任务，组内子会话排序：运行中优先；
  * 其次 updated 优先、回退 created 倒序；同值按 id 升序。取排序第一的子会话岗位。
@@ -392,28 +466,11 @@ function isBetterTaskChild(a, b) {
  * @returns {Object<string, {roleKey: string, agent: string, sessionID: string}>}
  */
 export function buildTaskActiveRoleMap(sessions, activeMap) {
-  const list = Array.isArray(sessions) ? sessions : []
-  const best = new Map()
-  for (const s of list) {
-    if (!s || typeof s !== 'object') continue
-    const id = typeof s.id === 'string' ? s.id : ''
-    const parentID = typeof s.parentID === 'string' ? s.parentID : ''
-    if (!id || !parentID || parentID === id) continue
-    const t = s.time && typeof s.time === 'object' ? s.time : {}
-    const at = isFiniteNumber(t.updated) ? t.updated : (isFiniteNumber(t.created) ? t.created : 0)
-    const candidate = {
-      id,
-      running: sessionStatusOf(s, activeMap) === 'running',
-      at,
-      roleKey: roleKeyOfAgent(s.agent),
-      agent: typeof s.agent === 'string' ? s.agent : ''
-    }
-    const prev = best.get(parentID)
-    if (!prev || isBetterTaskChild(candidate, prev)) best.set(parentID, candidate)
-  }
+  const full = buildTaskLatestChildMap(sessions, activeMap)
   const map = Object.create(null)
-  for (const [parentID, c] of best) {
-    map[parentID] = { roleKey: c.roleKey, agent: c.agent, sessionID: c.id }
+  for (const parentID of Object.keys(full)) {
+    const c = full[parentID]
+    map[parentID] = { roleKey: c.roleKey, agent: c.agent, sessionID: c.sessionID }
   }
   return map
 }
@@ -648,13 +705,21 @@ export function buildTaskTimeline(children, opts = {}) {
     return { items: [], trackWidth: 0, slotWidth, defaultIndex: -1 }
   }
 
-  const entries = list.map(({ node, index }) => ({
-    index,
-    node,
-    status: GRAPH_STATUS[node.status] ? node.status : 'waiting',
-    created: isFiniteNumber(node.created) ? node.created : null,
-    activityAt: activityAtOf(node)
-  }))
+  const entries = list.map(({ node, index }) => {
+    // 2026-12-25 用户要求：时间线节点状态与任务栏同口径，优先取 displayStatus（首席技术官根节点 = 最新子会话状态）
+    // 2026-12-28 修正：时间线只认四态样式与运行中动效/气泡，executing、dispatching 统一归入 running
+    const rawStatus = GRAPH_STATUS[node.displayStatus]
+      ? node.displayStatus
+      : (GRAPH_STATUS[node.status] ? node.status : 'waiting')
+    const status = rawStatus === 'executing' || rawStatus === 'dispatching' ? 'running' : rawStatus
+    return {
+      index,
+      node,
+      status,
+      created: isFiniteNumber(node.created) ? node.created : null,
+      activityAt: activityAtOf(node)
+    }
+  })
   const untimed = entries.filter((e) => e.created === null)
   const timed = entries.filter((e) => e.created !== null)
     .sort((a, b) => (a.created - b.created) || (a.index - b.index))

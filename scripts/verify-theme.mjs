@@ -464,5 +464,28 @@ assert(
   '.theme-toggle 样式使用 --am-border / --am-bg-card / --am-text-secondary 变量'
 )
 
+// ---------- 15. App.vue 顶栏全屏按钮断言（2026-12-25 追加） ----------
+assert(/import\s*\{[^}]*FullScreen[^}]*\}/.test(appVue), 'App.vue 导入 FullScreen 图标')
+const fullscreenBtnIdx = appVue.indexOf('class="theme-toggle fullscreen-toggle"')
+assert(
+  fullscreenBtnIdx > loadedTagIdx && appVue.includes('@click="toggleFullscreen"'),
+  '全屏按钮位于顶栏右侧已加载标签之后并绑定 toggleFullscreen'
+)
+assert(
+  appVue.includes('requestFullscreen') && appVue.includes('exitFullscreen')
+    && appVue.includes("addEventListener('fullscreenchange'")
+    && appVue.includes("removeEventListener('fullscreenchange'"),
+  'toggleFullscreen 调 requestFullscreen / exitFullscreen 并监听 fullscreenchange 同步退出'
+)
+assert(
+  appVue.includes("':class=\"{ \\'is-fullscreen\\': isFullscreen }\"'") ||
+    appVue.includes(':class="{ \'is-fullscreen\': isFullscreen }"'),
+  '根节点按 isFullscreen 切换 .is-fullscreen 类'
+)
+assert(
+  /\.is-fullscreen \.app-sidebar,\s*\.is-fullscreen \.header-left,\s*\.is-fullscreen \.connection-bar\s*\{[\s\S]{0,80}display: none/.test(appVue),
+  '全屏模式隐藏左侧菜单栏、页头菜单名称与连接状态条'
+)
+
 console.log(failedCount ? `\n${failedCount} 项失败` : '\ntheme.js 行为断言全部通过')
 process.exit(failedCount ? 1 : 0)

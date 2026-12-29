@@ -2,9 +2,9 @@
 
 > 需求编号：REQ-2026-12-24-TIMELINE-DOC-LANE
 > 规格编号：SPEC-2026-12-24-TIMELINE-DOC-LANE
-> 版本：v1.0
+> 版本：v1.1（v1.1 于 2026-12-28 追加：文档预览弹窗放大到窗口 80%）
 > 日期：2026-12-24
-> covers：工作台嵌入式时间线模块（SessionGraphCanvas.vue）任务时间轴下方新增「输出文档泳道」：按任务对齐展示各任务产出的 Markdown 文档（数据复用 node.files，无新增后端接口、无落库）；新增纯函数 buildDocLane（src/utils/sessionGraph.js）与文档预览弹窗 TaskDocPreviewDialog.vue；文档多时折叠为「+N」，点击预览渲染全文；与状态筛选、agent 头像筛选、任务选中态联动
+> covers：工作台嵌入式时间线模块（SessionGraphCanvas.vue）任务时间轴下方新增「输出文档泳道」：按任务对齐展示各任务产出的 Markdown 文档（数据复用 node.files，无新增后端接口、无落库）；新增纯函数 buildDocLane（src/utils/sessionGraph.js）与文档预览弹窗 TaskDocPreviewDialog.vue；文档多时折叠为「+N」，点击预览渲染全文；与状态筛选、agent 头像筛选、任务选中态联动；v1.1 追加：TaskDocPreviewDialog 弹窗占窗口 80%（宽 80vw、高 80vh、距顶 10vh），主体区撑满并在内部滚动，预览正文字号 14px
 
 ## 背景与目标
 
@@ -104,6 +104,16 @@
   - 选中任务的文档组高亮（`is-active`）；状态筛选或 agent 头像筛选不匹配的任务文档组置灰（`is-dim`，复用现有 `isDimItem` 口径）。
 - 暗色模式：新增样式全部走现有 `html.dark` 变量覆盖（`--am-border-soft`、`--am-bg-soft`、`--am-text` 等），白天原值不变。
 - 无障碍：chip 与「+N」均为原生 `button`，带 `aria-label`；无 `v-html` 渲染未转义内容（预览内容沿用 `renderMarkdown` 既有口径）。
+
+## v1.1 追加：文档预览弹窗尺寸（2026-12-28）
+
+用户反馈：输出文档的查看界面太小，要求放大到窗口的 80%。
+
+- 弹窗尺寸：`el-dialog` 的 `width` 由 `760px` 改为 `80vw`，新增 `top="10vh"`；`.tdpd-dialog` 设 `height: 80vh; max-height: 80vh; display: flex; flex-direction: column; margin-bottom: 0`。整体占窗口宽高各 80%，水平垂直居中。
+- 主体撑满：`.tdpd-dialog .el-dialog__body` 设 `flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden`；`.tdpd-body` 由 `min-height: 260px` 改为 `flex: 1; min-height: 0; height: 100%; overflow: hidden`。
+- 内部滚动：`.tdpd-list` 与 `.tdpd-view` 的 `max-height: 62vh` 改为 `height: 100%; max-height: none`，各自内部滚动；`.tdpd-view` 正文字号 13px → 14px。
+- 列表、加载中、错误、空文档四态、复制路径、请求序号守卫、暗色覆盖等既有逻辑与文案不变。
+- 验证口径：CDP `timeline-verify/cdp-doc-dialog.mjs` 在 1400×1000 视口断言弹窗 1120×800（80vw×80vh）、距顶 100（10vh）、左侧 140 居中、主体区 727px 高、列表与预览区 100% 高可滚、预览字号 14px；截图 `v112-docdialog-light.png`、`v112-docdialog-dark.png`。
 
 ## 落库期望
 

@@ -3,6 +3,7 @@
   - 默认收起，点击按钮后才拉取该任务会话最近 20 条消息（client.message.list，只读），
     取最新一条助手正文作为验证回执，不展示原始对话
   - 回执解析（parseReceiptText）：统计 PASS / FAIL 项数、汇总计数与失败条目摘要；解析不到信号时退回原文摘录
+  - 回执正文默认用共享 renderMarkdown 渲染为 Markdown 展示（2026-12-24 用户要求），复制仍复制完整原文
   - 前端模式（mode='frontend'）额外列出本次改动的组件（*.vue）与校验脚本（verify-*.mjs），点击打开文件差异
   - 切换任务节点自动收起并清空旧数据，请求序号守卫丢弃晚到响应
 -->
@@ -75,7 +76,8 @@
           <ul v-if="parsed.failures.length" class="trp-failures">
             <li v-for="(line, idx) in parsed.failures" :key="idx">{{ line }}</li>
           </ul>
-          <pre class="trp-receipt">{{ receiptExcerpt }}</pre>
+          <!-- 验证回执默认按 Markdown 渲染（复用共享 renderMarkdown，与文档预览/会话消息同口径） -->
+          <div class="trp-receipt trp-md" v-html="receiptHtml"></div>
         </template>
       </div>
     </div>
@@ -87,6 +89,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getOpencodeClient } from '../../api/client.js'
 import { latestAssistantReceipt, parseReceiptText } from '../../utils/taskDetailPanels.js'
+import { renderMarkdown } from '../../utils/sessionMarkdown.js'
 import { copyText } from '../../utils/clipboard.js'
 
 const props = defineProps({
@@ -124,6 +127,9 @@ const receiptExcerpt = computed(() => {
   const text = receiptText.value
   return text.length > EXCERPT_LIMIT ? `${text.slice(0, EXCERPT_LIMIT)}…` : text
 })
+
+// 回执 Markdown 渲染：默认按 Markdown 展示（复用共享 renderMarkdown）
+const receiptHtml = computed(() => renderMarkdown(receiptExcerpt.value))
 
 // 路径末段文件名
 function shortName(file) {
@@ -366,13 +372,60 @@ watch(() => props.taskId, () => {
   background: #f8fafc;
   border: 1px solid #eef2f7;
   color: #334155;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.6;
   word-break: break-word;
   max-height: 240px;
   overflow: auto;
+}
+/* Markdown 回执排版（沿用 TaskDocPreviewDialog 的 .tdpd-md 口径） */
+.trp-md :deep(p) {
+  margin: 0 0 8px;
+}
+.trp-md :deep(h1),
+.trp-md :deep(h2),
+.trp-md :deep(h3),
+.trp-md :deep(h4) {
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+.trp-md :deep(code) {
+  background: #eef1f5;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11.5px;
+}
+.trp-md :deep(pre) {
+  background: #eef1f5;
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow: auto;
+}
+.trp-md :deep(pre code) {
+  background: transparent;
+  padding: 0;
+}
+.trp-md :deep(ul),
+.trp-md :deep(ol) {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+.trp-md :deep(table) {
+  border-collapse: collapse;
+}
+.trp-md :deep(th),
+.trp-md :deep(td) {
+  border: 1px solid #e2e8f0;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+.trp-md :deep(blockquote) {
+  margin: 0 0 8px;
+  padding: 4px 10px;
+  border-left: 3px solid #e2e8f0;
+  color: #64748b;
 }
 @media (prefers-reduced-motion: reduce) {
   .trp-toggle,
@@ -447,5 +500,23 @@ html.dark .trp-receipt {
   background: var(--am-bg-soft);
   border-color: var(--am-border-soft);
   color: var(--am-text);
+}
+html.dark .trp-md :deep(h1),
+html.dark .trp-md :deep(h2),
+html.dark .trp-md :deep(h3),
+html.dark .trp-md :deep(h4) {
+  color: var(--am-text);
+}
+html.dark .trp-md :deep(code),
+html.dark .trp-md :deep(pre) {
+  background: var(--am-bg-hover);
+}
+html.dark .trp-md :deep(th),
+html.dark .trp-md :deep(td) {
+  border-color: var(--am-border-soft);
+}
+html.dark .trp-md :deep(blockquote) {
+  border-left-color: var(--am-border-soft);
+  color: var(--am-text-muted);
 }
 </style>

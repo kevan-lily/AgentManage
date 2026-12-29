@@ -350,7 +350,8 @@ export interface WorkspaceProject {
 
 /**
  * 列出项目根（project 根 = ~/Desktop/WorkStation）下的一级项目目录，按修改时间倒序。
- * 只收非隐藏的常规目录（.git 工作副本目录名不以 . 开头即通过）；目录 stat 失败跳过。
+ * 只收非隐藏的常规目录，且目录下必须有 .git（目录或文件，2026-12-28 用户要求：
+ * 只有 git 仓库才算项目）；.git 工作副本目录名不以 . 开头即通过；目录 stat 失败跳过。
  */
 export async function listWorkspaceProjects(
   roots: readonly DocRootSpec[],
@@ -363,6 +364,8 @@ export async function listWorkspaceProjects(
     if (!entry.isDirectory()) continue
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue
     if (entry.isSymbolicLink()) continue
+    // 只认目录下存在 .git（普通仓库是目录，worktree 是文件）的目录为项目
+    if (!existsSync(nodePath.join(spec.root, entry.name, ".git"))) continue
     try {
       const mtime = statSync(nodePath.join(spec.root, entry.name)).mtimeMs
       out.push({ name: entry.name, path: entry.name, mtime })

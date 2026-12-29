@@ -357,12 +357,16 @@ describe("DEFAULT_DOC_ROOTS：默认根清单与生产白名单规则", () => {
     expect(r6.message).toContain("打开失败")
   })
 
-  it("listWorkspaceProjects：只收非隐藏常规目录、跳过符号链接、按修改时间倒序", async () => {
+  it("listWorkspaceProjects：只收目录下有 .git（目录或文件）的非隐藏常规目录，跳过符号链接，按修改时间倒序", async () => {
     const { roots, projectRoot } = makeFixtureRoots()
-    mkdirSync(nodePath.join(projectRoot, "beta-app"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, "beta-app", ".git"), { recursive: true })
     mkdirSync(nodePath.join(projectRoot, "alpha-app"), { recursive: true })
-    mkdirSync(nodePath.join(projectRoot, ".hidden-dir"), { recursive: true })
-    mkdirSync(nodePath.join(projectRoot, "node_modules"), { recursive: true })
+    // worktree 形态：.git 是文件也算
+    writeFileSync(nodePath.join(projectRoot, "alpha-app", ".git"), "gitdir: ../.git/worktrees/alpha\n")
+    // 没有 .git 的普通目录不算项目（2026-12-28 用户要求）
+    mkdirSync(nodePath.join(projectRoot, "no-git-app"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, ".hidden-dir", ".git"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, "node_modules", ".git"), { recursive: true })
     writeFileSync(nodePath.join(projectRoot, "plain-file.txt"), "x")
     // beta-app 改成最新（utimes 设过去时间戳，alpha 用默认当前时间更早于显式设的新时间）
     const now = Date.now()

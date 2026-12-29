@@ -1,5 +1,7 @@
 # 时间线输出文档泳道 Implementation Plan
 
+> 版本：v1.1（v1.1 于 2026-12-28 追加：文档预览弹窗放大到窗口 80%）
+>
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 在时间线模块任务时间轴下方新增「输出文档泳道」，按任务对齐展示各任务产出的 Markdown 文档，支持「+N」折叠与全文预览。
@@ -202,3 +204,13 @@ Run: 用浏览器（现有 CDP/agent-browser 工具或 curl 5173）确认 `/work
 ## 交付
 
 - 实现完成后由 CTO 汇总证据（各 verify 输出、构建结果），按任务单「自动交付：开」调度 git_admin 提交、按历史规则打 tag 并推送。
+
+
+---
+
+## v1.1 追加（2026-12-28）：文档预览弹窗放大到窗口 80%
+
+- [x] `src/components/session/TaskDocPreviewDialog.vue`：`el-dialog` 改 `width="80vw"` 并加 `top="10vh"`；`:global(.tdpd-dialog)` 设 `height: 80vh; max-height: 80vh; display: flex; flex-direction: column; margin-bottom: 0`；`:global(.tdpd-dialog .el-dialog__header)` `flex: none`、`:global(.tdpd-dialog .el-dialog__body)` `flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden`。
+- [x] `.tdpd-body` 改 `flex: 1; min-height: 0; height: 100%; overflow: hidden`；`.tdpd-list` / `.tdpd-view` 改 `height: 100%; max-height: none`；`.tdpd-view` 正文字号 14px。
+- [x] 验证：`node scripts/verify-session-graph-sfc.mjs` 280 PASS / 0 FAIL；全量 verify 28 个通过（2 个既有环境性失败不变）；`npm run build` 退出码 0；CDP `cdp-doc-dialog.mjs` 6 PASS / 0 FAIL（1400×1000 视口下弹窗 1120×800、距顶 100、左 140、主体 727 高、列表/预览 100% 高可滚、字号 14px）；截图 v112-docdialog-light/dark.png。
+- [x] 文档升级 v1.1 并同步复制到 `project_doc/AgentManangeUI/`。

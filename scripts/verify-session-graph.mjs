@@ -36,6 +36,7 @@ import {
   pickDefaultRoleTask,
   projectNameOfDirectory,
   buildTaskActiveRoleMap,
+  buildTaskLatestChildMap,
   taskSheetDescriptionOf,
   taskBriefOfRows,
   groupAgentsOfTask,
@@ -165,8 +166,55 @@ const ctoBusyGraph = buildSessionGraph({
   now: 10000
 })
 assert(ctoBusyGraph.root.ctoStatus === 'executing', '首席技术官根节点：自身执行中 → ctoStatus=executing（执行中）')
+// ===== 2026-12-25：首席技术官根节点展示状态按最新子会话状态显示（用户要求：与任务栏任务卡同口径） =====
+assert(
+  graph.root.latestChildStatus === 'running' && graph.root.displayStatus === 'running'
+    && graph.root.ctoStatus === 'dispatching' && graph.root.status === 'completed',
+  '首席技术官根节点展示状态取最新子会话状态（有运行中子会话 → running），ctoStatus 与自身 status 保留不变'
+)
+assert(
+  ctoDoneGraph.root.latestChildStatus === 'completed' && ctoDoneGraph.root.displayStatus === 'completed',
+  '首席技术官根节点：最新子会话已完成 → displayStatus=completed'
+)
+assert(
+  ctoBusyGraph.root.latestChildStatus === 'completed' && ctoBusyGraph.root.displayStatus === 'executing',
+  '首席技术官根节点：根自身执行中但最新子会话已完成 → 仍显示执行中（根会话运行中优先，不被已完成子会话覆盖）'
+)
+const ctoFailedGraph = buildSessionGraph({
+  root: { id: 'root', agent: 'lizhengkai_skill', outcome: 'failed', time: { created: 500, idle: 600 } },
+  children: [{ id: 'c1', agent: 'frontend_dev', outcome: 'succeeded', time: { created: 600, idle: 9000 } }],
+  activeMap: {},
+  now: 10000
+})
+assert(
+  ctoFailedGraph.root.latestChildStatus === 'completed' && ctoFailedGraph.root.displayStatus === 'failed',
+  '首席技术官根节点：根自身失败时保留失败状态，不被已完成子会话覆盖'
+)
+const ctoNoChildGraph = buildSessionGraph({
+  root: { id: 'root', agent: 'lizhengkai_skill', time: { created: 500 } },
+  activeMap: { root: { type: 'running' } },
+  now: 10000
+})
+assert(
+  ctoNoChildGraph.root.latestChildStatus === '' && ctoNoChildGraph.root.displayStatus === 'executing',
+  '首席技术官根节点：无子会话回退复合状态（自身运行中 → executing 执行中）'
+)
+const ctoLatestOrderGraph = buildSessionGraph({
+  root: { id: 'root', agent: 'lizhengkai_skill', outcome: 'succeeded', time: { created: 500, updated: 600 } },
+  children: [
+    { id: 'old', agent: 'backend_dev', outcome: 'failed', time: { created: 700, updated: 800 } },
+    { id: 'new', agent: 'frontend_dev', outcome: 'succeeded', time: { created: 700, updated: 1200 } },
+    { id: 'tie-b', agent: 'db_admin', outcome: 'failed', time: { created: 900, updated: 1000 } },
+    { id: 'tie-a', agent: 'db_admin', outcome: 'succeeded', time: { created: 900, updated: 1000 } }
+  ],
+  now: 2000
+})
+assert(
+  ctoLatestOrderGraph.root.latestChildStatus === 'completed' && ctoLatestOrderGraph.root.displayStatus === 'completed',
+  '首席技术官根节点最新子会话按 updated 倒序选取（同值按 id 升序）'
+)
 const nonCtoGraph = buildSessionGraph({ root: { id: 'r2', agent: 'frontend_dev', outcome: 'succeeded' }, children: [], now: 10000 })
-assert(nonCtoGraph.root.ctoStatus === undefined, '非首席技术官根节点不写 ctoStatus')
+assert(nonCtoGraph.root.ctoStatus === undefined && nonCtoGraph.root.displayStatus === undefined, '非首席技术官根节点不写 ctoStatus 与 displayStatus')
 assert(graph.children.map((n) => n.id).join(',') === 'c1,c4,c2,c3,c5', '子节点按 created 升序、同值按 id 升序、缺失排最后')
 assert(graph.children[0].created === null || typeof graph.children[0].created === 'number', 'created 数值或 null')
 assert(graph.children[3].status === 'running', 'activeMap 命中节点为 running')
@@ -257,6 +305,26 @@ assert(tlView.items[0].x === 36 + 204 + 24 && tlView.items[1].x === 36 + 204 + 2
   '未记录时间任务占最前槽位后，当天任务按派发时刻排序等距排列（起点 36px、跨组 24px、槽位 204px）')
 assert(tlView.items[4].x === 36 && tlView.items[4].timeLabel === '未记录时间' && tlView.items[4].seq === 0,
   '缺创建时间任务排在最左并标记未记录时间')
+// 2026-12-25：时间线节点状态优先取 displayStatus（首席技术官根节点按最新子会话状态显示）
+const tlDisplayView = buildTaskTimeline([
+  timelineNode({ id: 'root', roleKey: 'cto', status: 'completed', displayStatus: 'running', created: DAY_BASE }),
+  timelineNode({ id: 'child', status: 'failed', displayStatus: 'completed', created: DAY_BASE + MIN }),
+  timelineNode({ id: 'plain', status: 'waiting', created: DAY_BASE + 2 * MIN })
+], { now: DAY_BASE + 5 * MIN })
+assert(
+  tlDisplayView.items[0].status === 'running'
+    && tlDisplayView.items[1].status === 'completed'
+    && tlDisplayView.items[2].status === 'waiting',
+  '时间线节点状态优先取 displayStatus，无 displayStatus 回退 node.status'
+)
+const tlExecView = buildTaskTimeline([
+  timelineNode({ id: 'root', roleKey: 'cto', status: 'running', displayStatus: 'executing', created: DAY_BASE }),
+  timelineNode({ id: 'root2', roleKey: 'cto', status: 'completed', ctoStatus: 'dispatching', displayStatus: 'dispatching', created: DAY_BASE + MIN })
+], { now: DAY_BASE + 5 * MIN })
+assert(
+  tlExecView.items[0].status === 'running' && tlExecView.items[1].status === 'running',
+  '时间线节点 executing、dispatching 统一归入 running（复用运行中样式、动效与气泡）'
+)
 const tlBySeq = tlView.items.slice().sort((a, b) => a.seq - b.seq)
 assert(tlBySeq.map((it) => it.side).join(',') === 'down,up,down,up,down'
   && tlView.items.every((it) => it.lane === 1),
@@ -855,6 +923,56 @@ assert(
     10
   )[0].directory === '',
   '目录字段缺失不影响任务列表原有字段'
+)
+
+// ===== 2026-12-25：任务最新子会话映射（任务栏任务状态按最新子会话状态显示） =====
+const latestChildMap = buildTaskLatestChildMap(
+  [
+    { id: 'p1', agent: 'lizhengkai_skill', time: { created: 100, updated: 100 } },
+    { id: 'c-done', parentID: 'p1', agent: 'backend_dev', time: { created: 110, updated: 900 }, outcome: 'succeeded' },
+    { id: 'c-run', parentID: 'p1', agent: 'frontend_dev', time: { created: 120, updated: 200 } },
+    { id: 'p2', agent: 'lizhengkai_skill', time: { created: 100, updated: 100 } },
+    { id: 'c-old', parentID: 'p2', agent: 'db_admin', time: { created: 110, updated: 300 }, outcome: 'succeeded' },
+    { id: 'c-new', parentID: 'p2', agent: 'penetration_test', time: { created: 120, updated: 800 }, outcome: 'succeeded' },
+    { id: 'p3', agent: 'lizhengkai_skill', time: { created: 100, updated: 100 } },
+    { id: 'c-fail', parentID: 'p3', agent: 'git_admin', time: { created: 400, updated: 500 }, outcome: 'failed' },
+    { id: 'p4', agent: 'lizhengkai_skill', time: { created: 100, updated: 100 } },
+    { id: 'c-wait', parentID: 'p4', agent: 'backend_dev', time: { created: 400, updated: 500 } },
+    { id: 'self-parent', parentID: 'self-parent', agent: 'backend_dev', time: { created: 1, updated: 1 } },
+    { id: 'no-parent', agent: 'backend_dev', time: { created: 1, updated: 1 } },
+    null,
+    'bad'
+  ],
+  { 'c-run': { type: 'running' } },
+  1000
+)
+assert(
+  latestChildMap.p1 && latestChildMap.p1.sessionID === 'c-run' && latestChildMap.p1.status === 'running'
+    && latestChildMap.p1.roleKey === 'frontend' && latestChildMap.p1.durationMs === 880,
+  '最新子会话映射：运行中子会话优先，带状态与运行耗时'
+)
+assert(
+  latestChildMap.p2 && latestChildMap.p2.sessionID === 'c-new' && latestChildMap.p2.status === 'completed',
+  '最新子会话映射：无运行中时取最新更新子会话，状态为 completed'
+)
+assert(
+  latestChildMap.p3 && latestChildMap.p3.status === 'failed'
+    && latestChildMap.p4 && latestChildMap.p4.status === 'waiting',
+  '最新子会话映射：失败与等待中状态分辨正确'
+)
+assert(
+  !Object.prototype.hasOwnProperty.call(latestChildMap, 'self-parent')
+    && !Object.prototype.hasOwnProperty.call(latestChildMap, 'no-parent')
+    && JSON.stringify(buildTaskLatestChildMap(null, null)) === '{}'
+    && Object.getPrototypeOf(buildTaskLatestChildMap([], {})) === null,
+  '最新子会话映射：自引用/缺 parentID/非法入参不进入，null 原型且空入参安全'
+)
+assert(
+  buildTaskActiveRoleMap(
+    [{ id: 'c1', parentID: 'p', agent: 'unknown_agent', time: { created: 1, updated: 2 } }],
+    {}
+  ).p.sessionID === 'c1',
+  '活跃子会话岗位映射复用最新子会话选取口径（行为不变）'
 )
 
 // ===== 用例：任务说明提取（根会话首条用户消息里的任务描述）=====

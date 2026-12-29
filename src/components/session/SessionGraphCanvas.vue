@@ -65,21 +65,31 @@
             </div>
           </div>
         </div>
-        <!-- 根会话最新一条会话内容（2026-12-22 用户要求：首席技术官那一行实时更新最新会话） -->
-        <div v-if="rootLatest" class="sg-root-latest" :title="rootLatestTitle">
+        <!-- 根会话最新一条会话内容（2026-12-22 用户要求：首席技术官那一行实时更新最新会话；
+             2026-12-28 用户要求：内容超出两行自动折叠，点一下会话展开，再点一下会话框收起，点其它位置不做操作；
+             2026-12-28 用户要求：正文先按 Markdown 渲染再展示，复用共享 renderMarkdown，与文档预览/会话消息同口径） -->
+        <div
+          v-if="rootLatest"
+          class="sg-root-latest"
+          :class="{ 'is-expandable': rootLatestOverflow, 'is-expanded': rootLatestExpanded }"
+          :title="rootLatestExpanded ? '' : rootLatestTitle"
+          :role="rootLatestOverflow ? 'button' : undefined"
+          :tabindex="rootLatestOverflow ? 0 : undefined"
+          :aria-expanded="rootLatestOverflow ? (rootLatestExpanded ? 'true' : 'false') : undefined"
+          @click="toggleRootLatest"
+          @keydown.enter.prevent="toggleRootLatest"
+          @keydown.space.prevent="toggleRootLatest"
+        >
           <div class="sg-root-latest-meta">
             <span class="sg-root-latest-label">最新会话</span>
             <span class="sg-root-latest-role" :class="'is-' + rootLatest.role">{{ rootLatest.roleLabel }}</span>
             <span v-if="rootLatestTime" class="sg-root-latest-time">{{ rootLatestTime }}</span>
+            <span v-if="rootLatestOverflow" class="sg-root-latest-toggle">
+              {{ rootLatestExpanded ? '点击收起' : '点击展开全部' }}
+            </span>
           </div>
-          <p class="sg-root-latest-text">{{ rootLatest.text }}</p>
+          <div ref="rootLatestTextRef" class="sg-root-latest-text sg-root-latest-md" v-html="rootLatestHtml" />
         </div>
-      </div>
-
-      <!-- 无子会话空态提示 -->
-      <div v-if="children.length === 0" class="sg-empty-hint">
-        <div class="sg-empty-title">当前会话暂未派发子会话</div>
-        <div class="sg-empty-desc">首席技术官派发任务后，每个任务会按派发时刻显示在时间线上</div>
       </div>
 
       <template v-if="timelineNodes.length > 0">
@@ -127,12 +137,12 @@
 
               <template v-for="it in view.items" :key="'task-' + it.index">
                 <div class="sg-stem" :style="stemStyle(it)" aria-hidden="true" />
-                <div v-if="it.isTimeLeader" class="sg-dot-time" :style="{ left: it.x + 'px' }">{{ it.timeLabel }}</div>
+                <div v-if="it.isTimeLeader" class="sg-dot-time" :style="{ left: it.x + 'px', '--sg-seq': seqOf(it) }">{{ it.timeLabel }}</div>
                 <button
                   type="button"
                   class="sg-dot"
                   :class="['st-' + it.status, { 'is-active': it.index === activeIndex, 'is-dim': isDimItem(it) }]"
-                  :style="{ left: it.dotX + 'px', top: (axisY - 5) + 'px' }"
+                  :style="{ left: it.dotX + 'px', top: (axisY - 5) + 'px', '--sg-seq': seqOf(it) }"
                   :aria-label="nodeLabel(it)"
                   :title="nodeLabel(it)"
                   @click="selectTask(it.index)"
@@ -349,6 +359,7 @@ import TaskBackendPanel from './TaskBackendPanel.vue'
 import TaskArchitectDocPanel from './TaskArchitectDocPanel.vue'
 import TaskDocPreviewDialog from './TaskDocPreviewDialog.vue'
 import { taskPanelKeyOf } from '../../utils/taskDetailPanels.js'
+import { renderMarkdown } from '../../utils/sessionMarkdown.js'
 import {
   buildTaskTimeline,
   buildDocLane,
@@ -555,6 +566,48 @@ const rootLatestTitle = computed(() => {
   return msg ? `${msg.roleLabel}：${msg.text}` : ''
 })
 
+// 最新会话 Markdown 渲染（2026-12-28 用户要求）：先按 Markdown 渲染成 HTML 再展示，空文本返回空串
+const rootLatestHtml = computed(() => renderMarkdown(rootLatest.value?.text || ''))
+
+// ===== 最新会话折叠展开（2026-12-28 用户要求）=====
+// 超出两行自动折叠；点一下会话展开全部正文（卡片向下撑开推动时间线），再点一下会话框收起；点其它位置不做操作；Esc 可收起
+const rootLatestTextRef = ref(null)
+const rootLatestOverflow = ref(false)
+const rootLatestExpanded = ref(false)
+
+// 量测最新会话正文是否超出两行：折叠态比 scrollHeight 与 clientHeight；展开态用两行行高阈值判断（内容变短自动收起）
+function measureRootLatestOverflow() {
+  const el = rootLatestTextRef.value
+  if (!el) {
+    rootLatestOverflow.value = false
+    rootLatestExpanded.value = false
+    return
+  }
+  if (rootLatestExpanded.value) {
+    const lineHeight = parseFloat(window.getComputedStyle(el).lineHeight) || 20
+    rootLatestOverflow.value = el.scrollHeight > lineHeight * 2 + 1
+  } else {
+    rootLatestOverflow.value = el.scrollHeight > el.clientHeight + 1
+  }
+  if (!rootLatestOverflow.value) rootLatestExpanded.value = false
+}
+
+// 点击会话：内容超出两行时在展开与收起之间切换（点其它位置不做操作）
+function toggleRootLatest() {
+  if (!rootLatestOverflow.value) return
+  rootLatestExpanded.value = !rootLatestExpanded.value
+}
+
+// 收起最新会话（按 Esc 键触发）
+function collapseRootLatest() {
+  if (!rootLatestExpanded.value) return
+  rootLatestExpanded.value = false
+}
+
+function onRootLatestDocKeydown(e) {
+  if (e && e.key === 'Escape') collapseRootLatest()
+}
+
 // 运行中任务最新一条会话消息（时间线气泡）：按节点 id 从映射中取，非法或空正文返回 null
 // 首席技术官根会话不在 taskLatestMessages 映射里，回退 rootLatestMessage（同一「最新一条带正文消息」口径）
 function taskLatestOf(node) {
@@ -601,10 +654,11 @@ const hasTaskBubbles = computed(() =>
 function bubbleStyle(item) {
   const left = (item.x - CARD_OFFSET_X) + 'px'
   const top = cardTop(item)
+  const label = { '--sg-seq': seqOf(item) }
   if (item.side === 'up') {
-    return { left, top: (top - BUBBLE_GAP) + 'px', transform: 'translateY(-100%)' }
+    return { left, top: (top - BUBBLE_GAP) + 'px', transform: 'translateY(-100%)', ...label }
   }
-  return { left, top: (top + CARD_H + BUBBLE_GAP) + 'px' }
+  return { left, top: (top + CARD_H + BUBBLE_GAP) + 'px', ...label }
 }
 
 // 横向滚动容器：最右为最新时间节点，进入/切换会话时默认滚到最新节点
@@ -619,6 +673,7 @@ function measureScroller() {
 
 function onGraphWindowResize() {
   measureScroller()
+  measureRootLatestOverflow()
 }
 
 function scrollToLatest() {
@@ -720,12 +775,15 @@ onMounted(() => {
   nextTick(() => {
     scrollToLatest()
     measureScroller()
+    measureRootLatestOverflow()
   })
   window.addEventListener('resize', onGraphWindowResize, { passive: true })
+  document.addEventListener('keydown', onRootLatestDocKeydown)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onGraphWindowResize)
+  document.removeEventListener('keydown', onRootLatestDocKeydown)
 })
 
 watch(
@@ -733,7 +791,20 @@ watch(
   () => {
     selectedIndex.value = null
     activeAgent.value = ''
-    nextTick(scrollToLatest)
+    rootLatestExpanded.value = false
+    rootLatestOverflow.value = false
+    nextTick(() => {
+      scrollToLatest()
+      measureRootLatestOverflow()
+    })
+  }
+)
+
+// 最新会话内容更新 / 首次出现后重新量测是否超出两行（切换会话已由根节点 id 监听重置展开态）
+watch(
+  () => rootLatest.value?.text || '',
+  () => {
+    nextTick(measureRootLatestOverflow)
   }
 )
 
@@ -802,10 +873,17 @@ function cardTop(item) {
     : axisY.value + STEM_GAP + step
 }
 
+// 切换任务进入动画的从左到右序号（seq 按时间点 x 递增；节奏 1 秒 10 个节点 = 每节点间隔 100ms，封顶 20 避免节点多时延迟过长）
+function seqOf(item) {
+  const seq = Number(item && item.seq)
+  return String(Number.isFinite(seq) ? Math.min(Math.max(seq, 0), 20) : 0)
+}
+
 function cardStyle(item) {
   return {
     left: (item.x - CARD_OFFSET_X) + 'px',
-    top: cardTop(item) + 'px'
+    top: cardTop(item) + 'px',
+    '--sg-seq': seqOf(item)
   }
 }
 
@@ -814,10 +892,11 @@ function stemStyle(item) {
   const top = cardTop(item)
   const axis = axisY.value
   const left = (Number.isFinite(item.dotX) ? item.dotX : item.x) + 'px'
+  const base = { left, '--sg-seq': seqOf(item) }
   if (item.side === 'up') {
-    return { left, top: (top + CARD_H) + 'px', height: Math.max(0, axis - top - CARD_H) + 'px' }
+    return { ...base, top: (top + CARD_H) + 'px', height: Math.max(0, axis - top - CARD_H) + 'px' }
   }
-  return { left, top: axis + 'px', height: Math.max(0, top - axis) + 'px' }
+  return { ...base, top: axis + 'px', height: Math.max(0, top - axis) + 'px' }
 }
 
 // 子会话统计：缺字段兜底 0；进度分段条按四态数量分配宽度
@@ -1083,6 +1162,25 @@ function openSelectedFile(f) {
   border: 1px solid #f1e4c3;
   border-radius: 10px;
   background: #fffdf7;
+  /* 切换任务后最新会话随后冒出（2026-12-25 用户要求） */
+  transform-origin: left center;
+  animation: sg-enter-bubble 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.12s backwards;
+}
+/* 可展开态（超出两行）显示手型与悬停反馈；展开后仍可点击会话框收起 */
+.sg-root-latest.is-expandable {
+  cursor: pointer;
+}
+.sg-root-latest.is-expandable:hover {
+  border-color: #e6c878;
+}
+.sg-root-latest.is-expanded {
+  cursor: pointer;
+}
+.sg-root-latest-toggle {
+  margin-left: auto;
+  font-size: 11px;
+  color: #8a6508;
+  white-space: nowrap;
 }
 .sg-root-latest-meta {
   display: flex;
@@ -1112,17 +1210,100 @@ function openSelectedFile(f) {
   background: #fef3c7;
   color: #92400e;
 }
+/* 最新会话正文：Markdown 渲染后的块级 HTML；折叠态限制两行高度并裁切（-webkit-line-clamp 对块级子元素不可靠） */
 .sg-root-latest-text {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.6;
   color: #374151;
-  white-space: pre-wrap;
+  overflow-wrap: break-word;
   word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  max-height: calc(1.6em * 2);
   overflow: hidden;
+}
+/* 展开态：解除两行高度限制，展示全部会话内容（卡片随内容向下撑开，推动下方时间线） */
+.sg-root-latest.is-expanded .sg-root-latest-text {
+  max-height: none;
+  overflow: visible;
+}
+/* Markdown 正文排版（v-html 内容需 :deep 才能命中；与 SessionMessageFlow 的 .msg-markdown 同口径，字号更紧凑） */
+.sg-root-latest-md :deep(p) {
+  margin: 0 0 4px;
+}
+.sg-root-latest-md :deep(p:last-child) {
+  margin-bottom: 0;
+}
+.sg-root-latest-md :deep(h1),
+.sg-root-latest-md :deep(h2),
+.sg-root-latest-md :deep(h3),
+.sg-root-latest-md :deep(h4) {
+  margin: 6px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.sg-root-latest-md :deep(ul),
+.sg-root-latest-md :deep(ol) {
+  margin: 0 0 4px;
+  padding-left: 18px;
+}
+.sg-root-latest-md :deep(li) {
+  margin-bottom: 2px;
+}
+.sg-root-latest-md :deep(code) {
+  background: #eef1f5;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+}
+.sg-root-latest-md :deep(pre) {
+  background: #1f2430;
+  color: #e6e6e6;
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  margin: 0 0 4px;
+}
+.sg-root-latest-md :deep(pre code) {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: 11.5px;
+}
+.sg-root-latest-md :deep(blockquote) {
+  margin: 0 0 4px;
+  padding: 2px 8px;
+  border-left: 2px solid #cbd5e1;
+  color: #64748b;
+}
+.sg-root-latest-md :deep(table) {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0 0 4px;
+  font-size: 11.5px;
+}
+.sg-root-latest-md :deep(th),
+.sg-root-latest-md :deep(td) {
+  border: 1px solid #e2e8f0;
+  padding: 2px 6px;
+  text-align: left;
+}
+.sg-root-latest-md :deep(th) {
+  background: #f1f5f9;
+  font-weight: 600;
+}
+.sg-root-latest-md :deep(a) {
+  color: #2563eb;
+}
+.sg-root-latest-md :deep(img) {
+  max-width: 100%;
+  border-radius: 6px;
+}
+.sg-root-latest-md :deep(hr) {
+  border: none;
+  border-top: 1px solid #e5e7eb;
+  margin: 6px 0;
 }
 
 /* 任务时间线标题 */
@@ -1252,12 +1433,16 @@ function openSelectedFile(f) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
+  animation: sg-enter-fade 0.26s ease backwards;
+  animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms);
 }
 .sg-stem {
   position: absolute;
   width: 0;
   border-left: 1px dashed #cbd5e1;
   pointer-events: none;
+  animation: sg-enter-fade 0.26s ease backwards;
+  animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms);
 }
 .sg-dot {
   position: absolute;
@@ -1272,13 +1457,16 @@ function openSelectedFile(f) {
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08);
   cursor: pointer;
   transition: box-shadow 0.16s ease, opacity 0.16s ease;
+  animation: sg-enter-pop-center 0.3s ease backwards;
+  animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms);
 }
 .sg-dot.st-completed { background: #22c55e; }
 /* 运行中圆点：蓝色脉冲扩散环（2026-12-24 用户要求：执行中动效更强） */
 .sg-dot.st-running {
   background: #3b82f6;
   --sg-dot-ring: 0 0 0 1px rgba(15, 23, 42, 0.08);
-  animation: sg-dot-pulse 1.4s ease-out infinite;
+  animation: sg-enter-pop-center 0.3s ease backwards, sg-dot-pulse 1.4s ease-out infinite;
+  animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms), calc(120ms + var(--sg-seq, 0) * 100ms + 300ms);
 }
 .sg-dot.st-failed { background: #ef4444; }
 .sg-dot.st-waiting { background: #94a3b8; }
@@ -1310,6 +1498,9 @@ function openSelectedFile(f) {
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, opacity 0.16s ease;
+  /* 时间线任务节点从左到右渐进铺开（2026-12-25 用户要求） */
+  animation: sg-enter-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms);
 }
 .sg-task-node:hover,
 .sg-task-node:focus-visible {
@@ -1323,7 +1514,8 @@ function openSelectedFile(f) {
 .sg-task-node.st-running {
   border-color: #93c5fd;
   background: #f0f7ff;
-  animation: sg-task-glow 1.8s ease-in-out infinite;
+  animation: sg-enter-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards, sg-task-glow 1.8s ease-in-out infinite;
+  animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms), calc(120ms + var(--sg-seq, 0) * 100ms + 340ms);
 }
 .sg-task-node.st-running::before {
   content: '';
@@ -1412,6 +1604,15 @@ function openSelectedFile(f) {
   background: var(--am-bg-card);
   border: 1px solid #bfdbfe;
   transform: rotate(45deg);
+}
+/* 切换任务后会话气泡冒出（2026-12-25 用户要求）：上侧气泡基准 transform 含 translateY(-100%)，由上侧专用关键帧保持 */
+.sg-task-bubble.is-up {
+  animation: sg-enter-bubble-up 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(180ms + var(--sg-seq, 0) * 100ms);
+}
+.sg-task-bubble.is-down {
+  animation: sg-enter-bubble 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(180ms + var(--sg-seq, 0) * 100ms);
 }
 /* 上侧节点：气泡在节点上方，小尾巴朝下指向节点 */
 .sg-task-bubble.is-up::after {
@@ -1668,27 +1869,6 @@ function openSelectedFile(f) {
   background: #fef2f2;
   color: #b91c1c;
 }
-/* 无子会话空态 */
-.sg-empty-hint {
-  margin: 14px;
-  padding: 28px 20px;
-  border: 1px dashed #cbd5e1;
-  border-radius: 12px;
-  background: #f8fafc;
-  text-align: center;
-}
-.sg-empty-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #334155;
-}
-.sg-empty-desc {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: #64748b;
-}
-
 @keyframes sg-seg-stripes {
   from { background-position: 0 0; }
   to { background-position: 16px 0; }
@@ -1741,6 +1921,30 @@ function openSelectedFile(f) {
   }
 }
 
+/* 切换任务进入动画（2026-12-25 用户要求）：最新会话/气泡冒出 + 时间线节点从左到右渐进铺开 */
+@keyframes sg-enter-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sg-enter-pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.92); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes sg-enter-pop-center {
+  from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.5); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes sg-enter-bubble {
+  0% { opacity: 0; transform: translateY(6px) scale(0.78); }
+  65% { opacity: 1; transform: translateY(-1px) scale(1.03); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes sg-enter-bubble-up {
+  0% { opacity: 0; transform: translateY(-100%) translateY(6px) scale(0.78); }
+  65% { opacity: 1; transform: translateY(-100%) translateY(-1px) scale(1.03); }
+  100% { opacity: 1; transform: translateY(-100%) translateY(0) scale(1); }
+}
+
 @media (max-width: 560px) {
   .sg-timeline-sub {
     display: none;
@@ -1769,6 +1973,15 @@ function openSelectedFile(f) {
   .sg-task-node.st-running,
   .sg-task-node.st-running::before,
   .sg-task-node.st-running .sg-task-status {
+    animation: none !important;
+  }
+  /* 切换任务进入动画：减少动效偏好下关闭（直接呈现最终态） */
+  .sg-root-latest,
+  .sg-dot-time,
+  .sg-stem,
+  .sg-dot,
+  .sg-task-node,
+  .sg-task-bubble {
     animation: none !important;
   }
   .sg-dot,
@@ -1894,6 +2107,12 @@ html.dark .sg-root-latest-meta {
 html.dark .sg-root-latest-label {
   color: #fcd34d;
 }
+html.dark .sg-root-latest-toggle {
+  color: #fcd34d;
+}
+html.dark .sg-root-latest.is-expandable:hover {
+  border-color: rgba(252, 211, 77, 0.55);
+}
 html.dark .sg-root-latest-role {
   background: var(--am-bg-hover);
   color: var(--am-text-secondary);
@@ -1908,6 +2127,32 @@ html.dark .sg-root-latest-role.is-user {
 }
 html.dark .sg-root-latest-text {
   color: var(--am-text);
+}
+html.dark .sg-root-latest-md :deep(h1),
+html.dark .sg-root-latest-md :deep(h2),
+html.dark .sg-root-latest-md :deep(h3),
+html.dark .sg-root-latest-md :deep(h4) {
+  color: var(--am-text);
+}
+html.dark .sg-root-latest-md :deep(code) {
+  background: var(--am-bg-hover);
+}
+html.dark .sg-root-latest-md :deep(blockquote) {
+  border-left-color: var(--am-border-soft);
+  color: var(--am-text-muted);
+}
+html.dark .sg-root-latest-md :deep(th),
+html.dark .sg-root-latest-md :deep(td) {
+  border-color: var(--am-border-soft);
+}
+html.dark .sg-root-latest-md :deep(th) {
+  background: var(--am-bg-hover);
+}
+html.dark .sg-root-latest-md :deep(a) {
+  color: #93c5fd;
+}
+html.dark .sg-root-latest-md :deep(hr) {
+  border-top-color: var(--am-border-soft);
 }
 html.dark .sg-timeline-hd {
   color: var(--am-text-muted);
@@ -2054,17 +2299,6 @@ html.dark .sg-recent-time {
 html.dark .sg-recent-text {
   color: var(--am-text);
 }
-html.dark .sg-empty-hint {
-  border-color: var(--am-border-soft);
-  background: var(--am-bg-soft);
-}
-html.dark .sg-empty-title {
-  color: var(--am-text);
-}
-html.dark .sg-empty-desc {
-  color: var(--am-text-muted);
-}
-
 /* 窄屏下最近会话面板分隔线同步换变量 */
 @media (max-width: 560px) {
   html.dark .sg-detail-recent {

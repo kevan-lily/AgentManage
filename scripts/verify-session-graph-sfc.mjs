@@ -231,12 +231,14 @@ assert(
   '节点状态非法兜底 waiting 且徽章带展示状态 class'
 )
 assert(
-  /const displayStatus = computed\(\(\) => \{[\s\S]{0,160}props\.isRoot[\s\S]{0,120}GRAPH_STATUS\[c\]/.test(node.src)
+  /if \(!props\.isRoot\) return status\.value/.test(node.src)
+    && /const d = props\.node\?\.displayStatus/.test(node.src)
+    && /const c = props\.node\?\.ctoStatus/.test(node.src)
     && /const isWorkingLike = computed\(\(\) => displayStatus\.value === 'running' \|\| displayStatus\.value === 'executing'\)/.test(node.src)
     && /if \(displayStatus\.value === 'dispatching'\) return '↻'/.test(node.src)
     && /\.sg-status\.st-dispatching \{ color: #d97706; \}/.test(node.src)
     && /\.sg-node\.status-executing/.test(node.src),
-  '首席技术官根节点用复合状态展示（执行中 / 下发任务执行中 / 已完成），执行中沿用运行态动效与配色'
+  '首席技术官根节点展示状态优先取 displayStatus（最新子会话状态），无则回退复合状态 ctoStatus；执行中沿用运行态动效与配色'
 )
 assert(
   /prefers-reduced-motion: reduce/.test(node.src) && /animation: none !important/.test(node.src),
@@ -290,17 +292,57 @@ assert(
     && /v-if="rootLatest"/.test(canvas.tpl)
     && /\{\{ rootLatest\.roleLabel \}\}/.test(canvas.tpl)
     && /\{\{ rootLatestTime \}\}/.test(canvas.tpl)
-    && /\{\{ rootLatest\.text \}\}/.test(canvas.tpl)
-    && /:title="rootLatestTitle"/.test(canvas.tpl)
+    && /class="sg-root-latest-text sg-root-latest-md" v-html="rootLatestHtml"/.test(canvas.tpl)
+    && /:title="rootLatestExpanded \? '' : rootLatestTitle"/.test(canvas.tpl)
     && /\.sg-root-latest\s*\{[\s\S]{0,160}flex: 1 1 100%/.test(canvas.src)
-    && /-webkit-line-clamp: 2/.test(canvas.src)
+    && /\.sg-root-latest-text\s*\{[\s\S]{0,200}max-height: calc\(1\.6em \* 2\)/.test(canvas.src)
     && /\.sg-root-latest-role\.is-assistant\s*\{/.test(canvas.src),
-  '根会话行渲染最新会话区块（角色/时间/正文两行截断），随 rootLatestMessage 更新'
+  '根会话行渲染最新会话区块（角色/时间/Markdown 正文两行截断），随 rootLatestMessage 更新'
+)
+// ===== 2026-12-28 用户要求：最新会话正文先按 Markdown 渲染再展示 =====
+assert(
+  /import \{ renderMarkdown \} from '\.\.\/\.\.\/utils\/sessionMarkdown\.js'/.test(canvas.src)
+    && /const rootLatestHtml = computed\(\(\) => renderMarkdown\(rootLatest\.value\?\.text \|\| ''\)\)/.test(canvas.src)
+    && !/\.sg-root-latest-text\s*\{[^}]*white-space: pre-wrap/.test(canvas.src),
+  '最新会话正文复用共享 renderMarkdown 渲染成 HTML 展示（与文档预览/会话消息同口径）'
 )
 assert(
-  /children\.length === 0/.test(canvas.tpl) && /当前会话暂未派发子会话/.test(canvas.tpl)
-    && /每个任务会按派发时刻显示在时间线上/.test(canvas.tpl),
-  '无子会话显示空态提示（按派发时刻显示在时间线上）'
+  /\.sg-root-latest-md :deep\(p\)\s*\{/.test(canvas.src)
+    && /\.sg-root-latest-md :deep\(pre\)\s*\{/.test(canvas.src)
+    && /\.sg-root-latest-md :deep\(table\)\s*\{/.test(canvas.src)
+    && /\.sg-root-latest-md :deep\(blockquote\)\s*\{/.test(canvas.src)
+    && /html\.dark \.sg-root-latest-md :deep\(code\)\s*\{/.test(canvas.src),
+  '最新会话 Markdown 排版样式（段落/代码块/表格/引用与暗色覆盖，v-html 用 :deep 命中）'
+)
+// ===== 2026-12-28：最新会话内容超出两行自动折叠，点一下会话展开，再点一下会话框收起（点其它位置不做操作） =====
+assert(
+  /ref="rootLatestTextRef"/.test(canvas.tpl)
+    && /:class="\{ 'is-expandable': rootLatestOverflow, 'is-expanded': rootLatestExpanded \}"/.test(canvas.tpl)
+    && /@click="toggleRootLatest"/.test(canvas.tpl)
+    && /@keydown\.enter\.prevent="toggleRootLatest"/.test(canvas.tpl)
+    && /@keydown\.space\.prevent="toggleRootLatest"/.test(canvas.tpl)
+    && /rootLatestExpanded \? '点击收起' : '点击展开全部'/.test(canvas.tpl)
+    && /\.sg-root-latest\.is-expanded \.sg-root-latest-text\s*\{[\s\S]{0,140}max-height: none/.test(canvas.src)
+    && /\.sg-root-latest\.is-expandable\s*\{[\s\S]{0,80}cursor: pointer/.test(canvas.src)
+    && /\.sg-root-latest\.is-expanded\s*\{[\s\S]{0,60}cursor: pointer/.test(canvas.src),
+  '最新会话模板绑定 overflow/expanded 类、点击与键盘切换展开收起、提示文案与展开态解除两行高度限制样式，展开态保持手型光标'
+)
+assert(
+  /const rootLatestOverflow = ref\(false\)/.test(canvas.src)
+    && /const rootLatestExpanded = ref\(false\)/.test(canvas.src)
+    && /function measureRootLatestOverflow\(\)[\s\S]{0,420}el\.scrollHeight > el\.clientHeight \+ 1/.test(canvas.src)
+    && /function toggleRootLatest\(\)[\s\S]{0,160}rootLatestExpanded\.value = !rootLatestExpanded\.value/.test(canvas.src)
+    && /function collapseRootLatest\(\)[\s\S]{0,120}rootLatestExpanded\.value = false/.test(canvas.src)
+    && /document\.addEventListener\('keydown', onRootLatestDocKeydown\)/.test(canvas.src)
+    && /document\.removeEventListener\('keydown', onRootLatestDocKeydown\)/.test(canvas.src)
+    && !/onRootLatestDocClick/.test(canvas.src)
+    && !/addEventListener\('click'/.test(canvas.src),
+  '最新会话折叠展开逻辑：量测两行溢出、点击会话框切换展开收起、不注册全局点击折叠（点其它位置不做操作）、Esc 收起，键盘监听成对清理'
+)
+assert(
+  !/sg-empty-hint/.test(canvas.src) && !/当前会话暂未派发子会话/.test(canvas.src)
+    && !/每个任务会按派发时刻显示在时间线上/.test(canvas.src),
+  '无子会话不显示空态提示（2026-12-25 用户要求去掉空态提示块）'
 )
 assert(
   /任务时间线/.test(canvas.tpl) && /\{\{ view\.items\.length \}\} 个任务/.test(canvas.tpl)
@@ -589,8 +631,8 @@ assert(
   '时间线说明为右侧最新与动态排列口径，容器支持横向滚动'
 )
 assert(
-  /v-html/.test(canvas.tpl) === false,
-  '画布不新增 v-html（文本全部插值渲染）'
+  (canvas.tpl.match(/v-html/g) || []).length === 1 && /v-html="rootLatestHtml"/.test(canvas.tpl),
+  '画布仅最新会话正文用 v-html 渲染 Markdown（其余文本仍插值渲染）'
 )
 
 // ===== FileDiffDialog：差异弹窗契约 =====
@@ -737,10 +779,11 @@ assert(
 assert(
   /message\.list\(\{ sessionID: sid, limit: ROOT_MSG_LIMIT, order: 'desc' \}\)/.test(page.src)
     && /const ROOT_MSG_LIMIT = '8'/.test(page.src)
+    && /const ROOT_MSG_MAX_CHARS = 0/.test(page.src)
     && /lastMessageOf\(msgRows, ROOT_MSG_MAX_CHARS\)/.test(page.src)
     && /:root-latest-message="rootLatestMessage"/.test(page.tpl)
     && /const rootLatestMessage = ref\(null\)/.test(page.src),
-  '页面每轮轮询拉取根会话（首席技术官）最新一条会话并用 lastMessageOf 解析传给画布'
+  '页面每轮轮询拉取根会话（首席技术官）最新一条会话并用 lastMessageOf 解析传给画布；ROOT_MSG_MAX_CHARS=0 不按字数截断（点击展开可见全部会话内容）'
 )
 assert(
   /rootLatestMessage\.value = null/.test(page.src)
@@ -1012,10 +1055,26 @@ assert(
   '箭头步进取实测卡片宽，ResizeObserver 同步箭头显隐，减少动效时关闭平滑滚动'
 )
 assert(
-  /function resetState\(\)[\s\S]{0,1600}taskExpanded\.value = false/.test(page.src)
+  /function resetState\(\)[\s\S]{0,1600}chatNode\.value = null[\s\S]{0,240}\}/.test(page.src)
+    && !/function resetState\(\)[\s\S]{0,1600}taskExpanded\.value = false/.test(page.src)
     && /\.sg-task-toggle\s*\{/.test(page.src)
     && /scrollActiveCardIntoView\(\)/.test(page.src),
-  '切换会话时重置展开状态，展开按钮样式与选中卡片滚入视口已补齐'
+  '切换会话不重置任务轨道展开态与箭头（保持轨道稳定不闪动），展开按钮样式与选中卡片滚入视口已补齐'
+)
+assert(
+  /<div v-if="trackReady && !emptyAfterBatch" class="sg-task-filter" :class="\{ 'is-revealing': trackRevealing \}">/.test(page.tpl)
+    && /const trackReady = ref\(false\)/.test(page.src)
+    && /hasLoaded\.value = true[\s\S]{0,60}trackReady\.value = true/.test(page.src)
+    && !/function resetState\(\)[\s\S]{0,1600}trackReady\.value = false/.test(page.src),
+  '切换任务加载中任务卡片轨道保持渲染（trackReady 首次就绪后不复位，不随 hasLoaded 卸载）'
+)
+assert(
+  /const trackRevealing = ref\(false\)/.test(page.src)
+    && /function replayTrackReveal\(\)[\s\S]{0,320}nextTick\(\(\) => \{[\s\S]{0,120}trackRevealing\.value = true/.test(page.src)
+    && /if \(trackReady\.value\) replayTrackReveal\(\)/.test(page.src)
+    && /\.sg-task-filter\.is-revealing \.sg-task-card\s*\{[\s\S]{0,120}animation: sg-track-card-in/.test(page.src)
+    && /@keyframes sg-track-card-in/.test(page.src),
+  '切换任务时任务栏卡片从虚到实淡入（重放动画不重建 DOM，首次进入不播）'
 )
 assert(
   /'is-active': t\.id === selectedTaskId/.test(page.tpl)
@@ -1032,15 +1091,65 @@ assert(
     && /toSessionList\(sessionsRes\)/.test(page.src),
   '全局会话列表按 limit 500 拉取并归一（与首页员工事项同口径），供任务筛选取数'
 )
+// ===== 2026-12-25：任务栏（任务卡片轨道）独立 5 秒定时刷新，切换任务不联动刷新 =====
+const loadGraphBody = (() => {
+  const start = page.src.indexOf('async function loadGraph')
+  const end = page.src.indexOf('function onManualRefresh', start)
+  return start >= 0 && end > start ? page.src.slice(start, end) : ''
+})()
 assert(
-  /const roleTasks = computed\(\(\) => listAllRoleTasks\([\s\S]{0,140}allSessions\.value[\s\S]{0,60}activeMap\.value[\s\S]{0,60}CTO_AGENT_ID[\s\S]{0,60}nowTs\.value\s*\)\)/.test(page.src),
-  'roleTasks 由 listAllRoleTasks(allSessions + activeMap + CTO_AGENT_ID + nowTs) 计算（不限今日）'
+  loadGraphBody.length > 0 && !/session\.list\(\{ limit: SESSION_LIMIT \}\)/.test(loadGraphBody)
+    && !/allSessions\.value\s*=/.test(loadGraphBody) && !/sessionsPromise/.test(page.src),
+  'loadGraph 不再拉取全局会话列表、不覆盖 allSessions（切换任务/关系图轮询不刷新任务栏）'
 )
 assert(
-  /const running = t\.status === 'running'/.test(page.src) && /activityAt: t\.activityAt/.test(page.src)
-    && /statusLabel\} · \$\{formatTaskTime\(t\.activityAt\)\}/.test(page.src)
-    && /statusKey: GRAPH_STATUS\[t\.status\] \? t\.status : 'waiting'/.test(page.src),
-  '任务卡片区分四态（运行中耗时，其余显示状态与最后运行时间）'
+  /let taskPollTimer = null/.test(page.src)
+    && /function loadTaskList\(\)[\s\S]{0,900}client\.session\.list\(\{ limit: SESSION_LIMIT \}\)[\s\S]{0,260}allSessions\.value = sessions[\s\S]{0,120}taskActiveMap\.value =[\s\S]{0,120}taskNowTs\.value = Date\.now\(\)/.test(page.src)
+    && /catch \(e\)[\s\S]{0,160}console\.warn\('\[SessionGraphPage\] 任务栏静默刷新失败/.test(page.src),
+  'loadTaskList 静默拉取会话列表与运行中映射更新任务栏（失败仅 console.warn 保留上一轮）'
+)
+assert(
+  /function startTaskPolling\(\)[\s\S]{0,180}loadTaskList\(\)[\s\S]{0,140}taskPollTimer = setInterval\([\s\S]{0,120}if \(document\.hidden\) return[\s\S]{0,60}loadTaskList\(\)[\s\S]{0,60}POLL_MS\)/.test(page.src)
+    && /function stopTaskPolling\(\)[\s\S]{0,160}clearInterval\(taskPollTimer\)/.test(page.src)
+    && /onMounted\(\(\) => \{[\s\S]{0,260}startTaskPolling\(\)/.test(page.src)
+    && /onBeforeUnmount\(\(\) => \{[\s\S]{0,160}stopTaskPolling\(\)/.test(page.src),
+  '任务栏单独 5 秒定时刷新（挂载启动、卸载清理、页面隐藏跳过）'
+)
+assert(
+  /const roleTasks = computed\(\(\) => listAllRoleTasks\([\s\S]{0,140}allSessions\.value[\s\S]{0,60}taskActiveMap\.value[\s\S]{0,60}CTO_AGENT_ID[\s\S]{0,60}taskNowTs\.value\s*\)\)/.test(page.src),
+  'roleTasks 由 listAllRoleTasks(allSessions + taskActiveMap + CTO_AGENT_ID + taskNowTs) 计算（不限今日）'
+)
+assert(
+  /const rootDone = t\.status === 'completed'/.test(page.src)
+    && /const effStatus = rootDone \? \(childStatus \|\| t\.status\) : t\.status/.test(page.src)
+    && /const running = effStatus === 'running' \|\| effStatus === 'executing'/.test(page.src)
+    && /activityAt: t\.activityAt/.test(page.src)
+    && /label\} · \$\{formatTaskTime\(t\.activityAt\)\}/.test(page.src)
+    && /statusKey: statusKeyOfRoot\(effStatus\)/.test(page.src),
+  '任务卡片区分四态（运行中耗时，其余显示状态与最后运行时间；executing 归入 running 样式 key）'
+)
+// ===== 2026-12-25：任务栏任务状态按该任务最新子会话状态显示（用户要求） =====
+// ===== 2026-12-28 修正：根任务自身运行/失败时不被最新子会话状态覆盖，仅自身已完成时按最新子会话状态显示 =====
+assert(
+  /buildTaskLatestChildMap[^}]*\} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(page.src)
+    && /const taskLatestChildMap = computed\(\(\) => buildTaskLatestChildMap\(allSessions\.value, taskActiveMap\.value, taskNowTs\.value\)\)/.test(page.src),
+  '页面新增最新子会话映射（taskLatestChildMap 按任务栏独立刷新数据与当前时间计算）'
+)
+assert(
+  /const child = childMap\[t\.id\] \|\| null/.test(page.src)
+    && /const childStatus = child && GRAPH_STATUS\[child\.status\] \? child\.status : ''/.test(page.src)
+    && /const effStatus = rootDone \? \(childStatus \|\| t\.status\) : t\.status/.test(page.src)
+    && /hasLatestChild: !!childStatus/.test(page.src)
+    && /statusLabel: running \? '执行中' : label/.test(page.src)
+    && /const durationMs = !rootDone && running \? t\.durationMs : \(childStatus && running \? child\.durationMs : t\.durationMs\)/.test(page.src),
+  '任务卡状态仅在任务自身已完成时取最新子会话状态（任务自身运行/失败时优先自身状态；运行中耗时按来源选取）'
+)
+assert(
+  /if \(hit && !hit\.hasLatestChild\)/.test(page.src)
+    && /const rootChild = childMap\[rootId\] \|\| null/.test(page.src)
+    && /const useChild = root\.status === 'completed' && !!rootChildStatus/.test(page.src)
+    && /statusKey: useChild \? rootChildStatus : statusKeyOfRoot\(rootStatus\)/.test(page.src),
+  '根任务复合状态仅在无最新子会话时兜底；当前查看任务不在列表时也仅在根任务已完成时按最新子会话状态显示'
 )
 assert(
   /function formatTaskTime\(ts\)/.test(page.src)
@@ -1066,7 +1175,7 @@ assert(
 )
 assert(
   /import \{[^}]*buildTaskActiveRoleMap[^}]*projectNameOfDirectory[^}]*\} from '\.\.\/\.\.\/utils\/sessionGraph\.js'/.test(page.src)
-    && /const activeRoleByTask = computed\(\(\) => buildTaskActiveRoleMap\(allSessions\.value, activeMap\.value\)\)/.test(page.src)
+    && /const activeRoleByTask = computed\(\(\) => buildTaskActiveRoleMap\(allSessions\.value, taskActiveMap\.value\)\)/.test(page.src)
     && /projectName: projectNameOfDirectory\(directory\)/.test(page.src)
     && /function taskRoleKeyOf\(task\)/.test(page.src),
   '任务卡片接入活跃子会话岗位映射（无子会话回退任务自身岗位）与项目名口径'
@@ -1276,6 +1385,12 @@ assert(
   'TaskReceiptPanel 前端模式列出改动组件与校验脚本（点击看差异），测试/前端均展示 PASS/FAIL 计数与失败条目'
 )
 assert(
+  /import \{ renderMarkdown \} from '\.\.\/\.\.\/utils\/sessionMarkdown\.js'/.test(trp.script)
+    && /const receiptHtml = computed\(\(\) => renderMarkdown\(receiptExcerpt\.value\)\)/.test(trp.script)
+    && /class="trp-receipt trp-md"[^>]*v-html="receiptHtml"/.test(trp.tpl),
+  'TaskReceiptPanel 验证回执默认用 renderMarkdown 渲染为 Markdown 正文（v-html 输出 receiptHtml）'
+)
+assert(
   /classifyFilePath/.test(tbp.script) && /extractRouteCandidates/.test(tbp.script)
     && /const expanded = ref\(false\)/.test(tbp.script) && /@click="expanded = !expanded"/.test(tbp.tpl)
     && /v-if="expanded" class="tbp-panel"/.test(tbp.tpl)
@@ -1360,9 +1475,9 @@ assert(
 // ===== 2026-12-24 v1.2：首席技术官根会话节点划入时间线（用户确认按创建时间排、计入统计、复用详情卡） =====
 assert(
   /<template v-if="timelineNodes\.length > 0">/.test(canvas.tpl)
-    && /<div v-if="children\.length === 0" class="sg-empty-hint">/.test(canvas.tpl)
+    && !/sg-empty-hint/.test(canvas.tpl)
     && /v-for="it in view\.items"/.test(canvas.tpl),
-  '时间线渲染条件改为 timelineNodes 非空（仅根会话时也显示 CTO 节点），未派发子会话时保留空态提示'
+  '时间线渲染条件改为 timelineNodes 非空（仅根会话时也显示 CTO 节点），无子会话不再显示空态提示'
 )
 assert(
   /let msg = map\[id\][\s\S]{0,160}rootNode\.value && id === rootNode\.value\.id\) msg = props\.rootLatestMessage/.test(canvas.src),
@@ -1387,17 +1502,39 @@ assert(
   '切换根会话清空 agent 筛选；轮询后该 agent 无任务时自动取消筛选'
 )
 assert(
-  /\.sg-task-node\.st-running\s*\{[\s\S]{0,200}animation: sg-task-glow/.test(canvas.src)
+  /\.sg-task-node\.st-running\s*\{[\s\S]{0,240}animation: sg-enter-pop[^;]*,\s*sg-task-glow/.test(canvas.src)
     && /\.sg-task-node\.st-running::before\s*\{[\s\S]{0,320}animation: sg-task-ring/.test(canvas.src)
     && /\.sg-task-node\.st-running \.sg-task-status\s*\{[\s\S]{0,120}animation: sg-status-pulse/.test(canvas.src)
-    && /\.sg-dot\.st-running\s*\{[\s\S]{0,200}animation: sg-dot-pulse/.test(canvas.src)
+    && /\.sg-dot\.st-running\s*\{[\s\S]{0,240}animation: sg-enter-pop-center[^;]*,\s*sg-dot-pulse/.test(canvas.src)
     && /@keyframes sg-task-glow/.test(canvas.src) && /@keyframes sg-task-ring/.test(canvas.src)
     && /@keyframes sg-status-pulse/.test(canvas.src) && /@keyframes sg-dot-pulse/.test(canvas.src),
-  '运行中节点/状态点/时间轴圆点具备外发光、波纹、脉冲动效（2026-12-24 用户要求：动态效果更强）'
+  '运行中节点/状态点/时间轴圆点具备外发光、波纹、脉冲动效（2026-12-25 起与切换进入动画组合）'
 )
 assert(
-  /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,420}\.sg-task-node\.st-running::before[\s\S]{0,200}animation: none !important/.test(canvas.src),
-  '减少动效偏好下关闭运行中节点与圆点动画'
+  /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,420}\.sg-task-node\.st-running::before[\s\S]{0,200}animation: none !important/.test(canvas.src)
+    && /\.sg-root-latest,\s*\.sg-dot-time,\s*\.sg-stem,\s*\.sg-dot,\s*\.sg-task-node,\s*\.sg-task-bubble\s*\{[\s\S]{0,80}animation: none !important/.test(canvas.src),
+  '减少动效偏好下关闭运行中节点与圆点动画，以及切换任务进入动画'
+)
+// ===== 2026-12-25：切换任务时间线进入动画（用户要求） =====
+assert(
+  /@keyframes sg-enter-fade/.test(canvas.src) && /@keyframes sg-enter-pop/.test(canvas.src)
+    && /@keyframes sg-enter-pop-center/.test(canvas.src)
+    && /@keyframes sg-enter-bubble\b/.test(canvas.src) && /@keyframes sg-enter-bubble-up/.test(canvas.src),
+  '画布新增切换任务进入关键帧（淡入 / 节点弹入 / 圆点居中弹入 / 上下方向气泡冒出）'
+)
+assert(
+  /function seqOf\(item\)[\s\S]{0,200}Math\.min\(Math\.max\(seq, 0\), 20\)/.test(canvas.src)
+    && /'--sg-seq': seqOf\(item\)/.test(canvas.src)
+    && /'--sg-seq': seqOf\(it\)/.test(canvas.tpl)
+    && /animation-delay: calc\(120ms \+ var\(--sg-seq, 0\) \* 100ms\)/.test(canvas.src)
+    && /calc\(180ms \+ var\(--sg-seq, 0\) \* 100ms\)/.test(canvas.src),
+  '节点/圆点/时间标签按 seq 从左到右依次延迟铺开（每秒 10 个节点，间隔 100ms，封顶 20），气泡稍后冒出'
+)
+assert(
+  /\.sg-root-latest\s*\{[\s\S]{0,320}animation: sg-enter-bubble[^;]*0\.12s backwards/.test(canvas.src)
+    && /\.sg-task-bubble\.is-up\s*\{[\s\S]{0,200}animation: sg-enter-bubble-up/.test(canvas.src)
+    && /\.sg-task-bubble\.is-down\s*\{[\s\S]{0,200}animation: sg-enter-bubble\b/.test(canvas.src),
+  '切换后最新会话与运行中气泡以冒泡动画展示（上侧气泡保持 translateY(-100%) 基准）'
 )
 
 // ===== 2026-12-24 v1.5：点击 agent 头像按该 agent 节点跨度自动缩放时间线全局比例 =====
@@ -1495,7 +1632,7 @@ assert(
   '删除结果处理：全部成功 toast 并退出批量模式；部分失败保留批量模式、勾选收敛为仍在列表的失败项并提示数量；全失败给原因'
 )
 assert(
-  /if \(currentId && removedIds\.includes\(currentId\)\)[\s\S]{0,300}listAllRoleTasks\(allSessions\.value, activeMap\.value, CTO_AGENT_ID, Date\.now\(\)\)[\s\S]{0,200}replaceSessionQuery\(remaining\[0\]\.id\)[\s\S]{0,220}emptyAfterBatch\.value = true[\s\S]{0,160}delete query\.sessionId/.test(page.src)
+  /if \(currentId && removedIds\.includes\(currentId\)\)[\s\S]{0,300}listAllRoleTasks\(allSessions\.value, taskActiveMap\.value, CTO_AGENT_ID, Date\.now\(\)\)[\s\S]{0,200}replaceSessionQuery\(remaining\[0\]\.id\)[\s\S]{0,220}emptyAfterBatch\.value = true[\s\S]{0,160}delete query\.sessionId/.test(page.src)
     && /allSessions\.value = allSessions\.value\.filter\(\(s\) => !dead\.has\(s\.id\)\)/.test(page.src)
     && /childrenRaw\.value = childrenRaw\.value\.filter\(\(c\) => !dead\.has\(c\.id\)\)/.test(page.src),
   '删除成功项即时从 allSessions 与当前子会话剔除；当前查看任务被删自动切剩余最近任务，无剩余清空路由会话并进入空态'
@@ -1518,12 +1655,12 @@ assert(
 
 // ===== 2026-12-24 v1.10：同一分钟多任务共享时间点并纵向叠加（用户要求：横轴上叠加纵轴） =====
 assert(
-  /v-if="it\.isTimeLeader"[\s\S]{0,80}class="sg-dot-time"[\s\S]{0,80}:style="\{ left: it\.x \+ 'px' \}"/.test(canvas.tpl)
+  /v-if="it\.isTimeLeader"[\s\S]{0,80}class="sg-dot-time"[\s\S]{0,120}:style="\{ left: it\.x \+ 'px', '--sg-seq': seqOf\(it\) \}"/.test(canvas.tpl)
     && /\{\{ it\.timeLabel \}\}/.test(canvas.tpl),
   '同一分钟只由簇首（isTimeLeader）渲染一个时间标签，其余成员共用该时间点'
 )
 assert(
-  /:style="\{ left: it\.dotX \+ 'px', top: \(axisY - 5\) \+ 'px' \}"/.test(canvas.tpl)
+  /:style="\{ left: it\.dotX \+ 'px', top: \(axisY - 5\) \+ 'px', '--sg-seq': seqOf\(it\) \}"/.test(canvas.tpl)
     && /class="sg-axis" :style="\{ top: axisY \+ 'px' \}"/.test(canvas.tpl),
   '时间轴圆点按 dotX 横向错开并跟随动态轴基线 axisY，时间轴线位置同步'
 )

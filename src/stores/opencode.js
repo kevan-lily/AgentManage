@@ -602,6 +602,26 @@ export const useOpenCodeStore = defineStore('opencode', () => {
   // 会话计数（按 projectID 分组：{ [projectID]: 数量 }，来自最近 200 条会话的本地分组）
   const sessionCounts = ref({})
 
+  // 项目判定口径（2026-12-28 用户要求）：只有目录下有 .git 的才算项目。
+  // 内置项目看 OpenCode 服务端探测的 vcs 字段（非 git 目录没有 vcs，实测与目录 .git 存在性一致）；
+  // 最近项目记忆逐目录用 git.branches 校验（非 git 目录与不存在目录都会抛错排除）。
+  function isGitProject(project) {
+    return typeof project?.vcs === 'string' && project.vcs !== ''
+  }
+  async function filterGitRemembered(rpc, list) {
+    const checked = await Promise.all(
+      (list || []).map(async (entry) => {
+        try {
+          await rpc.gitBranches(entry.directory)
+          return entry
+        } catch {
+          return null
+        }
+      })
+    )
+    return checked.filter(Boolean)
+  }
+
   // 加载项目列表：内置列表 + 最近记忆 + 会话计数三路并发。
   // 内置列表与会话计数失败时中断加载（核心数据）；记忆列表失败只降级为空（辅助数据，不阻塞页面）。
   // 防重入（对齐 loadMcpStatus 模式）：进行中直接 return，避免 onMounted+手动刷新并发重复拉取
@@ -623,9 +643,9 @@ export const useOpenCodeStore = defineStore('opencode', () => {
           return []
         })
       ])
-      projects.value = list || []
+      projects.value = (list || []).filter(isGitProject)
       sessionCounts.value = counts
-      rememberedProjects.value = remembered
+      rememberedProjects.value = await filterGitRemembered(rpc, remembered)
       projectsLoaded.value = true
       return projects.value
     } finally {
@@ -650,14 +670,14 @@ export const useOpenCodeStore = defineStore('opencode', () => {
   async function rememberProject(directory) {
     const rpc = await getAmuiRpc()
     await rpc.projectsRemember(directory)
-    rememberedProjects.value = await rpc.projectsList()
+    rememberedProjects.value = await filterGitRemembered(rpc, await rpc.projectsList())
   }
 
   // 忘记项目目录（成功后只刷新记忆列表）
   async function forgetProject(directory) {
     const rpc = await getAmuiRpc()
     await rpc.projectsForget(directory)
-    rememberedProjects.value = await rpc.projectsList()
+    rememberedProjects.value = await filterGitRemembered(rpc, await rpc.projectsList())
   }
 
   // ===== 会话时间线数据链：按项目目录过滤最近会话（内置 GET /api/session 的 directory 参数）=====
