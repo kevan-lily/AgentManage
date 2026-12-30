@@ -364,9 +364,9 @@ assert(
 assert(
   /v-for="it in view\.items"/.test(canvas.tpl) && /class="sg-task-node"/.test(canvas.tpl)
     && /class="sg-stem"/.test(canvas.tpl) && /class="sg-dot"/.test(canvas.tpl)
-    && /@click="selectTask\(it\.index\)"/.test(canvas.tpl)
+    && /@click="toggleTask\(it\.index, \$event\)"/.test(canvas.tpl)
     && /:aria-pressed="it\.index === activeIndex"/.test(canvas.tpl),
-  '每个任务渲染节点卡片、连接线与时间轴圆点，点击走 selectTask 切换选中'
+  '每个任务渲染节点卡片、连接线与时间轴圆点，点击走 toggleTask 切换选中或收起'
 )
 assert(
   /RoleAvatar[\s\S]{0,160}:role-key="it\.node\.roleKey"[\s\S]{0,80}:agent-name="it\.node\.agent"[\s\S]{0,80}:size="26"[\s\S]{0,80}:working="it\.status === 'running'"/.test(canvas.tpl),
@@ -506,9 +506,72 @@ assert(
 )
 assert(
   /const selectedIndex = ref\(null\)/.test(canvas.src) && /const activeIndex = computed\(/.test(canvas.src)
-    && /view\.value\.defaultIndex/.test(canvas.src) && /function selectTask\(index\)/.test(canvas.src)
+    && /view\.value\.defaultIndex/.test(canvas.src) && /function selectTask\(index, ev\)/.test(canvas.src)
     && /selectedIndex\.value = null/.test(canvas.src),
   '画布维护选中任务索引，根会话切换时清空，失效回退默认选中任务'
+)
+assert(
+  /@click="toggleTask\(it\.index, \$event\)"/.test(canvas.tpl)
+    && /ref="detailRef"[\s\S]{0,60}class="sg-task-detail"/.test(canvas.tpl),
+  '节点卡片与圆点点击传入事件，详情卡挂 detailRef 供放大展开动效测量终点'
+)
+assert(
+  /function selectTask\(index, ev\)/.test(canvas.src)
+    && /function clickedNodeRect\(ev\)/.test(canvas.src)
+    && /const fromRect = clickedNodeRect\(ev\)/.test(canvas.src)
+    && /nextTick\(\(\) => \{[\s\S]{0,120}scrollToItem\(index\)[\s\S]{0,80}playDetailExpand\(fromRect\)/.test(canvas.src),
+  '点击节点时记录起点矩形，在选中切换后的 nextTick 播放详情卡放大展开动效'
+)
+assert(
+  /function playDetailExpand\(fromRect\)/.test(canvas.src)
+    && /function clearDetailMotion\(\)/.test(canvas.src)
+    && /const ghost = el\.cloneNode\(true\)/.test(canvas.src)
+    && /style\.position = 'fixed'/.test(canvas.src)
+    && /document\.body\.appendChild\(ghost\)/.test(canvas.src)
+    && /const dx = fromRect\.left - toRect\.left/.test(canvas.src)
+    && /const sx = fromRect\.width \/ toRect\.width/.test(canvas.src)
+    && /ghost\.animate\(/.test(canvas.src)
+    && /scale\(\$\{sx\}, \$\{sy\}\)/.test(canvas.src)
+    && /cubic-bezier\(0\.22, 1, 0\.36, 1\)/.test(canvas.src)
+    && /el\.style\.visibility = 'hidden'/.test(canvas.src),
+  '详情卡放大展开动效为 FLIP 克隆飞行：从节点矩形平移缩放到卡片终态，克隆挂 body 用 fixed 避开滚动容器裁剪'
+)
+assert(
+  /matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches/.test(canvas.src)
+    && /clearDetailMotion\(\)\n\}\)/.test(canvas.src),
+  '放大展开动效遵守 prefers-reduced-motion，组件卸载时清理克隆与动画'
+)
+assert(
+  /const detailCollapsed = ref\(false\)/.test(canvas.src)
+    && /if \(detailCollapsed\.value\) return -1/.test(canvas.src)
+    && /function toggleTask\(index, ev\)/.test(canvas.src)
+    && /selectedItem\.value && activeIndex\.value === index && !detailClosing/.test(canvas.src)
+    && /collapseDetail\(index, ev\)/.test(canvas.src)
+    && /function collapseDetail\(index, ev\)/.test(canvas.src)
+    && /detailCollapsed\.value = true/.test(canvas.src),
+  '再次点击已选中的节点收起详情卡：detailCollapsed 置收起态、activeIndex 返回 -1，toggleTask 分流展开与收起'
+)
+assert(
+  /function selectTask\(index, ev\)[\s\S]{0,260}detailCollapsed\.value = false/.test(canvas.src)
+    && /selectedIndex\.value = null\n\s+detailCollapsed\.value = false/.test(canvas.src),
+  '选中任务时退出收起态；切换根会话重置收起态'
+)
+assert(
+  /function createDetailGhost\(el, rect\)/.test(canvas.src)
+    && /createDetailGhost\(el, toRect\)/.test(canvas.src)
+    && /createDetailGhost\(el, cardRect\)/.test(canvas.src)
+    && /duration: 300, easing: 'cubic-bezier\(0\.4, 0, 0\.2, 1\)'/.test(canvas.src)
+    && /transform: `translate\(\$\{dx\}px, \$\{dy\}px\) scale\(\$\{sx\}, \$\{sy\}\)`,\n\s+opacity: 0/.test(canvas.src)
+    && /detailClosing = false/.test(canvas.src),
+  '收起动效复用飞行克隆构造：从详情卡位置 300ms 缩回被点击节点位置并淡出（ease-in-out），结束置收起态'
+)
+assert(
+  /detailAnim\.onfinish = \(\) => \{[\s\S]{0,160}expandDetailHeight\(targetHeight\)/.test(canvas.src)
+    && /function expandDetailHeight\(fromHeight\)/.test(canvas.src)
+    && /nowRect\.height <= fromHeight \+ 4/.test(canvas.src)
+    && /\{ height: fromHeight \+ 'px', boxSizing: 'border-box', overflow: 'hidden' \}/.test(canvas.src)
+    && /duration: 180, easing: 'cubic-bezier\(0\.22, 1, 0\.36, 1\)'/.test(canvas.src),
+  '克隆到位后若真实卡因异步数据变高，从目标高度平滑展开衔接（不跳变）'
 )
 assert(
   /function cardTop\(item\)/.test(canvas.src) && /function cardStyle\(item\)/.test(canvas.src)
@@ -612,9 +675,9 @@ assert(
   '画布不使用旧泳道布局与容器宽度测量'
 )
 assert(
-  /\.sg-axis\s*\{[^}]*left: 21px;[^}]*right: 21px;[^}]*top: 150px;[^}]*background: #e2e8f0;/.test(canvas.src)
+  /\.sg-axis\s*\{[^}]*left: 21px;[^}]*right: 21px;[^}]*top: 150px;[^}]*height: 2px;[^}]*background: linear-gradient\(90deg, rgba\(191, 219, 254, 0\)[^;]+;/.test(canvas.src)
     && /class="sg-axis"/.test(canvas.tpl),
-  '时间轴横线样式已补齐（left/right 21px、top 150px、背景色）'
+  '时间轴横线样式已补齐（left/right 21px、top 150px、蓝白渐变光轨背景）'
 )
 assert(
   /ref="scrollerRef" class="sg-timeline-scroll"/.test(canvas.tpl)
@@ -622,7 +685,7 @@ assert(
     && /function scrollToLatest\(\)[\s\S]{0,200}el\.scrollLeft = Math\.max\(0, el\.scrollWidth - el\.clientWidth\)/.test(canvas.src)
     && /function scrollToItem\(index\)/.test(canvas.src)
     && /onMounted\(\(\) => \{[\s\S]{0,160}nextTick\(\(\) => \{[\s\S]{0,80}scrollToLatest\(\)/.test(canvas.src)
-    && /nextTick\(\(\) => scrollToItem\(index\)\)/.test(canvas.src),
+    && /nextTick\(\(\) => \{[\s\S]{0,80}scrollToItem\(index\)/.test(canvas.src),
   '时间线滚动容器默认滚到最右最新节点，点击任务时把选中节点滚入可视区'
 )
 assert(
@@ -1725,6 +1788,42 @@ assert(
     && /const docLaneTop = computed\(\(\) => timelineBaseHeight\.value - docLaneHeight\.value\)/.test(canvas.src)
     && /const timelineStyle = computed\(\(\) => \(\{[\s\S]{0,220}height: timelineBaseHeight\.value \+ 'px'/.test(canvas.src),
   'timelineBaseHeight 计入泳道高度（主体 + DOC_LANE_GAP + docLaneHeight），docLaneTop 为泳道起点，timelineStyle 高度仍由 timelineBaseHeight 驱动'
+)
+
+// ===== 2026-12-29 用户要求：根任务卡换柔和特效 + 整卡上下文百分比渐变进度条 =====
+assert(
+  /contextUsage: \{ type: Object, default: \(\) => \(\{ used: 0, limit: 0, percent: 0, ratio: 0, level: 0, exceeded: false, model: '' \}\) \}/.test(node.src)
+    && /class="sg-context-fill"/.test(node.tpl)
+    && /:style="\{ width: contextFillWidth \}"/.test(node.tpl)
+    && /上下文 \{\{ contextPercent \}\}%/.test(node.tpl)
+    && /\.sg-context-fill\.lv-1/.test(node.src)
+    && /\.sg-context-fill\.lv-2/.test(node.src),
+  '根卡整卡上下文进度条：宽度按百分比渐变铺底（三档配色）并展示「上下文 N%」'
+)
+assert(
+  /import \{ formatContextTokens \} from '\.\.\/\.\.\/utils\/sessionContext\.js'/.test(node.src)
+    && !/contextUsageOf\(/.test(node.src),
+  'SessionGraphNode 复用 sessionContext 的 token 缩写，不在组件内重算上下文'
+)
+assert(
+  /<span v-if="isWorkingLike && !isRoot" class="sg-running-sheen"/.test(node.tpl)
+    && /\.sg-node\.is-root\.status-running,[\s\S]{0,120}\.sg-node\.is-root\.status-executing[\s\S]{0,160}animation: sg-root-breathe/.test(node.src)
+    && /@keyframes sg-root-breathe/.test(node.src)
+    && /\.sg-node\.is-root :deep\(\.role-avatar\.is-working\)[\s\S]{0,160}sg-root-avatar-bounce/.test(node.src),
+  '根卡运行中特效换为柔和呼吸光（去掉扫光），根卡头像弹跳收敛更轻'
+)
+assert(
+  /rootContextUsage: \{ type: Object, default: \(\) => \(\{ used: 0, limit: 0, percent: 0, ratio: 0, level: 0, exceeded: false, model: '' \}\) \}/.test(canvas.src)
+    && /:context-usage="rootContextUsage"/.test(canvas.tpl),
+  '画布声明 rootContextUsage 并透传给根节点 SessionGraphNode'
+)
+assert(
+  /import \{ contextUsageOf \} from '\.\.\/\.\.\/utils\/sessionContext\.js'/.test(page.src)
+    && /const rootContextUsage = ref\(\{ used: 0, limit: 0, percent: 0, ratio: 0, level: 0, exceeded: false, model: '' \}\)/.test(page.src)
+    && /:root-context-usage="rootContextUsage"/.test(page.tpl)
+    && /contextUsageOf\([\s\S]{0,180}root && root\.model \? root\.model : null/.test(page.src)
+    && /client\.model\.list\(\)/.test(page.src),
+  'SessionGraphPage 用 contextUsageOf + 模型列表算根会话上下文百分比并传入画布'
 )
 
 console.log(`\n共 ${passCount} 项 PASS，${failCount} 项 FAIL`)

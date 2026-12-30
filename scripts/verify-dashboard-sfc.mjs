@@ -17,6 +17,7 @@ const taskFiles = [
   'AlertsPanel.vue', 'Dashboard.vue',
   'InsightStream.vue',
   'AgentMatters.vue', 'GitAdminLog.vue',
+  'AgentTaskChart.vue',
   'ProjectStats.vue', 'DocumentTree.vue',
   'SessionTimeline.vue', 'SessionMessagesDialog.vue',
   'StatusBar.vue'
@@ -304,6 +305,20 @@ if (files.some((x) => x.f === probeFile)) {
     else fail('gitLogRef 声明不应删除')
     if (dashTpl.includes('ref="briefingCardRef"') && dashTpl.includes('ref="gitLogRef"')) pass('模板 ref 绑定保留（briefingCardRef / gitLogRef）')
     else fail('模板 ref 绑定（briefingCardRef / gitLogRef）不应删除')
+
+    // ---------- 8.1 员工任务量占比卡（2026-12-30 方案 D）：位于 insight-row 与 briefing-row 之间的 .taskchart-row ----------
+    if (dashScript.includes("import AgentTaskChart from './AgentTaskChart.vue'")) pass("Dashboard script 含 import AgentTaskChart from './AgentTaskChart.vue'")
+    else fail('Dashboard 缺少 AgentTaskChart 导入')
+    const insightIdx = dashTpl.indexOf('class="insight-row"')
+    const taskChartIdx = dashTpl.indexOf('class="taskchart-row"')
+    const briefIdx = dashTpl.indexOf('class="briefing-row"')
+    const taskChartTag = dashTpl.indexOf('<AgentTaskChart')
+    if (insightIdx !== -1 && taskChartIdx !== -1 && briefIdx !== -1 && insightIdx < taskChartIdx && taskChartIdx < briefIdx && taskChartTag > taskChartIdx && taskChartTag < briefIdx) pass('AgentTaskChart 位于 insight-row 与 briefing-row 之间的 .taskchart-row')
+    else fail('AgentTaskChart 须位于 insight-row 与 briefing-row 之间的 .taskchart-row')
+    if (/\.taskchart-row\s*\{[^}]*display:\s*grid/.test(dashSrc)) pass('Dashboard 含 .taskchart-row 网格独占样式')
+    else fail('Dashboard 缺少 .taskchart-row 网格独占样式')
+    if (refreshFn && !refreshFn.includes('AgentTaskChart') && !refreshFn.includes('taskChartRef') && refreshFn.includes('自治')) pass('AgentTaskChart 不进入全局 45 秒刷新（3s/10s 自治）')
+    else fail('AgentTaskChart 不应进入全局刷新（自治），且注释注明自治')
   }
 
 console.log(failed ? `\n${failed} 项失败` : `\n全部 ${files.length} 个组件编译零错误 + 绑定对照通过`)

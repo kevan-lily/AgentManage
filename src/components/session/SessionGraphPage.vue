@@ -233,6 +233,7 @@
           :status-filter="statusFilter"
           :now="nowTs"
           :root-latest-message="rootLatestMessage"
+          :root-context-usage="rootContextUsage"
           :task-recent-messages="taskRecentMessages"
           :task-latest-messages="taskLatestMessages"
           :directory="rootDirectory"
@@ -271,6 +272,8 @@
               </div>
               <div class="sg-task-brief-full" tabindex="0">{{ taskBrief }}</div>
             </div>
+            <!-- 项目文档折叠栏（2026-12-29 用户要求：放在任务说明下方；仅工作台嵌入模式且有项目目录时显示） -->
+            <ProjectDocsBar v-if="props.embedded && rootDirectory" class="sg-docs-bar" :directory="rootDirectory" />
           </template>
           <template #root-stats>
             <div v-if="hasLoaded" class="sg-stats" role="group" aria-label="按状态筛选子会话">
@@ -377,10 +380,12 @@ import {
   formatDuration
 } from '../../utils/sessionGraph.js'
 import SessionGraphCanvas from './SessionGraphCanvas.vue'
+import ProjectDocsBar from './ProjectDocsBar.vue'
 import SubSessionDialog from './SubSessionDialog.vue'
 import FileDiffDialog from './FileDiffDialog.vue'
 import SessionConversationDrawer from '../workbench/SessionConversationDrawer.vue'
 import RoleAvatar from '../workbench/RoleAvatar.vue'
+import { contextUsageOf } from '../../utils/sessionContext.js'
 
 const props = defineProps({
   // embedded：嵌入工作台模式（标记嵌入样式；路由会话参数写入当前工作台路径）
@@ -440,6 +445,10 @@ const rootInfo = ref(null)
 const taskNowTs = ref(Date.now())
 // 根会话（首席技术官）最新一条带正文消息：随每轮轮询更新，展示在根会话行
 const rootLatestMessage = ref(null)
+// 根会话上下文用量（2026-12-29 用户要求：首席技术官任务卡片整卡作进度条按百分比渐变展示）
+const rootContextUsage = ref({ used: 0, limit: 0, percent: 0, ratio: 0, level: 0, exceeded: false, model: '' })
+// 模型窗口上限列表（client.model.list，首次加载后缓存复用，供 contextUsageOf 查 limit.context）
+const modelList = ref([])
 // 运行中子会话最新一条带正文消息映射：{ [sessionID]: message|null }，随轮询实时更新时间线气泡
 const taskLatestMessages = ref({})
 // 选中任务最近 5 条会话消息映射：{ [sessionID]: { loading, loaded, error, list } }（画布 select-task 触发拉取）
@@ -1182,12 +1191,21 @@ async function loadGraph({ initial = false, manual = false } = {}) {
           return null
         })
       : Promise.resolve(null)
-    const [rootRes, childrenRes, activeRes, rootMsgRes, briefRes] = await Promise.all([
+    // 模型列表：只拉一次并缓存，失败保持空列表（窗口未知时不展示百分比进度）
+    const modelListPromise = modelList.value.length > 0
+      ? Promise.resolve(modelList.value)
+      : client.model.list().then((r) => {
+          const list = Array.isArray(r?.data) ? r.data : []
+          if (list.length > 0) modelList.value = list
+          return modelList.value
+        }).catch(() => [])
+    const [rootRes, childrenRes, activeRes, rootMsgRes, briefRes, modelsRes] = await Promise.all([
       client.session.get({ sessionID: sid }),
       client.session.list({ parentID: sid, limit: CHILD_LIMIT }),
       client.session.active(),
       rootMsgPromise,
-      briefPromise
+      briefPromise,
+      modelListPromise
     ])
     if (seq !== reqSeq || sessionId.value !== sid) return
     const root = rootRes?.data ?? rootRes
@@ -1213,6 +1231,12 @@ async function loadGraph({ initial = false, manual = false } = {}) {
         ? rootMsgRes.data
         : (Array.isArray(rootMsgRes) ? rootMsgRes : [])
       rootLatestMessage.value = lastMessageOf(msgRows, ROOT_MSG_MAX_CHARS)
+      // 根会话上下文占比：最近助手消息 tokens 对照模型窗口上限（与会话抽屉同一 contextUsageOf 口径）
+      rootContextUsage.value = contextUsageOf(
+        msgRows,
+        root && root.model ? root.model : null,
+        Array.isArray(modelsRes) ? modelsRes : []
+      )
     }
     // 任务说明：首条用户消息解析出任务描述才入缓存（空结果下轮继续尝试；失败保留旧值）
     if (briefRes !== null) {
@@ -1368,6 +1392,7 @@ function resetState() {
   statusFilter.value = 'all'
   rootInfo.value = null
   rootLatestMessage.value = null
+  rootContextUsage.value = { used: 0, limit: 0, percent: 0, ratio: 0, level: 0, exceeded: false, model: '' }
   taskBrief.value = ''
   taskBriefSessionId = ''
   taskBriefExpanded.value = false
@@ -1631,6 +1656,10 @@ onBeforeUnmount(() => {
 .sg-task-brief-full:focus-visible {
   outline: 2px solid #b8860b;
   outline-offset: 2px;
+}
+/* 项目文档折叠栏：位于任务说明下方（2026-12-29 用户确认），时间线卡片内左右留白与任务说明对齐 */
+.sg-docs-bar {
+  margin: 0 14px 12px;
 }
 /* 四态统计徽章 */
 .sg-stats {

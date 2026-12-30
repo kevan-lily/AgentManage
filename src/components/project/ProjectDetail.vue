@@ -18,12 +18,19 @@
 
     <div class="detail-content" v-else v-loading="initialLoading">
       <el-tabs v-model="activeTab">
-        <!-- 概览：git 仓库状态 + 会话时间线（旧 Git 提交历史区块已按计划删除替换） -->
+        <!-- 概览：git 仓库状态 + 最近提交 + 会话时间线（2026-12-29 新增最近提交读取，旧 Git 提交历史区块已按计划删除替换） -->
         <el-tab-pane label="概览" name="overview">
           <div class="overview-layout">
             <GitInfoPanel ref="gitPanelRef" :directory="directory" />
+            <!-- 最近提交：git.commits RPC，directory 变化自动读取 -->
+            <ProjectCommitList :directory="directory" />
             <SessionTimeline ref="sessionTimelineRef" :directory="directory" />
           </div>
+        </el-tab-pane>
+
+        <!-- 文档：三套文档目录树（接口文档 / 项目文档 / Apollo 配置），directory 变化自动读取 -->
+        <el-tab-pane label="文档" name="docs">
+          <ProjectDocTrees :directory="directory" />
         </el-tab-pane>
 
         <!-- 项目级配置：<directory>/opencode.json 或 <directory>/.opencode/opencode.json -->
@@ -95,6 +102,8 @@ import { ArrowLeft, Check, Refresh } from '@element-plus/icons-vue'
 import { parseJsonc } from '../../utils/jsonc.js'
 import SessionTimeline from './SessionTimeline.vue'
 import GitInfoPanel from './GitInfoPanel.vue'
+import ProjectDocTrees from './ProjectDocTrees.vue'
+import ProjectCommitList from './ProjectCommitList.vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
 const router = useRouter()

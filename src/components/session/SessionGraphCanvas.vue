@@ -40,6 +40,7 @@
             v-if="rootNode"
             :node="rootNode"
             :is-root="true"
+            :context-usage="rootContextUsage"
             @open="(n) => emit('open-node', n)"
             @open-file="(f, n) => emit('open-file', f, n)"
           />
@@ -145,7 +146,7 @@
                   :style="{ left: it.dotX + 'px', top: (axisY - 5) + 'px', '--sg-seq': seqOf(it) }"
                   :aria-label="nodeLabel(it)"
                   :title="nodeLabel(it)"
-                  @click="selectTask(it.index)"
+                  @click="toggleTask(it.index, $event)"
                 />
                 <button
                   type="button"
@@ -154,7 +155,7 @@
                   :style="cardStyle(it)"
                   :aria-pressed="it.index === activeIndex"
                   :title="nodeLabel(it)"
-                  @click="selectTask(it.index)"
+                  @click="toggleTask(it.index, $event)"
                 >
                   <span class="sg-task-avatar">
                     <RoleAvatar
@@ -228,8 +229,8 @@
           </div>
         </div>
 
-        <!-- 下方任务详情卡 -->
-        <section v-if="selectedItem" class="sg-task-detail" aria-label="选中任务详情">
+        <!-- 下方任务详情卡（ref 供点击节点时的放大展开动效测量目标位置） -->
+        <section v-if="selectedItem" ref="detailRef" class="sg-task-detail" aria-label="选中任务详情">
           <div class="sg-detail-head">
             <span class="sg-detail-avatar">
               <RoleAvatar
@@ -386,6 +387,8 @@ const props = defineProps({
   now: { type: Number, default: 0 },
   // 根会话（首席技术官）最新一条带正文消息：{ id, role, roleLabel, created, text } 或 null
   rootLatestMessage: { type: Object, default: null },
+  // 根会话上下文用量（2026-12-29）：{ used, limit, percent, ratio, level, exceeded, model }，首席技术官任务卡整卡进度条用
+  rootContextUsage: { type: Object, default: () => ({ used: 0, limit: 0, percent: 0, ratio: 0, level: 0, exceeded: false, model: '' }) },
   // 运行中子会话最新一条带正文消息映射：{ [sessionID]: { id, role, roleLabel, created, text } }（时间线气泡用）
   taskLatestMessages: { type: Object, default: () => ({}) },
   // 选中任务最近 5 条会话消息映射：{ [sessionID]: { loading, loaded, error, list: [{ id, role, roleLabel, created, text }] } }（详情卡右侧「最近会话」面板用）
@@ -543,6 +546,15 @@ function agentGroupTitle(g) {
 
 // 用户选中的任务索引：切换根会话时清空，轮询刷新时若仍存在则保持
 const selectedIndex = ref(null)
+// 下方任务详情卡容器（2026-12-30 点击节点放大展开动效：测量卡片最终位置为动画终点）
+const detailRef = ref(null)
+// 详情卡收起态（2026-12-30 用户要求：再次点击已选中的节点卡片收起详情卡）
+const detailCollapsed = ref(false)
+// 收起动画进行中标记（动画期间再次点同一节点按重新展开处理）
+let detailClosing = false
+// 展开/收起动效进行中的飞行克隆与其 WAAPI 动画（连续点击时先清理上一次）
+let detailGhost = null
+let detailAnim = null
 
 // 根会话最新一条消息：只展示含正文文本的对象（无消息或格式异常时不渲染该区块）
 const rootLatest = computed(() => {
@@ -784,12 +796,14 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onGraphWindowResize)
   document.removeEventListener('keydown', onRootLatestDocKeydown)
+  clearDetailMotion()
 })
 
 watch(
   () => rootNode.value?.id || '',
   () => {
     selectedIndex.value = null
+    detailCollapsed.value = false
     activeAgent.value = ''
     rootLatestExpanded.value = false
     rootLatestOverflow.value = false
@@ -835,6 +849,7 @@ watch(
 const activeIndex = computed(() => {
   const items = view.value.items
   if (!Array.isArray(items) || items.length === 0) return -1
+  if (detailCollapsed.value) return -1 // 收起态：不选中任何节点，详情卡不渲染
   if (selectedIndex.value !== null && items.some((it) => it.index === selectedIndex.value)) {
     return selectedIndex.value
   }
@@ -847,12 +862,188 @@ const selectedItem = computed(() => {
   return items.find((it) => it.index === activeIndex.value) || null
 })
 
-// 点击任务节点或时间点切换下方详情卡，并把该节点滚到可视区
-function selectTask(index) {
+// 点击节点卡片或时间点圆点：再次点击已选中的节点收起详情卡，其余情况选中并展开
+function toggleTask(index, ev) {
+  if (selectedItem.value && activeIndex.value === index && !detailClosing) {
+    collapseDetail(index, ev)
+    return
+  }
+  selectTask(index, ev)
+}
+
+// 选中任务并展开下方详情卡，把该节点滚到可视区
+// 2026-12-30 用户要求：点击节点时详情卡从节点卡片位置开始放大，最后在下方展开（FLIP 克隆飞行）
+function selectTask(index, ev) {
   if (typeof index !== 'number') return
   if (!view.value.items.some((it) => it.index === index)) return
+  const fromRect = clickedNodeRect(ev)
   selectedIndex.value = index
-  nextTick(() => scrollToItem(index))
+  detailCollapsed.value = false
+  nextTick(() => {
+    scrollToItem(index)
+    if (fromRect) playDetailExpand(fromRect)
+  })
+}
+
+// 收起下方详情卡：克隆当前卡片从详情卡位置缩回被点击节点位置并淡出，结束后隐藏真实详情卡
+function collapseDetail(index, ev) {
+  const el = detailRef.value
+  const fromRect = clickedNodeRect(ev)
+  const canAnimate = !!el && !!fromRect
+    && typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && typeof document !== 'undefined' && typeof el.animate === 'function'
+    && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const cardRect = canAnimate ? el.getBoundingClientRect() : null
+  if (!canAnimate || !cardRect || cardRect.width <= 0 || cardRect.height <= 0) {
+    detailCollapsed.value = true
+    return
+  }
+  clearDetailMotion()
+  const ghost = createDetailGhost(el, cardRect)
+  detailGhost = ghost
+  detailClosing = true
+  el.style.visibility = 'hidden'
+
+  const dx = fromRect.left - cardRect.left
+  const dy = fromRect.top - cardRect.top
+  const sx = fromRect.width / cardRect.width
+  const sy = fromRect.height / cardRect.height
+
+  detailAnim = ghost.animate(
+    [
+      { transform: 'translate(0px, 0px) scale(1, 1)', opacity: 1, borderRadius: '12px' },
+      {
+        transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+        opacity: 0,
+        borderRadius: '20px 10px 10px 20px'
+      }
+    ],
+    { duration: 300, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' }
+  )
+  detailAnim.onfinish = () => {
+    if (detailGhost !== ghost) return
+    detailCollapsed.value = true
+    clearDetailMotion()
+  }
+}
+
+// 被点击节点的视口矩形（节点卡片或时间点圆点）；无事件或矩形不可用时返回 null
+function clickedNodeRect(ev) {
+  const target = ev && (ev.currentTarget || ev.target)
+  if (!target || typeof target.getBoundingClientRect !== 'function') return null
+  const rect = target.getBoundingClientRect()
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+}
+
+// 清理展开动效：取消在途动画、移除飞行克隆并恢复详情卡可见
+function clearDetailMotion() {
+  const anim = detailAnim
+  const ghost = detailGhost
+  detailAnim = null
+  detailGhost = null
+  detailClosing = false
+  if (anim) {
+    anim.onfinish = null
+    anim.oncancel = null
+    try {
+      anim.cancel()
+    } catch {
+      // 动画可能已自然结束，忽略取消失败
+    }
+  }
+  if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost)
+  const el = detailRef.value
+  if (el) el.style.visibility = ''
+}
+
+// 创建飞行克隆：按目标矩形把详情卡克隆成 fixed 定位的悬浮层挂到 body，避免动画变换被 .graph-board 裁剪或撑出滚动条
+function createDetailGhost(el, rect) {
+  const ghost = el.cloneNode(true)
+  ghost.setAttribute('aria-hidden', 'true')
+  const style = ghost.style
+  const cs = window.getComputedStyle(el)
+  style.position = 'fixed'
+  style.left = rect.left + 'px'
+  style.top = rect.top + 'px'
+  style.width = rect.width + 'px'
+  style.height = rect.height + 'px'
+  style.margin = '0'
+  style.boxSizing = 'border-box'
+  style.zIndex = '60'
+  style.pointerEvents = 'none'
+  style.overflow = 'hidden'
+  style.transformOrigin = '0 0'
+  style.willChange = 'transform, opacity'
+  style.boxShadow = '0 18px 44px rgba(15, 23, 42, 0.18)'
+  style.fontFamily = cs.fontFamily
+  style.fontSize = cs.fontSize
+  style.lineHeight = cs.lineHeight
+  style.letterSpacing = cs.letterSpacing
+  style.color = cs.color
+  document.body.appendChild(ghost)
+  return ghost
+}
+
+// 详情卡展开动效：克隆详情卡从被点击节点位置放大并下落到卡片最终位置，到位后显示真实详情卡。
+// 克隆挂到 body 并用 fixed 定位，避免动画变换被 .graph-board 的 overflow: hidden 裁剪或撑出横向滚动条。
+function playDetailExpand(fromRect) {
+  const el = detailRef.value
+  if (!el || !fromRect) return
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (typeof document === 'undefined' || typeof el.animate !== 'function') return
+  const toRect = el.getBoundingClientRect()
+  if (!toRect || toRect.width <= 0 || toRect.height <= 0) return
+
+  clearDetailMotion()
+
+  const ghost = createDetailGhost(el, toRect)
+  detailGhost = ghost
+
+  const dx = fromRect.left - toRect.left
+  const dy = fromRect.top - toRect.top
+  const sx = fromRect.width / toRect.width
+  const sy = fromRect.height / toRect.height
+
+  // 真实详情卡先隐藏占位，等克隆飞行到位后再显示，避免两卡重叠
+  el.style.visibility = 'hidden'
+
+  detailAnim = ghost.animate(
+    [
+      {
+        transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+        opacity: 0.4,
+        borderRadius: '20px 10px 10px 20px'
+      },
+      { offset: 0.55, opacity: 1 },
+      { transform: 'translate(0px, 0px) scale(1, 1)', opacity: 1, borderRadius: '12px' }
+    ],
+    { duration: 440, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+  )
+  detailAnim.onfinish = () => {
+    if (detailGhost !== ghost) return
+    const targetHeight = toRect.height
+    clearDetailMotion()
+    // 克隆飞行到位后：若等待期间最近会话数据到达使真实卡更高，再从目标高度平滑展开，衔接不跳变
+    expandDetailHeight(targetHeight)
+  }
+}
+
+// 详情卡到位后按实际高度展开：克隆到位时若真实卡因异步数据变高，从动画终态高度平滑过渡到实际高度
+function expandDetailHeight(fromHeight) {
+  const el = detailRef.value
+  if (!el || !Number.isFinite(fromHeight) || fromHeight <= 0) return
+  if (typeof el.animate !== 'function') return
+  const nowRect = el.getBoundingClientRect()
+  if (!nowRect || nowRect.height <= fromHeight + 4) return
+  el.animate(
+    [
+      { height: fromHeight + 'px', boxSizing: 'border-box', overflow: 'hidden' },
+      { height: nowRect.height + 'px', boxSizing: 'border-box', overflow: 'hidden' }
+    ],
+    { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+  )
 }
 
 // 点击详情卡「查看全部」或最近会话消息项：打开选中任务的完整会话弹窗（透传 open-node，由页面打开 SubSessionDialog）
@@ -1319,9 +1510,21 @@ function openSelectedFile(f) {
   color: #6b7280;
 }
 .sg-timeline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 600;
   color: #374151;
+}
+/* 方案 A「光轨玻璃」：标题前 3px 蓝色渐变小竖条 */
+.sg-timeline-title::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #60a5fa, #2563eb);
 }
 /* 标题行左侧：标题 + 本次任务 agent 迷你头像组 */
 .sg-timeline-hd-left {
@@ -1394,10 +1597,15 @@ function openSelectedFile(f) {
 }
 
 /* 横向任务时间线轨道 */
+/* 方案 A「光轨玻璃」：时间线区域淡蓝渐变底与柔和蓝色光晕（不改宽高与内边距，避免影响缩放与坐标） */
 .sg-timeline-scroll {
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0 14px 8px;
+  border-radius: 14px;
+  background:
+    radial-gradient(60% 120% at 55% 50%, rgba(96, 165, 250, 0.14), transparent 70%),
+    linear-gradient(180deg, #f8fbff 0%, #edf4ff 100%);
 }
 /* 时间线舞台：承载全局缩放后的实际占位宽高（宽度与视觉缩放一致，空间不足时居中） */
 .sg-timeline-stage {
@@ -1421,7 +1629,9 @@ function openSelectedFile(f) {
   top: 150px;
   height: 2px;
   border-radius: 2px;
-  background: #e2e8f0;
+  /* 方案 A「光轨玻璃」：蓝白渐变光轨 */
+  background: linear-gradient(90deg, rgba(191, 219, 254, 0) 0%, #bfdbfe 12%, #60a5fa 50%, #bfdbfe 88%, rgba(191, 219, 254, 0) 100%);
+  box-shadow: 0 0 10px rgba(96, 165, 250, 0.35);
 }
 .sg-dot-time {
   position: absolute;
@@ -1429,7 +1639,7 @@ function openSelectedFile(f) {
   transform: translateX(-50%);
   font-size: 11px;
   line-height: 14px;
-  color: #64748b;
+  color: #7c8aa5;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -1439,7 +1649,7 @@ function openSelectedFile(f) {
 .sg-stem {
   position: absolute;
   width: 0;
-  border-left: 1px dashed #cbd5e1;
+  border-left: 1px dashed #93c5fd;
   pointer-events: none;
   animation: sg-enter-fade 0.26s ease backwards;
   animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms);
@@ -1454,26 +1664,29 @@ function openSelectedFile(f) {
   border: 2px solid #fff;
   border-radius: 50%;
   background: #94a3b8;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.22), 0 0 0 4px rgba(96, 165, 250, 0.16);
   cursor: pointer;
   transition: box-shadow 0.16s ease, opacity 0.16s ease;
   animation: sg-enter-pop-center 0.3s ease backwards;
   animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms);
 }
+.sg-dot:hover {
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35), 0 0 0 4px rgba(96, 165, 250, 0.25);
+}
 .sg-dot.st-completed { background: #22c55e; }
 /* 运行中圆点：蓝色脉冲扩散环（2026-12-24 用户要求：执行中动效更强） */
 .sg-dot.st-running {
   background: #3b82f6;
-  --sg-dot-ring: 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --sg-dot-ring: 0 0 0 1px rgba(37, 99, 235, 0.3), 0 0 0 5px rgba(59, 130, 246, 0.22);
   animation: sg-enter-pop-center 0.3s ease backwards, sg-dot-pulse 1.4s ease-out infinite;
   animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms), calc(120ms + var(--sg-seq, 0) * 100ms + 300ms);
 }
 .sg-dot.st-failed { background: #ef4444; }
 .sg-dot.st-waiting { background: #94a3b8; }
 .sg-dot.is-active {
-  box-shadow: 0 0 0 2px #b8860b;
-  /* 变量供运行中脉冲 keyframes 复用，保留选中金环 */
-  --sg-dot-ring: 0 0 0 2px #b8860b;
+  box-shadow: 0 0 0 2px #2563eb, 0 0 0 5px rgba(37, 99, 235, 0.18);
+  /* 变量供运行中脉冲 keyframes 复用，选中蓝环 */
+  --sg-dot-ring: 0 0 0 2px #2563eb, 0 0 0 5px rgba(37, 99, 235, 0.18);
   z-index: 2;
 }
 .sg-dot.is-dim {
@@ -1490,10 +1703,12 @@ function openSelectedFile(f) {
   max-width: 178px;
   height: 40px;
   padding: 0 9px 0 4px;
-  border: 1px solid var(--am-border);
+  border: 1px solid rgba(147, 197, 253, 0.55);
   border-radius: 20px 10px 10px 20px;
-  background: var(--am-bg-card);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 4px 14px rgba(59, 130, 246, 0.10);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
@@ -1504,16 +1719,17 @@ function openSelectedFile(f) {
 }
 .sg-task-node:hover,
 .sg-task-node:focus-visible {
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+  border-color: rgba(96, 165, 250, 0.85);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.16);
 }
 .sg-task-node.st-failed {
   border-color: #fecaca;
-  background: #fff8f8;
+  background: rgba(255, 248, 248, 0.85);
 }
 /* 运行中节点：外发光呼吸 + 扩散波纹边框（2026-12-24 用户要求：执行中动效更强） */
 .sg-task-node.st-running {
   border-color: #93c5fd;
-  background: #f0f7ff;
+  background: rgba(239, 246, 255, 0.82);
   animation: sg-enter-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards, sg-task-glow 1.8s ease-in-out infinite;
   animation-delay: calc(120ms + var(--sg-seq, 0) * 100ms), calc(120ms + var(--sg-seq, 0) * 100ms + 340ms);
 }
@@ -1528,9 +1744,9 @@ function openSelectedFile(f) {
   animation: sg-task-ring 1.8s ease-out infinite;
 }
 .sg-task-node.is-active {
-  border-color: #b8860b;
-  background: #fdf6e3;
-  box-shadow: 0 2px 8px rgba(184, 134, 11, 0.25);
+  border-color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14), 0 6px 18px rgba(37, 99, 235, 0.20);
   z-index: 3;
 }
 .sg-task-node.is-dim {
@@ -1544,7 +1760,7 @@ function openSelectedFile(f) {
 }
 .sg-task-name {
   font-size: 12px;
-  color: #374151;
+  color: #1e293b;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1998,7 +2214,7 @@ function openSelectedFile(f) {
   position: absolute;
   left: 0;
   right: 0;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed rgba(147, 197, 253, 0.45);
 }
 .sg-doc-hd {
   display: flex;
@@ -2010,7 +2226,7 @@ function openSelectedFile(f) {
 .sg-doc-title {
   font-size: 12px;
   font-weight: 600;
-  color: #475569;
+  color: #334155;
 }
 .sg-doc-count {
   font-size: 11px;
@@ -2040,19 +2256,20 @@ function openSelectedFile(f) {
   align-items: center;
   gap: 4px;
   padding: 0 8px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid rgba(147, 197, 253, 0.55);
   border-radius: 8px;
-  background: #fff;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 1px 2px rgba(59, 130, 246, 0.06);
   font-size: 12px;
   color: #334155;
   cursor: pointer;
 }
 .sg-doc-chip:hover {
-  border-color: #b8860b;
+  border-color: #60a5fa;
 }
 .sg-doc-group.is-active .sg-doc-chip {
-  border-color: #b8860b;
-  box-shadow: 0 1px 6px rgba(184, 134, 11, 0.2);
+  border-color: #2563eb;
+  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.22);
 }
 .sg-doc-name {
   flex: 1;
@@ -2080,7 +2297,7 @@ function openSelectedFile(f) {
 .sg-doc-more {
   flex: 0 0 auto;
   font-weight: 600;
-  color: #b8860b;
+  color: #2563eb;
 }
 /* ===== 夜间模式覆盖（html.dark 类驱动，见 src/utils/theme.js）：只覆盖残余浅色底/浅色状态 pill，白天原值不变 ===== */
 /* 根会话行：米黄渐变与浅金边转琥珀暗底 */
@@ -2154,26 +2371,43 @@ html.dark .sg-root-latest-md :deep(a) {
 html.dark .sg-root-latest-md :deep(hr) {
   border-top-color: var(--am-border-soft);
 }
+/* 方案 A「光轨玻璃」深色：时间线底色改深蓝渐变，标题竖条与轴线改天蓝 */
+html.dark .sg-timeline-scroll {
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.55) 0%, rgba(15, 23, 42, 0.35) 100%);
+}
 html.dark .sg-timeline-hd {
   color: var(--am-text-muted);
 }
 html.dark .sg-timeline-title {
   color: var(--am-text);
 }
+html.dark .sg-timeline-title::before {
+  background: linear-gradient(180deg, #7dd3fc, #38bdf8);
+}
 html.dark .sg-axis {
-  background: var(--am-border);
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0) 0%, rgba(56, 189, 248, 0.25) 12%, #38bdf8 50%, rgba(56, 189, 248, 0.25) 88%, rgba(56, 189, 248, 0) 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
 }
 html.dark .sg-dot-time {
   color: var(--am-text-muted);
 }
 html.dark .sg-stem {
-  border-left-color: var(--am-border-soft);
+  border-left-color: rgba(96, 165, 250, 0.35);
 }
 /* 状态点白环转卡片底（彩色状态点保留） */
 html.dark .sg-dot {
   border-color: var(--am-bg-card);
 }
-/* 任务节点卡：失败红底、运行蓝底、激活琥珀底转半透明暗色 */
+html.dark .sg-dot.is-active {
+  box-shadow: 0 0 0 2px #38bdf8, 0 0 0 5px rgba(56, 189, 248, 0.20);
+  --sg-dot-ring: 0 0 0 2px #38bdf8, 0 0 0 5px rgba(56, 189, 248, 0.20);
+}
+/* 任务节点卡：深色半透明玻璃底；失败红底、运行蓝底、激活天蓝底 */
+html.dark .sg-task-node {
+  border-color: rgba(96, 165, 250, 0.28);
+  background: rgba(30, 41, 59, 0.60);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
 html.dark .sg-task-node.st-failed {
   border-color: rgba(239, 68, 68, 0.35);
   background: rgba(239, 68, 68, 0.16);
@@ -2183,8 +2417,9 @@ html.dark .sg-task-node.st-running {
   background: rgba(59, 130, 246, 0.16);
 }
 html.dark .sg-task-node.is-active {
-  border-color: rgba(245, 158, 11, 0.35);
-  background: rgba(245, 158, 11, 0.16);
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18), 0 6px 18px rgba(56, 189, 248, 0.28);
 }
 html.dark .sg-task-name {
   color: var(--am-text);
@@ -2307,7 +2542,7 @@ html.dark .sg-recent-text {
 }
 /* 输出文档泳道暗色覆盖：分隔线 / 标题 / chip 底色与边框 / 空态文字，白天原值不变 */
 html.dark .sg-doc-lane {
-  border-top-color: var(--am-border-soft);
+  border-top-color: rgba(96, 165, 250, 0.28);
 }
 html.dark .sg-doc-title {
   color: var(--am-text-secondary);
@@ -2322,10 +2557,10 @@ html.dark .sg-doc-chip {
   color: var(--am-text-secondary);
 }
 html.dark .sg-doc-chip:hover {
-  border-color: rgba(245, 158, 11, 0.35);
+  border-color: rgba(56, 189, 248, 0.45);
 }
 html.dark .sg-doc-group.is-active .sg-doc-chip {
-  border-color: rgba(245, 158, 11, 0.35);
+  border-color: rgba(56, 189, 248, 0.45);
 }
 html.dark .sg-doc-stat .add {
   color: #4ade80;
@@ -2334,6 +2569,6 @@ html.dark .sg-doc-stat .del {
   color: #f87171;
 }
 html.dark .sg-doc-more {
-  color: rgba(245, 158, 11, 0.9);
+  color: #38bdf8;
 }
 </style>

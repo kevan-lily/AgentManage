@@ -190,6 +190,7 @@ export function relativeTime(ms) {
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import RoleAvatar from './RoleAvatar.vue'
+import { TASK_STATUS, isValidTaskStatus, taskStatusLabel } from '../../utils/taskStatus.js'
 
 // props：card 任务卡数据；agentDescMap 为 agent 名 → description 映射（容器侧注入，岗位识别用）。
 // 第三轮返工后本组件只做摘要展示 + drop 入队：编辑（标题/描述/附件/会话）在 TaskBoard 的编辑抽屉
@@ -223,6 +224,16 @@ const crewMembers = computed(() => (props.card.members || []).filter((m) => m &&
 
 // 最近活动时间：会话有新消息以 lastMessageAt 为准，其次 updatedAt / createdAt（relativeTime 普通块共享）
 const summaryTime = computed(() => relativeTime(props.card.lastMessageAt || props.card.updatedAt || props.card.createdAt))
+
+// 任务生命周期状态（2026-12-29）：旧卡缺 status 归一 todo；阻塞态悬停显示原因
+const taskStatus = computed(() => (isValidTaskStatus(props.card.status) ? props.card.status : 'todo'))
+const taskStatusLabelText = computed(() => taskStatusLabel(taskStatus.value))
+const statusReasonText = computed(() => (typeof props.card.statusReason === 'string' ? props.card.statusReason : ''))
+const taskStatusTip = computed(() => {
+  const base = TASK_STATUS[taskStatus.value]?.label || TASK_STATUS.todo.label
+  if (taskStatus.value === 'blocked' && statusReasonText.value) return `${base}：${statusReasonText.value}`
+  return `任务状态：${base}`
+})
 
 // 批量模式展开详情用：队员名单（排除队长，与 crewMembers 同口径）与创建时间
 const membersText = computed(() => {
@@ -281,6 +292,8 @@ function onDrop(e) {
     <div class="task-card-row">
       <RoleAvatar :role-key="leaderRole?.key || ''" :agent-name="card.leader" :size="24" />
       <span class="summary-title">{{ card.title || '未命名任务' }}</span>
+      <!-- 任务生命周期状态徽章（2026-12-29）：四态配色，阻塞态悬停看原因 -->
+      <span class="summary-status" :class="`is-${taskStatus}`" :title="taskStatusTip">{{ taskStatusLabelText }}</span>
       <el-tag v-if="leaderRole" size="small" effect="plain">{{ leaderRole.name }}</el-tag>
 
       <!-- 队员重叠小头像组（排除队长）：阵容一眼可见不占宽 -->
@@ -333,6 +346,10 @@ function onDrop(e) {
       <div class="detail-line">
         <span class="detail-label">创建时间</span>
         <span class="detail-value">{{ createdAtText }}</span>
+      </div>
+      <div class="detail-line">
+        <span class="detail-label">状态</span>
+        <span class="detail-value">{{ taskStatusLabelText }}<template v-if="taskStatus === 'blocked' && statusReasonText">（{{ statusReasonText }}）</template></span>
       </div>
       <div v-if="card.autoDeliver === true" class="detail-line">
         <span class="detail-label">自动交付</span>
@@ -409,6 +426,32 @@ function onDrop(e) {
   border-radius: 8px;
   background: var(--el-color-warning-light-8);
   color: var(--el-color-warning-dark-2);
+}
+
+/* 任务生命周期状态徽章（2026-12-29）：四态配色（待办灰 / 进行中蓝 / 已完成绿 / 阻塞红），与摘要行同高 */
+.summary-status {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.summary-status.is-todo {
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+}
+.summary-status.is-doing {
+  background: var(--el-color-primary-light-8);
+  color: var(--el-color-primary-dark-2);
+}
+.summary-status.is-done {
+  background: var(--el-color-success-light-8);
+  color: var(--el-color-success-dark-2);
+}
+.summary-status.is-blocked {
+  background: var(--el-color-danger-light-8);
+  color: var(--el-color-danger-dark-2);
 }
 
 /* 小任务徽章（2026-12-17）：success 色系与「未保存」warning 区分，同尺寸不破摘要行 */

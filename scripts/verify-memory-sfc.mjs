@@ -48,6 +48,7 @@ for (const file of files) {
       ['loadAll 不再并行读全部正文', loadAllBody.length > 0 && !loadAllBody.includes('readNote')],
       ['加载更多按钮存在', source.includes('加载更多')],
       ['按需加载入口 ensureNoteLoaded 存在', source.includes('function ensureNoteLoaded')],
+      ['getTagType 兜底为 primary，禁止空串触发 el-tag 校验警告', /function getTagType[\s\S]*?return typeMap\[tag\] \|\| 'primary'/.test(source)],
     ]
     for (const [name, ok] of contract) {
       if (!ok) {

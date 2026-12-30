@@ -94,10 +94,12 @@ export function isWorkingAgent(sessions, now = Date.now(), thresholdMs = 90_000)
 <script setup>
 // 界面与数据链：rangeDays 切换重新聚合（computed），refresh() 供 Dashboard 定时器与工作台页调用
 import { computed, onMounted, ref } from 'vue'
-import { Clock } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
+import { Calendar, Clock } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { useUsageStore } from '../../stores/usage.js'
 import { matchRole } from '../../constants/agentRoles.js'
+import { renderMarkdown } from '../../utils/sessionMarkdown.js'
 import RoleAvatar from './RoleAvatar.vue'
 import SessionMessagesDialog from '../project/SessionMessagesDialog.vue'
 import SessionDeleteButton from '../session/SessionDeleteButton.vue'
@@ -109,6 +111,7 @@ const props = defineProps({
 
 const store = useOpenCodeStore()
 const usageStore = useUsageStore()
+const router = useRouter()
 
 const loading = ref(false)
 const allSessions = ref([]) // 最近会话原始列表（refresh 时拉取）
@@ -152,6 +155,65 @@ async function refresh() {
   }
 }
 onMounted(refresh)
+
+// ===== 当日笔记（工作台快捷入口）=====
+// 日期按本机时区生成（YYYY-MM-DD），避免 UTC 跨日错位
+function todayLocalDate() {
+  const d = new Date()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+const todayNoteDate = ref(todayLocalDate())
+const todayNoteVisible = ref(false)
+const todayNoteText = ref('')
+const todayNoteExists = ref(false)
+const todayNoteLoading = ref(false)
+const todayNoteError = ref('')
+// 按钮状态点：今日在笔记清单里即视为「今日已记」
+const todayNoteHasToday = computed(() => (store.notesList || []).some((n) => n.date === todayNoteDate.value))
+// 当日正文 Markdown 渲染（复用现有 renderMarkdown）
+const todayNoteHtml = computed(() => renderMarkdown(todayNoteText.value))
+
+// 静默刷新笔记清单（只用于状态点；连接失败不影响按钮与正文）
+function refreshNotesListSilently() {
+  Promise.resolve().then(() => store.loadNotes()).catch(() => {})
+}
+
+async function loadTodayNote() {
+  todayNoteDate.value = todayLocalDate()
+  todayNoteLoading.value = true
+  todayNoteError.value = ''
+  try {
+    const r = await store.readNote(todayNoteDate.value)
+    todayNoteText.value = r?.text || ''
+    todayNoteExists.value = !!r?.exists
+  } catch (e) {
+    todayNoteError.value = e?.message || '读取失败'
+  } finally {
+    todayNoteLoading.value = false
+  }
+}
+
+function openTodayNote() {
+  todayNoteDate.value = todayLocalDate()
+  todayNoteVisible.value = true
+  loadTodayNote()
+  refreshNotesListSilently()
+}
+
+function refreshTodayNote() {
+  loadTodayNote()
+  refreshNotesListSilently()
+}
+
+function goDailyNotesPage() {
+  todayNoteVisible.value = false
+  router.push('/memory-daily')
+}
+
+// 挂载时拉一次笔记清单，给「今日笔记」按钮状态点用
+onMounted(refreshNotesListSilently)
 
 // 对外暴露 refresh：Dashboard 刷新定时器（briefingCardRef.value?.refresh()）与工作台页调用
 defineExpose({ refresh })
@@ -298,6 +360,17 @@ function outcomeTag(s) {
       </template>
 
       <div class="briefing-bar-right">
+        <el-button
+          size="small"
+          text
+          class="today-note-btn"
+          :title="todayNoteHasToday ? '今日已记' : '今日未记'"
+          @click="openTodayNote"
+        >
+          <el-icon><Calendar /></el-icon>
+          今日笔记
+          <span v-if="todayNoteHasToday" class="today-note-dot" aria-hidden="true" />
+        </el-button>
         <el-button size="small" text @click="refresh" :loading="loading">
           刷新
         </el-button>
@@ -359,6 +432,33 @@ function outcomeTag(s) {
             </div>
           </div>
         </div>
+      </div>
+    </el-drawer>
+
+    <!-- 当日笔记抽屉：展示 ~/.config/opencode/amui/notes/YYYY-MM-DD.md（只读） -->
+    <el-drawer v-model="todayNoteVisible" :size="'min(560px, 92vw)'" class="today-note-drawer">
+      <template #header>
+        <div class="today-note-header">
+          <span class="today-note-title">今日笔记 · {{ todayNoteDate }}</span>
+          <div class="today-note-actions">
+            <el-button size="small" text :loading="todayNoteLoading" @click="refreshTodayNote">刷新</el-button>
+            <el-button size="small" text @click="goDailyNotesPage">打开每日笔记页</el-button>
+          </div>
+        </div>
+      </template>
+      <div class="today-note-body" v-loading="todayNoteLoading">
+        <div v-if="todayNoteError" class="today-note-error">
+          <span>读取失败：{{ todayNoteError }}</span>
+          <el-button size="small" @click="loadTodayNote">重试</el-button>
+        </div>
+        <el-empty
+          v-else-if="!todayNoteLoading && (!todayNoteExists || !todayNoteText.trim())"
+          description="今日还没有笔记"
+          :image-size="64"
+        >
+          <el-button type="primary" size="small" @click="goDailyNotesPage">去每日笔记页</el-button>
+        </el-empty>
+        <div v-else-if="todayNoteHtml" class="today-note-markdown docs-markdown" v-html="todayNoteHtml"></div>
       </div>
     </el-drawer>
 
@@ -504,6 +604,46 @@ function outcomeTag(s) {
 .briefing-bar-right {
   margin-left: auto;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* 当日笔记入口：今日已记时文字后显示绿色小圆点 */
+.today-note-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: #22c55e;
+  display: inline-block;
+}
+
+/* 当日笔记抽屉 */
+.today-note-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.today-note-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--am-text);
+}
+.today-note-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.today-note-body {
+  min-height: 160px;
+}
+.today-note-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--am-text-secondary);
 }
 
 /* 明细抽屉头部与一句话总结 */
@@ -612,4 +752,105 @@ html.dark .stat-chip.danger {
   color: #fca5a5;
   background: rgba(239, 68, 68, 0.16);
 }
+/* 当日笔记 Markdown 排版：沿用项目文档预览的 .docs-markdown 样式 */
+.docs-markdown {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--am-text);
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.docs-markdown :deep(h1),
+.docs-markdown :deep(h2),
+.docs-markdown :deep(h3),
+.docs-markdown :deep(h4) {
+  margin: 14px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--am-text);
+  line-height: 1.4;
+}
+
+.docs-markdown :deep(h1) {
+  font-size: 16px;
+}
+
+.docs-markdown :deep(h2) {
+  font-size: 15px;
+}
+
+.docs-markdown :deep(p) {
+  margin: 0 0 8px;
+}
+
+.docs-markdown :deep(ul),
+.docs-markdown :deep(ol) {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+.docs-markdown :deep(li) {
+  margin: 2px 0;
+}
+
+.docs-markdown :deep(blockquote) {
+  margin: 0 0 8px;
+  padding: 4px 10px;
+  border-left: 3px solid var(--am-border);
+  color: var(--am-text-secondary);
+  background: var(--am-bg-card);
+}
+
+.docs-markdown :deep(code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--am-bg-hover);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.docs-markdown :deep(pre) {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--am-bg-hover);
+  overflow-x: auto;
+}
+
+.docs-markdown :deep(pre code) {
+  padding: 0;
+  background: transparent;
+}
+
+.docs-markdown :deep(table) {
+  margin: 0 0 8px;
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+
+.docs-markdown :deep(th),
+.docs-markdown :deep(td) {
+  padding: 4px 8px;
+  border: 1px solid var(--am-border-soft);
+  text-align: left;
+}
+
+.docs-markdown :deep(th) {
+  background: var(--am-bg-hover);
+  font-weight: 600;
+}
+
+.docs-markdown :deep(hr) {
+  margin: 12px 0;
+  border: none;
+  border-top: 1px solid var(--am-border-soft);
+}
+
+.docs-markdown :deep(a) {
+  color: var(--el-color-primary);
+}
+
+
 </style>

@@ -169,7 +169,7 @@ import { marked } from 'marked'
 import { ElMessage } from 'element-plus'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
-// 数据源：插件 docs.tree / docs.read（白名单根：接口文档 ~/Desktop/HttpFile、
+// 数据源：插件 docs.tree / docs.read（白名单根：接口文档 ~/Documents/Project/api_doc、
 // Apollo 配置 ~/Documents/Project/apollo_config，支持 .xml；
 // 全局配置 ~/.config/opencode 分组界面已撤销、项目文档 ~/Desktop/WorkStation 归项目概览卡）。
 // 旧版内置演示数据已退役；符号链接不跟随，白名单外文件不展示
@@ -257,7 +257,7 @@ const stats = ref({
 
 // 分组根 id 的路径提示（组头右侧小字）；project 根已移入项目概览卡，不在本树展示
 const rootTitleMap = {
-  httpfile: '~/Desktop/HttpFile',
+  httpfile: '~/Documents/Project/api_doc',
   apollo: '~/Documents/Project/apollo_config',
   projectdoc: '~/Documents/Project/project_doc'
 }

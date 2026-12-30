@@ -51,7 +51,7 @@ export function buildNewTaskDropInput(defaultLeader, agentName) {
 </script>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import TaskCard from './TaskCard.vue'
@@ -78,6 +78,13 @@ onMounted(async () => {
   } catch (e) {
     ElMessage.error('加载任务卡失败: ' + e.message)
   }
+  // 任务生命周期状态（2026-12-29）：挂载即启动事件流并做一次全量对账；卸载时停止连接
+  store.startTaskEventStream()
+  store.syncTaskStatuses()
+})
+
+onBeforeUnmount(() => {
+  store.stopTaskEventStream()
 })
 
 // 队员岗位识别映射：agent 名 → description（matchRole 靠岗位名前缀匹配）

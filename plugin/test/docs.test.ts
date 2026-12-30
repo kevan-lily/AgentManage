@@ -281,9 +281,9 @@ describe("readDocFile：读白名单内文本文件", () => {
 })
 
 describe("DEFAULT_DOC_ROOTS：默认根清单与生产白名单规则", () => {
-  it("默认清单含四个根：全局配置 / 接口文档 HttpFile / Apollo 配置 / 项目文档", () => {
+  it("默认清单含四个根：全局配置 / 接口文档 api_doc / Apollo 配置 / 项目文档", () => {
     expect(DEFAULT_DOC_ROOTS.map((r) => r.id)).toEqual(["global", "httpfile", "apollo", "project"])
-    expect(nodePath.basename(DEFAULT_DOC_ROOTS[1].root)).toBe("HttpFile")
+    expect(nodePath.basename(DEFAULT_DOC_ROOTS[1].root)).toBe("api_doc")
     expect(nodePath.basename(DEFAULT_DOC_ROOTS[2].root)).toBe("apollo_config")
     expect(nodePath.basename(DEFAULT_DOC_ROOTS[3].root)).toBe("WorkStation")
     // 项目根：全项目目录递归收 .md（各项目 AGENTS.md/README.md/docs）

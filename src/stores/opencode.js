@@ -4,6 +4,9 @@ import { getOpencodeClient, getAmuiRpc } from '@/api/client.js'
 import { useConnectionStore } from '@/stores/connection.js'
 import { parseJsonc } from '@/utils/jsonc.js'
 import { parseAgentFile, extractPersona } from '@/utils/agentfile.js'
+import { toSessionList } from '@/utils/sessionGraph.js'
+import { planTaskStatusUpdates } from '@/utils/taskStatus.js'
+import { createEventStream } from '@/utils/opencodeEventStream.js'
 
 // OpenCode 配置数据链 store：读走内置 GET /api/config（合并生效结果）+ 插件 RPC 读原文；
 // 写走插件 RPC 直写用户级 ~/.config/opencode/opencode.json（不碰 OpenChamber 托管文件）
@@ -808,6 +811,101 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     await loadTaskboard()
   }
 
+  // ===== 任务生命周期状态（2026-12-29）：关联会话真实事实自动推导 + 全量对账 + 事件流实时刷新 =====
+  // 对账拉取会话列表与运行中映射的条数上限（与 SessionGraphPage 同一口径）
+  const TASK_STATUS_SESSION_LIMIT = 500
+  // 事件到达后的合并节流（毫秒）：一次执行过程会连续来多个事件，合并成一次对账
+  const TASK_STATUS_THROTTLE_MS = 300
+
+  // 对账进行中标记（防止并发对账互相覆盖写盘）
+  let taskStatusSyncing = false
+  // 对账期间又有新事件到达：本轮结束后补跑一次
+  let taskStatusSyncPending = false
+  // 事件流连接管理器与节流定时器（stop 时清理）
+  let taskEventStream = null
+  let taskStatusThrottleTimer = null
+
+  // 全量对账：拉 session.list + session.active → 推导各卡状态 → 只对有差异的卡调 taskboard.status
+  async function syncTaskStatuses() {
+    if (taskStatusSyncing) {
+      taskStatusSyncPending = true
+      return
+    }
+    if (!taskCards.value.length) return
+    taskStatusSyncing = true
+    try {
+      const client = await getOpencodeClient()
+      const [listRes, activeRes] = await Promise.all([
+        client.session.list({ limit: TASK_STATUS_SESSION_LIMIT }),
+        client.session.active()
+      ])
+      const sessions = toSessionList(listRes)
+      const activeMap = activeRes && typeof activeRes === 'object' && activeRes.data && typeof activeRes.data === 'object'
+        ? activeRes.data
+        : activeRes && typeof activeRes === 'object' ? activeRes : {}
+      const updates = planTaskStatusUpdates(taskCards.value, sessions, activeMap)
+      if (!updates.length) return
+      const rpc = await getAmuiRpc()
+      const updatedCards = new Map()
+      for (const item of updates) {
+        try {
+          const res = await rpc.taskboardStatus({ id: item.id, status: item.status, reason: item.reason, by: 'auto' })
+          if (res && res.card) updatedCards.set(item.id, res.card)
+        } catch (e) {
+          // 单卡失败（例如对账途中卡被删除）不阻断其他卡
+          console.warn(`[taskStatus] 更新任务卡状态失败 ${item.id}:`, e?.message || e)
+        }
+      }
+      if (updatedCards.size > 0) {
+        taskCards.value = taskCards.value.map((card) => updatedCards.get(card.id) || card)
+      }
+    } catch (e) {
+      console.warn('[taskStatus] 状态对账失败:', e?.message || e)
+    } finally {
+      taskStatusSyncing = false
+      if (taskStatusSyncPending) {
+        taskStatusSyncPending = false
+        scheduleTaskStatusSync()
+      }
+    }
+  }
+
+  // 事件节流：300ms 内多次事件合并为一次对账
+  function scheduleTaskStatusSync() {
+    if (taskStatusThrottleTimer !== null) return
+    taskStatusThrottleTimer = setTimeout(() => {
+      taskStatusThrottleTimer = null
+      syncTaskStatuses()
+    }, TASK_STATUS_THROTTLE_MS)
+  }
+
+  // 启动任务事件流：任务板挂载时调用（幂等）；建链成功与事件到达都触发对账
+  function startTaskEventStream() {
+    if (taskEventStream) return
+    taskEventStream = createEventStream({
+      subscribe: async (input, opts) => {
+        const client = await getOpencodeClient()
+        return client.event.subscribe(input, opts)
+      },
+      onConnected: () => { syncTaskStatuses() },
+      onEvent: () => { scheduleTaskStatusSync() },
+      onError: (e) => { console.warn('[taskStatus] 事件流连接异常:', e?.message || e) }
+    })
+    taskEventStream.start()
+  }
+
+  // 停止任务事件流：任务板卸载时调用，清掉重连与节流定时器
+  function stopTaskEventStream() {
+    if (taskEventStream) {
+      taskEventStream.stop()
+      taskEventStream = null
+    }
+    if (taskStatusThrottleTimer !== null) {
+      clearTimeout(taskStatusThrottleTimer)
+      taskStatusThrottleTimer = null
+    }
+  }
+
   // ===== 跨页新建任务卡请求通道：主页员工事项「＋ 新建任务卡」按钮置位后跳工作台，
   // TaskBoard 挂载时消费置位标志自动开新建抽屉（路由无 keep-alive，挂载即到页时机；
   // 读即清语义：消费或导航失败都不残留，避免下次进工作台误弹抽屉）=====
@@ -963,6 +1061,10 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     loadTaskboard,
     saveTaskboard,
     removeTaskboard,
+    syncTaskStatuses,
+    scheduleTaskStatusSync,
+    startTaskEventStream,
+    stopTaskEventStream,
     requestNewTaskCard,
     consumePendingNewTaskCard,
     backupBusyRef,

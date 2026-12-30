@@ -17,6 +17,14 @@
     @keydown.enter.prevent="onOpen"
     @keydown.space.prevent="onOpen"
   >
+    <!-- 根会话卡整卡进度条（2026-12-29 用户要求）：宽度 = 上下文百分比，按使用分档渐变铺底 -->
+    <span
+      v-if="isRoot && contextKnown"
+      class="sg-context-fill"
+      :class="'lv-' + contextLevel"
+      :style="{ width: contextFillWidth }"
+      aria-hidden="true"
+    />
     <!-- 左侧岗位色竖条（主色标识） -->
     <span class="sg-node-bar" />
 
@@ -43,6 +51,12 @@
           <span class="st-text">{{ statusLabel }}</span>
         </span>
         <span class="sg-duration" title="会话耗时">{{ durationText }}</span>
+        <span
+          v-if="isRoot && contextKnown"
+          class="sg-context-text"
+          :class="'lv-' + contextLevel"
+          :title="contextTitle"
+        >上下文 {{ contextPercent }}%</span>
       </div>
       <div v-if="files.length > 0" class="sg-files">
         <button
@@ -60,8 +74,8 @@
       </div>
     </div>
 
-    <!-- 状态标识装饰：运行中顶部扫光条（不改结构，不参与交互） -->
-    <span v-if="isWorkingLike" class="sg-running-sheen" aria-hidden="true" />
+    <!-- 状态标识装饰：运行中顶部扫光条（不改结构，不参与交互）；根卡改用柔和呼吸光不扫光 -->
+    <span v-if="isWorkingLike && !isRoot" class="sg-running-sheen" aria-hidden="true" />
   </div>
 </template>
 
@@ -70,13 +84,16 @@ import { computed } from 'vue'
 import RoleAvatar from '../workbench/RoleAvatar.vue'
 import AgentRoleFx from './AgentRoleFx.vue'
 import { GRAPH_STATUS, ROLE_COLORS, formatDuration } from '../../utils/sessionGraph.js'
+import { formatContextTokens } from '../../utils/sessionContext.js'
 
 const props = defineProps({
   // 图谱节点（buildSessionGraph 产物）：
   // { id, title, agent, status, roleKey, fx, roleLabel, color, created, updated, durationMs, files: [] }
   node: { type: Object, default: () => ({}) },
   // 是否根会话卡片（根节点不可点击、尺寸更大）
-  isRoot: { type: Boolean, default: false }
+  isRoot: { type: Boolean, default: false },
+  // 根会话上下文用量（2026-12-29）：{ used, limit, percent, ratio, level, exceeded, model }，根卡整卡进度条用
+  contextUsage: { type: Object, default: () => ({ used: 0, limit: 0, percent: 0, ratio: 0, level: 0, exceeded: false, model: '' }) }
 })
 
 const emit = defineEmits(['open', 'open-file'])
@@ -124,6 +141,26 @@ const roleColor = computed(() => {
 })
 
 const durationText = computed(() => formatDuration(props.node?.durationMs) || '—')
+
+// 根卡上下文进度（2026-12-29）：窗口上限已知才展示；进度条宽度钳制 0~100，文案保留真实百分比（可超 100）
+const contextLimit = computed(() => Number(props.contextUsage?.limit) || 0)
+const contextKnown = computed(() => contextLimit.value > 0)
+const contextPercent = computed(() => {
+  const p = Number(props.contextUsage?.percent)
+  return Number.isFinite(p) ? Math.max(0, Math.round(p)) : 0
+})
+const contextFillWidth = computed(() => Math.min(100, Math.max(0, contextPercent.value)) + '%')
+const contextLevel = computed(() => {
+  if (props.contextUsage?.exceeded) return 2
+  const lv = Number(props.contextUsage?.level) || 0
+  if (lv >= 2) return 2
+  if (lv >= 1) return 1
+  return 0
+})
+const contextTitle = computed(() => {
+  const used = Number(props.contextUsage?.used) || 0
+  return `上下文已用 ${formatContextTokens(used)} / ${formatContextTokens(contextLimit.value)}（${contextPercent.value}%）`
+})
 
 // 创建时间标识（时间线顺序依据）：月-日 时:分
 function clockText(ts) {
@@ -181,6 +218,24 @@ function onFile(f) {
   outline: none;
 }
 
+/* 根卡整卡进度条（2026-12-29）：渐变铺底宽度按上下文百分比，位于内容之下不挡文字 */
+.sg-context-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition: width 0.45s ease;
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.08) 0%, rgba(59, 130, 246, 0.26) 100%);
+}
+.sg-context-fill.lv-1 {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.09) 0%, rgba(245, 158, 11, 0.28) 100%);
+}
+.sg-context-fill.lv-2 {
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.1) 0%, rgba(239, 68, 68, 0.3) 100%);
+}
+
 /* 岗位色竖条 */
 .sg-node-bar {
   position: absolute;
@@ -189,11 +244,13 @@ function onFile(f) {
   bottom: 0;
   width: 4px;
   background: var(--role-color);
+  z-index: 1;
 }
 
 /* 头像容器：装饰动效外圈铺在头像周围 */
 .sg-node-avatar {
   position: relative;
+  z-index: 1;
   flex-shrink: 0;
   width: 34px;
   height: 34px;
@@ -212,6 +269,8 @@ function onFile(f) {
 }
 
 .sg-node-main {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -307,6 +366,18 @@ function onFile(f) {
   font-variant-numeric: tabular-nums;
 }
 
+/* 根卡上下文百分比文案（2026-12-29）：与进度条分档同色 */
+.sg-context-text {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #2563eb;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sg-context-text.lv-1 { color: #d97706; }
+.sg-context-text.lv-2 { color: #dc2626; }
+
 /* 文件 chips 行 */
 .sg-files {
   display: flex;
@@ -384,9 +455,39 @@ function onFile(f) {
   left: -40%;
   width: 40%;
   height: 100%;
+  z-index: 1;
   pointer-events: none;
   background: linear-gradient(100deg, transparent 0%, rgba(59, 130, 246, 0.12) 50%, transparent 100%);
   animation: sg-sheen 2.2s linear infinite;
+}
+
+/* 根卡运行中特效（2026-12-29 用户要求换一种、不要太明显）：去掉扫光，改为缓慢柔和的边框呼吸光 */
+.sg-node.is-root.status-running,
+.sg-node.is-root.status-executing {
+  border-color: rgba(37, 99, 235, 0.4);
+  animation: sg-root-breathe 3.2s ease-in-out infinite;
+}
+@keyframes sg-root-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.05);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12), 0 4px 14px rgba(37, 99, 235, 0.08);
+  }
+}
+/* 根卡头像弹跳收敛为轻微（2026-12-29：卡片整体特效不要太明显，区别于时间线小头像的明显跳动） */
+.sg-node.is-root :deep(.role-avatar.is-working) {
+  animation: sg-root-avatar-bounce 1.6s ease-in-out infinite;
+}
+@keyframes sg-root-avatar-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.03);
+  }
 }
 
 @keyframes sg-pulse {

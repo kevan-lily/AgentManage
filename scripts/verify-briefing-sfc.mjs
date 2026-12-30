@@ -361,6 +361,28 @@ if (descriptor.template) {
   }
 }
 
+// ---------- 7.5 当日笔记入口与抽屉（2026-12-30） ----------
+assert(
+  source.includes('今日笔记') && source.includes('today-note-drawer') && source.includes('today-note-markdown') && source.includes('打开每日笔记页'),
+  '当日笔记：模板含按钮、抽屉、Markdown 与跳转入口'
+)
+assert(
+  source.indexOf('今日笔记') > -1 && source.indexOf('今日笔记') < source.indexOf('@click="refresh"'),
+  '当日笔记按钮位于「刷新」按钮之前'
+)
+assert(
+  /function todayLocalDate\(\)/.test(source) && /function openTodayNote\(\)/.test(source) && /function loadTodayNote\(\)/.test(source) && /function goDailyNotesPage\(\)/.test(source),
+  '当日笔记：日期/打开/读取/跳转函数齐全'
+)
+assert(
+  /store\.readNote\(todayNoteDate\.value\)/.test(source) && /router\.push\('\/memory-daily'\)/.test(source) && /renderMarkdown\(todayNoteText\.value\)/.test(source) && /import \{ Calendar, Clock \} from '@element-plus\/icons-vue'/.test(source),
+  '当日笔记：复用 store.readNote 与 renderMarkdown，跳 /memory-daily，导入 Calendar'
+)
+assert(
+  !/todayNoteDate\s*=\s*ref\(new Date\(\)\.toISOString\(\)/.test(source) && /getFullYear\(\)/.test(source),
+  '当日笔记：日期按本机时区生成，不用 UTC'
+)
+
 // ---------- 8. AGENT_ROLES 联动健全性：岗位徽章文案来自 AGENT_ROLES.name ----------
 assert(AGENT_ROLES.length >= 8, `AGENT_ROLES 岗位数 ≥8（实际 ${AGENT_ROLES.length}）`)
 

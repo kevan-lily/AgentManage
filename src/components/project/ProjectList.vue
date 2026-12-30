@@ -92,6 +92,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Plus, Refresh } from '@element-plus/icons-vue'
 import ProjectCard from './ProjectCard.vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
+import { loadProjectDocsOverview, summarizeProjectDocs } from '../../utils/projectDocs.js'
 
 const router = useRouter()
 const store = useOpenCodeStore()
@@ -166,7 +167,8 @@ function openRememberDialog() {
   rememberDialogVisible.value = true
 }
 
-// 提交记住：重复目录（已记住）提示后直接关闭（幂等）
+// 提交记住：重复目录（已记住）提示后直接关闭（幂等，不重复预读）；
+// 新记住成功后后台预读项目文档与最近提交（读取失败只追加提示，不当作记住失败）
 async function submitRemember() {
   const dir = rememberDirectory.value.trim()
   if (!dir) return
@@ -175,11 +177,47 @@ async function submitRemember() {
     const already = store.rememberedProjects.some((e) => e.directory === dir)
     await store.rememberProject(dir)
     rememberDialogVisible.value = false
-    ElMessage.success(already ? '该目录已在最近项目里（已置顶）' : '已记住项目目录')
+    if (already) {
+      ElMessage.success('该目录已在最近项目里（已置顶）')
+      return
+    }
+    // 记住体验不被预读拖慢：对话框先关、成功即提示，预读放后台完成后再补 toast
+    const name = directoryName(dir)
+    ElMessage.success(`已记住 ${name}，正在后台读取文档与提交记录...`)
+    readAfterRemember(dir, name)
   } catch (e) {
     ElMessage.error('记住失败: ' + (e?.message || e))
   } finally {
     remembering.value = false
+  }
+}
+
+// 记住成功后的文档与提交预读：loadProjectDocsOverview 单路失败降级不抛错；
+// 全部成功一条 toast 汇总读取结果，部分失败追加 warning 提示（可稍后在详情页查看）
+async function readAfterRemember(dir, name) {
+  const overview = await loadProjectDocsOverview(dir)
+  const docsFailed = !!overview.error?.docs
+  const commitsFailed = !!overview.error?.commits
+  if (docsFailed && commitsFailed) {
+    // 两路都失败：记住本身仍成功，只追加读取失败提示
+    ElMessage.success(`已记住 ${name}`)
+    ElMessage.warning('项目文档与提交记录读取失败，可稍后在项目详情页查看')
+    return
+  }
+  const stats = summarizeProjectDocs(overview.docs)
+  const parts = []
+  if (!commitsFailed) parts.push(`提交 ${overview.commits.length} 条`)
+  if (!docsFailed) {
+    parts.push(`接口文档 ${stats.apiFiles} 个`)
+    parts.push(`项目文档 ${stats.projectFiles} 个`)
+    parts.push(`Apollo 配置 ${stats.apolloFiles} 个`)
+  }
+  ElMessage.success(`已记住 ${name} 并读取：${parts.join(' · ')}`)
+  if (docsFailed || commitsFailed) {
+    const failedNames = [docsFailed ? '项目文档' : '', commitsFailed ? '提交记录' : '']
+      .filter(Boolean)
+      .join('与')
+    ElMessage.warning(`${failedNames}读取失败，可稍后在项目详情页查看`)
   }
 }
 

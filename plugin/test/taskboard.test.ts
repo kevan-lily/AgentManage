@@ -10,6 +10,8 @@ import {
   type TaskCard,
   type TaskCardAttachment,
   AttachmentError,
+  MAX_STATUS_HISTORY,
+  TaskStatusError,
   defaultTaskboardPath,
   listTaskCards,
   readAttachment,
@@ -17,6 +19,7 @@ import {
   removeTaskCard,
   saveAttachment,
   saveTaskCard,
+  updateTaskStatus,
 } from "../src/services/taskboard.ts"
 /** 每个用例独立临时目录，结束后清理 */
 const tempDirs: string[] = []
@@ -42,6 +45,7 @@ function makeCallContext<
     | "taskboard.list"
     | "taskboard.save"
     | "taskboard.remove"
+    | "taskboard.status"
     | "taskboard.attachment.save"
     | "taskboard.attachment.get"
     | "taskboard.attachment.remove",
@@ -775,11 +779,12 @@ describe("attachments RPC 链路（createHandlers）", () => {
     expect(result && "issues" in result ? (result.issues?.length ?? 0) : 0).toBeGreaterThan(0)
   })
 })
-/** 附件三个 RPC 方法名：错误码用例复用 */
+/** 附件三个 RPC 方法名 + 状态更新：错误码用例复用 */
 type AttachmentMethod =
   | "taskboard.attachment.save"
   | "taskboard.attachment.get"
   | "taskboard.attachment.remove"
+  | "taskboard.status"
 /** 记录 ctx.error 调用的假上下文：error 抛标记错误，用来断言 handler 是否走了业务错误通道 */
 function makeRecordingContext<M extends AttachmentMethod>(): {
   context: RpcCallContext<typeof Amui["methods"][M]>
@@ -883,5 +888,165 @@ describe("attachments：业务错误码与 RPC 边界透传", () => {
       handlers["taskboard.attachment.save"]({ name: "a.txt", mime: "", dataBase64: "" }, context),
     ).rejects.toThrow("附件内容为空")
     expect(calls).toHaveLength(0)
+  })
+})
+describe("updateTaskStatus / taskboard.status：任务生命周期状态（2026-12-29）", () => {
+  it("旧卡缺 status 字段：listTaskCards 归一 status=todo、statusReason=\"\"、statusHistory=[]", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    writeFixture(taskboardPath, [makeCard({ id: "old" })])
+    const cards = await listTaskCards(taskboardPath)
+    expect(cards[0].status).toBe("todo")
+    expect(cards[0].statusReason).toBe("")
+    expect(cards[0].statusHistory).toEqual([])
+  })
+  it("非法 status 与非法历史条目归一：status 回落 todo，坏历史条目丢弃、合法条目保留", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    writeFixture(taskboardPath, [
+      makeCard({
+        id: "dirty",
+        status: "weird" as unknown as TaskCard["status"],
+        statusReason: 123 as unknown as string,
+        statusHistory: [
+          { from: "todo", to: "doing", at: 1000, by: "auto", reason: "" },
+          { from: "todo", to: "nope", at: 2000, by: "auto", reason: "" },
+          { from: "todo", to: "done", at: "x", by: "auto", reason: "" },
+          { from: "doing", to: "done", at: 3000, by: "bot", reason: "" },
+          { from: "doing", to: "done", at: 4000, by: "user", reason: 5 },
+        ] as unknown as TaskCard["statusHistory"],
+      }),
+    ])
+    const cards = await listTaskCards(taskboardPath)
+    expect(cards[0].status).toBe("todo")
+    expect(cards[0].statusReason).toBe("")
+    expect(cards[0].statusHistory).toEqual([
+      { from: "todo", to: "doing", at: 1000, by: "auto", reason: "" },
+    ])
+  })
+  it("新建卡默认状态：status=todo、statusReason=\"\"、statusHistory=[] 并落盘", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const card = await saveTaskCard(taskboardPath, makeInput({}))
+    expect(card.status).toBe("todo")
+    expect(card.statusReason).toBe("")
+    expect(card.statusHistory).toEqual([])
+    const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
+    expect(onDisk.cards[0].status).toBe("todo")
+  })
+  it("saveTaskCard 更新不传状态字段：保留卡上既有 status、statusReason 与 statusHistory", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const created = await saveTaskCard(taskboardPath, makeInput({}))
+    await updateTaskStatus(taskboardPath, { id: created.id, status: "doing" })
+    const updated = await saveTaskCard(taskboardPath, {
+      id: created.id,
+      title: "改标题",
+      description: created.description,
+      leader: created.leader,
+      members: created.members,
+    })
+    expect(updated.title).toBe("改标题")
+    expect(updated.status).toBe("doing")
+    expect(updated.statusHistory?.length).toBe(1)
+  })
+  it("updateTaskStatus：todo → doing 更新状态并追加历史，reason 缺省为空串、by 缺省 auto", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const created = await saveTaskCard(taskboardPath, makeInput({}))
+    const before = created.updatedAt
+    const card = await updateTaskStatus(taskboardPath, { id: created.id, status: "doing" })
+    expect(card.status).toBe("doing")
+    expect(card.statusReason).toBe("")
+    expect(card.statusHistory).toHaveLength(1)
+    expect(card.statusHistory?.[0]).toMatchObject({ from: "todo", to: "doing", by: "auto", reason: "" })
+    expect(card.statusHistory?.[0].at).toBeGreaterThan(0)
+    expect(card.updatedAt).toBeGreaterThanOrEqual(before)
+    const onDisk = JSON.parse(readFileSync(taskboardPath, "utf8")) as { cards: TaskCard[] }
+    expect(onDisk.cards[0].status).toBe("doing")
+    expect(onDisk.cards[0].statusHistory).toHaveLength(1)
+  })
+  it("updateTaskStatus：doing → blocked 写原因，blocked → done 清空原因并追加第二条历史", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const created = await saveTaskCard(taskboardPath, makeInput({}))
+    await updateTaskStatus(taskboardPath, { id: created.id, status: "doing" })
+    const blocked = await updateTaskStatus(taskboardPath, {
+      id: created.id,
+      status: "blocked",
+      reason: "关联会话失败：任务 A",
+    })
+    expect(blocked.status).toBe("blocked")
+    expect(blocked.statusReason).toBe("关联会话失败：任务 A")
+    const done = await updateTaskStatus(taskboardPath, { id: created.id, status: "done" })
+    expect(done.status).toBe("done")
+    expect(done.statusReason).toBe("")
+    expect(done.statusHistory?.map((h) => `${h.from}->${h.to}`)).toEqual(["todo->doing", "doing->blocked", "blocked->done"])
+  })
+  it("updateTaskStatus：状态相同原因不同只更新原因不追加历史；全相同幂等不写盘", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const created = await saveTaskCard(taskboardPath, makeInput({}))
+    await updateTaskStatus(taskboardPath, { id: created.id, status: "blocked", reason: "原因一" })
+    const changed = await updateTaskStatus(taskboardPath, { id: created.id, status: "blocked", reason: "原因二" })
+    expect(changed.statusReason).toBe("原因二")
+    expect(changed.statusHistory).toHaveLength(1)
+    const rawBefore = readFileSync(taskboardPath, "utf8")
+    const same = await updateTaskStatus(taskboardPath, { id: created.id, status: "blocked", reason: "原因二" })
+    expect(same.updatedAt).toBe(changed.updatedAt)
+    expect(readFileSync(taskboardPath, "utf8")).toBe(rawBefore)
+  })
+  it("updateTaskStatus：状态历史超过 MAX_STATUS_HISTORY 条时裁掉最旧", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const history = Array.from({ length: MAX_STATUS_HISTORY + 5 }, (_, i) => ({
+      from: "todo" as const,
+      to: "doing" as const,
+      at: i + 1,
+      by: "auto" as const,
+      reason: "",
+    }))
+    writeFixture(taskboardPath, [makeCard({ id: "long", status: "todo", statusHistory: history })])
+    const card = await updateTaskStatus(taskboardPath, { id: "long", status: "done" })
+    expect(card.statusHistory).toHaveLength(MAX_STATUS_HISTORY)
+    expect(card.statusHistory?.[MAX_STATUS_HISTORY - 1].to).toBe("done")
+    // 初始 105 条读盘归一已裁成最近 100 条（at=6..105），追加新条目再裁最旧，首条 at=7
+    expect(card.statusHistory?.[0].at).toBe(7)
+  })
+  it("updateTaskStatus：非法状态/id 空/by 非法/reason 非字符串抛 TaskStatusError(code=task_status_invalid)", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const created = await saveTaskCard(taskboardPath, makeInput({}))
+    const cases: Array<{ id: string; status: string; reason?: unknown; by?: string }> = [
+      { id: "", status: "doing" },
+      { id: created.id, status: "nope" },
+      { id: created.id, status: "doing", by: "bot" },
+      { id: created.id, status: "doing", reason: 123 },
+    ]
+    for (const input of cases) {
+      const error = await captureError(updateTaskStatus(taskboardPath, input as Parameters<typeof updateTaskStatus>[1]))
+      expect(error).toBeInstanceOf(TaskStatusError)
+      expect((error as TaskStatusError).code).toBe("task_status_invalid")
+    }
+  })
+  it("updateTaskStatus：任务卡不存在抛 TaskStatusError(code=task_not_found)", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    writeFixture(taskboardPath, [makeCard({ id: "seed" })])
+    const error = await captureError(updateTaskStatus(taskboardPath, { id: "missing", status: "done" }))
+    expect(error).toBeInstanceOf(TaskStatusError)
+    expect((error as TaskStatusError).code).toBe("task_not_found")
+    expect((error as TaskStatusError).message).toBe("任务卡不存在: missing")
+  })
+  it("handler taskboard.status：成功返回 { card }；TaskStatusError 走 ctx.error 业务码", async () => {
+    const taskboardPath = makeTempTaskboardPath()
+    const created = await saveTaskCard(taskboardPath, makeInput({}))
+    const handlers = createHandlers({ configHome: makeTempConfigHome(), taskboardPath })
+    const ok = (await handlers["taskboard.status"](
+      { id: created.id, status: "done" },
+      makeCallContext<"taskboard.status">(),
+    )) as { card: TaskCard }
+    expect(ok.card.status).toBe("done")
+    const { context, calls } = makeRecordingContext<"taskboard.status">()
+    await expect(
+      handlers["taskboard.status"]({ id: "missing", status: "done" }, context),
+    ).rejects.toThrow("ReturnedRpcError 标记")
+    expect(calls).toHaveLength(1)
+    expect(calls[0][0]).toBe("task_not_found")
+    const invalid = makeRecordingContext<"taskboard.status">()
+    await expect(
+      handlers["taskboard.status"]({ id: created.id, status: "nope" }, invalid.context),
+    ).rejects.toThrow("ReturnedRpcError 标记")
+    expect(invalid.calls[0][0]).toBe("task_status_invalid")
   })
 })

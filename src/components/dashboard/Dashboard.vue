@@ -8,6 +8,11 @@
       <InsightStream ref="insightStreamRef" />
     </div>
 
+    <!-- 员工任务量占比行：Agent 思维片段下方、员工事项上方（方案 D：堆叠条 + 固定高度滚动图例；3s/10s 自治刷新） -->
+    <div class="taskchart-row">
+      <AgentTaskChart />
+    </div>
+
     <!-- 员工事项行：首页员工事项卡片网格独占整行（容器复用 insight-row 的网格独占模式，单卡自然占满） -->
     <div class="briefing-row">
       <AgentMatters ref="briefingCardRef" />
@@ -52,6 +57,7 @@ import DocumentTree from './DocumentTree.vue'
 import ProjectStats from './ProjectStats.vue'
 import DdlAuditCard from './DdlAuditCard.vue'
 import AgentMatters from './AgentMatters.vue'
+import AgentTaskChart from './AgentTaskChart.vue'
 import GitAdminLog from './GitAdminLog.vue'
 
 const usageStore = useUsageStore()
@@ -108,6 +114,7 @@ async function refreshAllComponents() {
     ddlAuditRef.value.refresh()
   }
   // 员工事项卡与 Git 提交日志卡不再由全局定时器刷新：员工事项 3s/10s、Git 日志 20s 均已自治刷新（去向：Task 1 AgentMatters.vue / Task 3 GitAdminLog.vue），避免重复拉数
+  // 员工任务量占比卡同样 3s/10s 自治刷新，不进入此函数
 }
 
 // 停止自动刷新
@@ -142,6 +149,15 @@ onUnmounted(() => {
 
 /* 第一行：思维片段独占整行（auto-fit 单卡自然占满，保留以兼容窄容器回落） */
 .insight-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* 员工任务量占比行：位于思维片段与员工事项之间（复用 briefing-row 的网格独占模式） */
+.taskchart-row {
   width: 100%;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));

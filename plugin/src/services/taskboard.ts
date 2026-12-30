@@ -51,6 +51,20 @@ export interface TaskCardAttachment {
 interface AttachmentMeta extends TaskCardAttachment {
   storedName: string
 }
+/** 任务生命周期状态（2026-12-29）：待办 / 进行中 / 已完成 / 阻塞（关联会话失败或被中断） */
+export type TaskStatus = "todo" | "doing" | "done" | "blocked"
+/** 任务状态合法枚举（校验与归一用） */
+export const TASK_STATUSES: readonly TaskStatus[] = ["todo", "doing", "done", "blocked"]
+/** 状态历史最多保留条数：超出裁掉最旧（自动流转是高频动作，防止文件无限膨胀） */
+export const MAX_STATUS_HISTORY = 100
+/** 状态历史条目：流转前后状态、时间、触发者（auto 自动推导 / user 手动）与原因 */
+export interface TaskStatusChange {
+  from: TaskStatus
+  to: TaskStatus
+  at: number
+  by: "auto" | "user"
+  reason: string
+}
 export interface TaskCard {
   id: string
   title: string
@@ -62,6 +76,12 @@ export interface TaskCard {
   quickTrack?: boolean
   /** 自动交付标记（2026-12-23 方案 B）：true 时任务单输出自动交付行，验收通过后自动提交/打 tag/推送 */
   autoDeliver?: boolean
+  /** 任务生命周期状态（2026-12-29）：normalizeCard 对旧文件缺键归一为 todo */
+  status?: TaskStatus
+  /** 状态原因（2026-12-29）：阻塞时记录失败会话标题等一句话说明，其余状态为空串 */
+  statusReason?: string
+  /** 状态变更历史（2026-12-29）：最近 100 条，自动推导流转由 taskboard.status 追加 */
+  statusHistory?: TaskStatusChange[]
   /** 该卡已发起的 OpenCode 会话（可选：normalizeCard 对旧文件缺键归一为 []） */
   sessions?: TaskCardSession[]
   /** 该卡上传的附件元数据（可选：normalizeCard 对旧文件缺键归一为 []） */
@@ -176,6 +196,36 @@ function normalizeAttachments(raw: unknown): TaskCardAttachment[] {
     }
   })
 }
+/** 状态合法判定：字符串且命中枚举 */
+function isTaskStatus(v: unknown): v is TaskStatus {
+  return typeof v === "string" && (TASK_STATUSES as readonly string[]).includes(v)
+}
+/**
+ * 状态历史归一（2026-12-29）：非数组归 []；逐条校验 from/to 合法、at 为有限数字、
+ * by 为 auto 或 user、reason 为字符串，非法条目丢弃；只保留最近 MAX_STATUS_HISTORY 条（裁最旧）。
+ * 同 sessions/attachments 纪律：归一值全部是 JSON 值（无 undefined），RPC 编码器可直出。
+ */
+function normalizeStatusHistory(raw: unknown): TaskStatusChange[] {
+  if (!Array.isArray(raw)) return []
+  const list: TaskStatusChange[] = []
+  for (const item of raw) {
+    const h = typeof item === "object" && item !== null ? (item as Record<string, unknown>) : null
+    if (!h) continue
+    if (!isTaskStatus(h.from) || !isTaskStatus(h.to)) continue
+    if (typeof h.at !== "number" || !Number.isFinite(h.at)) continue
+    if (h.by !== "auto" && h.by !== "user") continue
+    // reason 缺省归空串；显式传非字符串视为坏条目丢弃（与 from/to/at/by 校验同一纪律）
+    if (h.reason !== undefined && typeof h.reason !== "string") continue
+    list.push({
+      from: h.from,
+      to: h.to,
+      at: h.at,
+      by: h.by,
+      reason: typeof h.reason === "string" ? h.reason : "",
+    })
+  }
+  return list.length > MAX_STATUS_HISTORY ? list.slice(list.length - MAX_STATUS_HISTORY) : list
+}
 function normalizeCard(raw: unknown): TaskCard {
   const obj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
@@ -190,6 +240,10 @@ function normalizeCard(raw: unknown): TaskCard {
     leader: typeof obj.leader === "string" ? obj.leader : "",
     members,
     directory: typeof obj.directory === "string" ? obj.directory : "",
+    // 状态字段归一（2026-12-29）：旧卡无 status 归一 todo，非法值回落 todo，原因/历史同纪律
+    status: isTaskStatus(obj.status) ? obj.status : "todo",
+    statusReason: typeof obj.statusReason === "string" ? obj.statusReason : "",
+    statusHistory: normalizeStatusHistory(obj.statusHistory),
     // sessions 归一在 ...obj 展开之后：未知字段先由展开保真落位，sessions 以归一值
     // 覆盖展开透传的原始值（脏数据透传会炸 RPC 编码，且不破坏未知字段保真语义）
     sessions: normalizeSessions(obj.sessions),
@@ -347,6 +401,10 @@ export async function saveTaskCard(
     quickTrack: input.quickTrack === true,
     // 自动交付标记缺省 false（2026-12-23 方案 B）：合法键非 undefined，消费侧严格 === true 判读
     autoDeliver: input.autoDeliver === true,
+    // 任务生命周期状态（2026-12-29）：新建卡待办，首个状态流转由 taskboard.status 写入并记历史
+    status: "todo",
+    statusReason: "",
+    statusHistory: [],
     createdAt: now,
     updatedAt: now,
   }
@@ -607,4 +665,65 @@ export async function removeTaskCard(taskboardPath: string, id: string): Promise
     }
   }
   return { ok: true }
+}
+/**
+ * 任务状态业务错误码：必须与 rpc.ts taskboard.status 的 errors 声明同名。
+ * RPC 边界只认 errors 里声明过的名字，不声明就只能收到英文 rpc.internal。
+ */
+export type TaskStatusErrorCode = "task_status_invalid" | "task_not_found"
+/** 任务状态业务错误：handlers 捕获后转成 ctx.error(code, message)，中文提示才能到前端 */
+export class TaskStatusError extends Error {
+  readonly code: TaskStatusErrorCode
+  constructor(code: TaskStatusErrorCode, message: string) {
+    super(message)
+    this.name = "TaskStatusError"
+    this.code = code
+  }
+}
+/**
+ * 更新任务卡状态（2026-12-29 任务生命周期）：
+ * - 状态不同：更新 status / statusReason / updatedAt，追加状态历史（超出最近 100 条裁最旧）；
+ * - 状态相同但原因不同：只更新 statusReason / updatedAt，不追加历史；
+ * - 状态与原因都相同：幂等直接返回，不写盘。
+ * 读-改-写单次完成 + 原子写（沿用 writeCards 纪律）；id 为空/状态非法/by 或 reason 类型非法
+ * 抛 task_status_invalid，任务卡不存在抛 task_not_found。
+ */
+export async function updateTaskStatus(
+  taskboardPath: string,
+  input: { id: string; status: string; reason?: string; by?: string },
+): Promise<TaskCard> {
+  const path = assertTaskboardPath(taskboardPath)
+  const id = typeof input?.id === "string" ? input.id : ""
+  if (id === "") throw new TaskStatusError("task_status_invalid", "任务卡 id 不能为空")
+  const status = input.status
+  if (!isTaskStatus(status)) {
+    throw new TaskStatusError("task_status_invalid", `任务状态非法: ${JSON.stringify(status)}`)
+  }
+  if (input.by !== undefined && input.by !== "auto" && input.by !== "user") {
+    throw new TaskStatusError("task_status_invalid", `状态触发者非法: ${JSON.stringify(input.by)}`)
+  }
+  const by: "auto" | "user" = input.by === "user" ? "user" : "auto"
+  if (input.reason !== undefined && typeof input.reason !== "string") {
+    throw new TaskStatusError("task_status_invalid", "状态原因必须是字符串")
+  }
+  const reason = input.reason ?? ""
+  const { cards } = await readTaskboardFile(path)
+  const target = cards.find((c) => c.id === id)
+  if (target === undefined) throw new TaskStatusError("task_not_found", `任务卡不存在: ${id}`)
+  const from: TaskStatus = isTaskStatus(target.status) ? target.status : "todo"
+  const currentReason = typeof target.statusReason === "string" ? target.statusReason : ""
+  if (from === status && currentReason === reason) return target
+  const now = Date.now()
+  if (from !== status) {
+    const history = normalizeStatusHistory(target.statusHistory)
+    history.push({ from, to: status, at: now, by, reason })
+    target.statusHistory = history.length > MAX_STATUS_HISTORY
+      ? history.slice(history.length - MAX_STATUS_HISTORY)
+      : history
+  }
+  target.status = status
+  target.statusReason = reason
+  target.updatedAt = now
+  await writeCards(path, cards)
+  return target
 }

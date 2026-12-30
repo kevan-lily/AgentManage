@@ -184,7 +184,7 @@ async function buildRootTree(spec: DocRootSpec): Promise<DocNode | null> {
     }
   }
   // entry "." 时根直属目录也产出（与 scanDir 目录分支同语义：白名单内、非空才产出）
-  // T13 原实现只扫根直属文件，entry "." 配平铺目录（HttpFile）够用；
+  // T13 原实现只扫根直属文件，entry "." 配平铺目录够用；
   // 项目根（WorkStation）与 Apollo 根需要一级项目/子目录入树，这里补齐
   if (spec.includes.some((inc) => inc.entry === ".")) {
     for (const entry of await readdir(spec.root, { withFileTypes: true })) {

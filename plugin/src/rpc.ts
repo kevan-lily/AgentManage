@@ -1,8 +1,10 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { TaskCard, TaskCardAttachment, TaskCardSession } from "./services/taskboard.ts"
+import type { TaskCard, TaskCardAttachment, TaskCardSession, TaskStatusChange } from "./services/taskboard.ts"
 import type { DdlEntry } from "./services/ddl.ts"
 import type { GitLogCommit, GitLogEntry } from "./services/gitlog.ts"
+import type { CommitEntry } from "./services/git.ts"
+import type { DocsSection } from "./services/projectDocs.ts"
 
 /** 字段类型表：key -> 期望类型名；"array" 映射 Array.isArray 判定（typeof 不返回 "array"） */
 type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" | "array" }
@@ -507,6 +509,12 @@ export const Amui = Rpc.define({
           quickTrack?: boolean
           /** 自动交付标记（2026-12-23 方案 B）：true 时任务单输出自动交付行 */
           autoDeliver?: boolean
+          /** 任务生命周期状态（2026-12-29）：todo 待办 / doing 进行中 / done 已完成 / blocked 阻塞；旧文件归一 todo */
+          status?: string
+          /** 状态原因（2026-12-29）：阻塞时为失败会话标题等一句话说明，其余为空串 */
+          statusReason?: string
+          /** 状态变更历史（2026-12-29）：最近 100 条 { from, to, at, by, reason } */
+          statusHistory?: TaskStatusChange[]
           /** 该卡已发起的 OpenCode 会话（normalizeCard 对旧文件缺键归一 []） */
           sessions?: TaskCardSession[]
           /** 该卡上传的附件元数据（normalizeCard 对旧文件缺键归一 []） */
@@ -546,6 +554,26 @@ export const Amui = Rpc.define({
     "taskboard.remove": {
       input: objectShape<{ id: string }>({ id: "string" }),
       output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+    },
+    /**
+     * 更新任务卡生命周期状态（2026-12-29）：{ id, status, reason?, by? } → { card }。
+     * status 必填（todo / doing / done / blocked）；reason 可选（缺省空串）；
+     * by 可选（auto 自动推导 / user 手动，缺省 auto）。
+     * 状态不同→更新并追加状态历史；状态相同原因不同→只改原因；全相同→幂等不写盘。
+     * errors：状态/id/by/reason 非法 → task_status_invalid；任务卡不存在 → task_not_found。
+     */
+    "taskboard.status": {
+      input: objectShape<{ id: string; status: string; reason?: string; by?: string }>({
+        id: "string",
+        status: "string",
+      }),
+      output: objectShape<{ card: TaskCard }>({}),
+      errors: {
+        // 状态枚举/触发者/原因/任务卡 id 非法，message 为中文说明
+        task_status_invalid: objectShape<Record<string, never>>({}),
+        // 目标任务卡不存在，message 为「任务卡不存在: <id>」
+        task_not_found: objectShape<Record<string, never>>({}),
+      },
     },
     /**
      * 上传任务卡附件：{ name, mime, dataBase64 } → { attachment }。
@@ -615,6 +643,22 @@ export const Amui = Rpc.define({
       }),
     },
     /**
+     * 列项目提交记录：{ directory, limit? } → { directory, commits }。
+     * 只读操作：仅执行 git log -n <limit> 查询命令，无任何写操作；
+     * limit 缺省/非正数/缺失回落 20，上限 50（超过按 50），小数向下取整——
+     * objectShape 字段表会把未传字段的 undefined 误判为类型不匹配，故 limit 不进字段表，
+     * 归一化由服务层 normalizeCommitLimit 把关。commits 单条含 hash/shortHash/message/author/date
+     * 五个 string 字段（类型由服务层返回值保证，objectShape 只校验到数组形态）。
+     * 非 git 仓库 / 目录不存在时抛错（错误消息前缀「git log 读取失败: 」+ stderr 摘要）。
+     */
+    "git.commits": {
+      input: objectShape<{ directory: string; limit?: number }>({ directory: "string" }),
+      output: objectShape<{ directory: string; commits: CommitEntry[] }>({
+        directory: "string",
+        commits: "array",
+      }),
+    },
+    /**
      * 记录 git_admin 提交日志：{ commits?, tag?, branch?, pushed?, pushBranch?, conflict?,
      * conflictNote?, directory?, agent?, time? } → { ok, entry }。
      * 所有入参字段均可选，未传由服务层补默认值（commits=[]、agent="git_admin"、time=Date.now() 等）；
@@ -649,6 +693,23 @@ export const Amui = Rpc.define({
     "gitlog.list": {
       input: objectShape<{ date?: string; limit?: number }>({}),
       output: objectShape<{ version: number; entries: GitLogEntry[] }>({ version: "number", entries: "array" }),
+    },
+    /**
+     * 列项目三套文档目录树：{ directory } → { project, api, projectDoc, apollo }。
+     * 只读扫描 homedir 下 Documents/Project 的 api_doc / project_doc / apollo_config 三个根
+     * （测试可注入临时根）；project 为 directory 规范化 basename（尾斜杠/反斜杠兼容）；
+     * directory 非法（空/超长/含 ".." 段）抛中文错误。api/projectDoc 按项目名精确匹配至多一组，
+     * apollo 按项目名或「项目名-」前缀匹配多组（字典序）；无匹配或根缺失给 exists:false 占位组，
+     * 读失败按空 entries 兜底不崩整个 RPC。api/projectDoc/apollo 为嵌套对象（objectShape 无
+     * object 形态），仅校验 project 字段，嵌套结构由服务层返回值保证（全字段 JSON 值无 undefined）。
+     */
+    "projectDocs.tree": {
+      input: objectShape<{ directory: string }>({ directory: "string" }),
+      // 实参用内联对象字面量展开 ProjectDocsTree（interface 无隐式 index signature，
+      // 不能直接做泛型实参），与 gitlog.record 的 GitLogEntry 同款惯例
+      output: objectShape<{ project: string; api: DocsSection; projectDoc: DocsSection; apollo: DocsSection }>({
+        project: "string",
+      }),
     },
   },
   events: {},

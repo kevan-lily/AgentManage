@@ -548,7 +548,8 @@ function getTagType(tag) {
     '待办': 'warning',
     '问题': 'danger'
   }
-  return typeMap[tag] || ''
+  // 兜底用 primary：el-tag 的 type 拒绝空串，空串会触发校验警告洪水（dev 下拖慢页面进入）
+  return typeMap[tag] || 'primary'
 }
 
 // 切换视图

@@ -83,34 +83,52 @@ const cardStyle = computed(() => ({
   }
 }
 
+/* 运行中：卡片整体上下弹跳 + 轻微放大（2026-12-29 用户要求跳动特效更明显），
+   外圈岗位色脉冲光环同步加强：时间线任务节点（26px）与时间线头顶 agent 列表（22px）一眼可见 */
+.role-avatar.is-working {
+  animation: ra-bounce 0.75s ease-in-out infinite;
+  z-index: 1;
+}
+
+@keyframes ra-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.1);
+  }
+}
+
 /* 运行中：卡片外圈岗位色脉冲光环（不影响内部头像动效） */
 .role-avatar.is-working::after {
   content: '';
   position: absolute;
-  inset: -3px;
+  inset: -4px;
   border: 2px solid var(--ra-color, #90a4ae);
   border-radius: inherit;
   opacity: 0;
   pointer-events: none;
-  animation: ra-pulse 1.4s ease-out infinite;
+  animation: ra-pulse 1.2s ease-out infinite;
 }
 
 @keyframes ra-pulse {
   0% {
-    opacity: 0.65;
-    transform: scale(0.94);
+    opacity: 0.85;
+    transform: scale(0.9);
   }
   70% {
     opacity: 0;
-    transform: scale(1.12);
+    transform: scale(1.45);
   }
   100% {
     opacity: 0;
-    transform: scale(1.12);
+    transform: scale(1.45);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .role-avatar.is-working,
   .role-avatar.is-working::after {
     animation: none;
   }

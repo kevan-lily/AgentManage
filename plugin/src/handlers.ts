@@ -26,7 +26,8 @@ import {
   writeProjectConfig,
 } from "./services/projects.ts"
 import { exportBackup, importBackup } from "./services/backup.ts"
-import { listBranches } from "./services/git.ts"
+import { listBranches, listCommits } from "./services/git.ts"
+import { buildProjectDocsTree } from "./services/projectDocs.ts"
 import { buildDocTree, listWorkspaceProjects, openDocInEditor, readDocFile } from "./services/docs.ts"
 import {
   defaultMemoryPath,
@@ -51,6 +52,7 @@ import {
 } from "./services/gitlog.ts"
 import {
   AttachmentError,
+  TaskStatusError,
   defaultTaskboardPath,
   listTaskCards,
   readAttachment,
@@ -58,6 +60,7 @@ import {
   removeTaskCard,
   saveAttachment,
   saveTaskCard,
+  updateTaskStatus,
 } from "./services/taskboard.ts"
 import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
 
@@ -288,6 +291,17 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
       // 删除任务卡；目标不存在抛错（与 insight 的幂等删除语义不同），损坏文件写前先留备份
       return removeTaskCard(deps.taskboardPath ?? defaultTaskboardPath(), input.id)
     },
+    "taskboard.status": async (input, context) => {
+      // 更新任务生命周期状态（2026-12-29）：状态非法/触发者非法/任务卡不存在转业务码，中文提示透传前端
+      try {
+        return {
+          card: await updateTaskStatus(deps.taskboardPath ?? defaultTaskboardPath(), input),
+        }
+      } catch (error) {
+        if (error instanceof TaskStatusError) throw context.error(error.code, error.message, {})
+        throw error
+      }
+    },
     "taskboard.attachment.save": async (input, context) => {
       // 上传附件：文件名清洗、5 MiB 上限、防穿越与 meta 落盘全在服务层；附件落在任务板同目录 attachments/ 下
       try {
@@ -334,6 +348,15 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "git.branches": async (input) => {
       // 列项目分支（只读查询命令，无写操作）；非 git 仓库/目录不存在由服务层抛错
       return listBranches(input.directory)
+    },
+    "git.commits": async (input) => {
+      // 列项目提交记录（只读 git log，无写操作）；limit 缺省 20、上限 50 由服务层 normalizeCommitLimit 归一化
+      return listCommits(input.directory, input.limit)
+    },
+    "projectDocs.tree": async (input) => {
+      // 列项目三套文档目录树（只读扫描）；directory 校验由服务层抛中文错误，
+      // 无匹配/根缺失给占位组、读失败兜底空，服务层不抛出非校验类异常
+      return buildProjectDocsTree(input.directory)
     },
     "gitlog.record": async (input, context) => {
       // 记录 git_admin 提交日志：入参校验与归一由服务层把关，原子写；

@@ -116,6 +116,8 @@ export async function getAmuiRpc() {
     taskboardSave: (input) => amuiCall('taskboard.save', input),
     // 删除任务卡：{ id } → { ok }；目标不存在时插件侧抛错（非幂等），前端按失败提示处理
     taskboardRemove: (id) => amuiCall('taskboard.remove', { id }),
+    // 更新任务卡生命周期状态（2026-12-29）：{ id, status, reason?, by? } → { card }；状态非法/卡不存在由插件侧抛业务码
+    taskboardStatus: (input) => amuiCall('taskboard.status', input),
     // 上传任务卡附件：{ name, mime, dataBase64 } → { attachment }；单附件上限 5MiB，服务端按实际字节数校验
     taskboardAttachmentSave: (input) => amuiCall('taskboard.attachment.save', input),
     // 读任务卡附件：{ id } → { attachment }（含 dataBase64 内容）；非法 id 由插件侧拒绝
@@ -123,6 +125,10 @@ export async function getAmuiRpc() {
     // 删任务卡附件：{ id } → { ok }；目录不存在时插件侧幂等成功（前端按 best-effort 处理）
     taskboardAttachmentRemove: (id) => amuiCall('taskboard.attachment.remove', { id }),
     // 列 git 仓库分支：{ directory } → { directory, current, branches }；非 git 目录 / git 不可用由插件侧抛错（前端降级处理）
-    gitBranches: (directory) => amuiCall('git.branches', { directory })
+    gitBranches: (directory) => amuiCall('git.branches', { directory }),
+    // 列 git 仓库最近提交：{ directory, limit? } → { directory, commits: [{ hash, shortHash, message, author, date }] }；date 为 ISO 字符串
+    gitCommits: (directory, limit = 20) => amuiCall('git.commits', { directory, limit }),
+    // 读项目三套文档目录树：{ directory } → { project, api, projectDoc, apollo }（各套 { root, groups }；Apollo 可匹配多个服务目录，目录缺失时给 exists=false 占位 group）
+    projectDocsTree: (directory) => amuiCall('projectDocs.tree', { directory })
   }
 }
