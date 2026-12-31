@@ -80,7 +80,7 @@ export async function getAmuiRpc() {
     docsRead: (rootId, path) => amuiCall('docs.read', { rootId, path }),
     // 本机 VSCode 打开白名单内文件/目录：{ rootId, path } → { ok, target, message }
     docsOpen: (rootId, path) => amuiCall('docs.open', { rootId, path }),
-    // 列项目根一级项目目录：{} → { projects: [{ name, path, mtime }] }（首页项目概览数据源）
+    // 列项目根项目目录（一级 + 二级）：{} → { projects: [{ name, path, mtime }] }（首页项目概览数据源）
     workspaceProjects: () => amuiCall('workspace.projects', {}),
     // 列文件 agent：{} → [{ name, path }]；agent|agents 两目录合并去重，目录缺失返回空数组
     agentsListFiles: () => amuiCall('agents.list.files', {}),
@@ -129,6 +129,10 @@ export async function getAmuiRpc() {
     // 列 git 仓库最近提交：{ directory, limit? } → { directory, commits: [{ hash, shortHash, message, author, date }] }；date 为 ISO 字符串
     gitCommits: (directory, limit = 20) => amuiCall('git.commits', { directory, limit }),
     // 读项目三套文档目录树：{ directory } → { project, api, projectDoc, apollo }（各套 { root, groups }；Apollo 可匹配多个服务目录，目录缺失时给 exists=false 占位 group）
-    projectDocsTree: (directory) => amuiCall('projectDocs.tree', { directory })
+    projectDocsTree: (directory) => amuiCall('projectDocs.tree', { directory }),
+    // 读目录配置（2026-12-31）：{} → { home, configPath, items }；前 4 项可编辑目录，后 2 项只读展示
+    directoriesRead: () => amuiCall('directories.read', {}),
+    // 写目录配置：{ api, projectDoc, apollo, project } → { ok }；空串恢复默认，非法路径插件侧抛中文错误
+    directoriesWrite: (payload) => amuiCall('directories.write', payload)
   }
 }

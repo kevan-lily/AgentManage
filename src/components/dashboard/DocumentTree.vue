@@ -176,15 +176,15 @@ import { useOpenCodeStore } from '../../stores/opencode.js'
 const store = useOpenCodeStore()
 
 // ====== 方案文档组（前端独立数据源） ======
-// amui docs.tree 白名单写死在 OpenChamber 混淆代码里不可改——方案文档目录走 OpenCode server 文件 API：
-// client.file.list（列任意绝对路径）+ client.file.read（字节序数对象，TextDecoder 转文本）。
+// 方案文档目录走 OpenCode server 文件 API（client.file.list 列任意绝对路径 + client.file.read 读内容）；
+// 根路径不再写死，从目录配置（directories.read 的 projectDoc 项）读取，2026-12-31 改造。
 // 该组条目预览可用；VSCode 打开依赖 amui docs.open 白名单（projectdoc 不在其中）故不提供。
 import { getOpencodeClient } from '../../api/client.js'
-const PROJECT_DOC_ROOT = '/Users/lizhengkai/Documents/Project/project_doc'
 
 // 递归列目录构建树（深度限 4 防失控）；file.list 返回 {path 相对 Users 根, type}，label 取末段。
+// rootPath 为该组的根绝对路径，用于截出根内相对路径（对齐 docs.tree 节点 id 形状）。
 // 字段形状对齐 docs.tree 原生节点（id = rootId:根内相对路径，节点冗余带 rootId——openFile 预览分支依赖它）
-async function listDirTree(dirPath, depth) {
+async function listDirTree(dirPath, depth, rootPath) {
   const client = await getOpencodeClient()
   const res = await client.file.list({ path: dirPath })
   const entries = res?.data || []
@@ -192,7 +192,7 @@ async function listDirTree(dirPath, depth) {
   for (const entry of entries) {
     const label = entry.path.replace(/\/$/, '').split('/').pop()
     const isDir = entry.type === 'directory'
-    const relPath = dirPath.slice(PROJECT_DOC_ROOT.length + 1) + '/' + label
+    const relPath = dirPath.slice(rootPath.length + 1) + '/' + label
     const node = {
       id: 'projectdoc:' + relPath.replace(/^\//, ''),
       label,
@@ -201,7 +201,7 @@ async function listDirTree(dirPath, depth) {
       isDir,
       children: []
     }
-    if (isDir && depth < 4) node.children = await listDirTree(node.path, depth + 1)
+    if (isDir && depth < 4) node.children = await listDirTree(node.path, depth + 1, rootPath)
     nodes.push(node)
   }
   // 目录在前、同类型按名称排序，与 docs.tree 组观感一致
@@ -220,8 +220,11 @@ function countDocFiles(items) {
 
 // 组形状对齐 docs.tree（id/label/path/rootId/isDir/fileCount/children——缺 id 组头展开态失效、缺 label 组头无名）
 async function loadProjectDocGroup() {
+  // 方案文档根从目录配置取（未加载/未配置时跳过该组）
+  const root = store.directoryItem('projectDoc')?.path || ''
+  if (!root) return null
   try {
-    const children = await listDirTree(PROJECT_DOC_ROOT, 0)
+    const children = await listDirTree(root, 0, root)
     return {
       id: 'projectdoc',
       label: '方案文档',
@@ -255,12 +258,12 @@ const stats = ref({
   files: 0
 })
 
-// 分组根 id 的路径提示（组头右侧小字）；project 根已移入项目概览卡，不在本树展示
-const rootTitleMap = {
-  httpfile: '~/Documents/Project/api_doc',
-  apollo: '~/Documents/Project/apollo_config',
-  projectdoc: '~/Documents/Project/project_doc'
-}
+// 分组根 id 的路径提示（组头右侧小字，路径从目录配置缩写显示）；project 根已移入项目概览卡，不在本树展示
+const rootTitleMap = computed(() => ({
+  httpfile: store.abbreviateHome(store.directoryItem('api')?.path) || '~/Documents/Project/api_doc',
+  apollo: store.abbreviateHome(store.directoryItem('apollo')?.path) || '~/Documents/Project/apollo_config',
+  projectdoc: store.abbreviateHome(store.directoryItem('projectDoc')?.path) || '~/Documents/Project/project_doc'
+}))
 
 // 是否处于搜索态（搜索时分组与子目录强制全展开）
 const hasQuery = computed(() => filterQuery.value.trim().length > 0)
@@ -352,12 +355,14 @@ async function loadDocuments() {
   loading.value = true
 
   try {
+    // 先确保目录配置已加载：方案文档组根路径与分组提示都依赖它（失败降级为默认，不阻塞文档树）
+    if (!store.directoriesLoaded) await store.loadDirectories().catch(() => {})
     const res = await store.loadDocs()
     // 撤销「全局配置」分组界面（2026-12-21 用户要求）：仅界面不展示，插件白名单与 store.docsGroups
     // 保持完整；项目文档分组（rootId==='project'）已移入首页项目概览卡下半区展示，不再重复显示
     const groups = res.groups.filter((g) => g.rootId !== 'project' && g.rootId !== 'global')
 
-    // 「方案文档」组（~/Documents/Project/project_doc，fileAPI 独立数据源；失败降级为无该组）
+    // 「方案文档」组（根路径取目录配置 projectDoc 项，fileAPI 独立数据源；失败降级为无该组）
     // 插到「接口文档」组之后：两列网格中同处第一行水平对齐（接口文档左 / 方案文档右）
     const pdGroup = await loadProjectDocGroup()
     if (pdGroup) {

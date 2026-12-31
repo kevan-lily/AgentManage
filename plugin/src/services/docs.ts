@@ -338,20 +338,22 @@ export function openDocInEditor(
   })
 }
 
-/** workspace.projects 的条目：WorkStation 下的一级项目目录 */
+/** workspace.projects 的条目：WorkStation 下的项目目录（一级或二级） */
 export interface WorkspaceProject {
-  /** 项目目录名 */
+  /** 项目目录名（二级项目取二级目录名，如 rc-fuse） */
   name: string
-  /** project 根内相对路径（即目录名；可传给 docs.open 整体打开该项目） */
+  /** project 根内相对路径（一级项目为目录名，二级项目为「一级/二级」；可传给 docs.open 整体打开该项目） */
   path: string
   /** 目录修改时间（epoch ms） */
   mtime?: number
 }
 
 /**
- * 列出项目根（project 根 = ~/Desktop/WorkStation）下的一级项目目录，按修改时间倒序。
+ * 列出项目根（project 根 = ~/Desktop/WorkStation）下的项目目录（一级 + 二级），按修改时间倒序。
+ * 一级目录含 .git 即收；不含 .git 的普通一级目录（如 rc/）继续下探其二级目录，二级目录含 .git 也收
+ * （2026-12-31 用户要求：首页项目概览支持二级目录）。
  * 只收非隐藏的常规目录，且目录下必须有 .git（目录或文件，2026-12-28 用户要求：
- * 只有 git 仓库才算项目）；.git 工作副本目录名不以 . 开头即通过；目录 stat 失败跳过。
+ * 只有 git 仓库才算项目）；跳过 node_modules 与符号链接；目录 stat 失败跳过。
  */
 export async function listWorkspaceProjects(
   roots: readonly DocRootSpec[],
@@ -364,13 +366,36 @@ export async function listWorkspaceProjects(
     if (!entry.isDirectory()) continue
     if (entry.name.startsWith(".") || entry.name === "node_modules") continue
     if (entry.isSymbolicLink()) continue
+    const firstDir = nodePath.join(spec.root, entry.name)
     // 只认目录下存在 .git（普通仓库是目录，worktree 是文件）的目录为项目
-    if (!existsSync(nodePath.join(spec.root, entry.name, ".git"))) continue
+    if (existsSync(nodePath.join(firstDir, ".git"))) {
+      try {
+        const mtime = statSync(firstDir).mtimeMs
+        out.push({ name: entry.name, path: entry.name, mtime })
+      } catch {
+        // 竞态删除不致命：跳过
+      }
+      continue
+    }
+    // 一级目录不是 git 仓库时下探二级目录（如 WorkStation/rc/rc-fuse）
+    let children
     try {
-      const mtime = statSync(nodePath.join(spec.root, entry.name)).mtimeMs
-      out.push({ name: entry.name, path: entry.name, mtime })
+      children = await readdir(firstDir, { withFileTypes: true })
     } catch {
-      // 竞态删除不致命：跳过
+      continue
+    }
+    for (const child of children) {
+      if (!child.isDirectory()) continue
+      if (child.name.startsWith(".") || child.name === "node_modules") continue
+      if (child.isSymbolicLink()) continue
+      const secondDir = nodePath.join(firstDir, child.name)
+      if (!existsSync(nodePath.join(secondDir, ".git"))) continue
+      try {
+        const mtime = statSync(secondDir).mtimeMs
+        out.push({ name: child.name, path: `${entry.name}/${child.name}`, mtime })
+      } catch {
+        // 竞态删除不致命：跳过
+      }
     }
   }
   out.sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0))

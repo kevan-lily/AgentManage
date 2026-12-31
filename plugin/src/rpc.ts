@@ -5,6 +5,7 @@ import type { DdlEntry } from "./services/ddl.ts"
 import type { GitLogCommit, GitLogEntry } from "./services/gitlog.ts"
 import type { CommitEntry } from "./services/git.ts"
 import type { DocsSection } from "./services/projectDocs.ts"
+import type { DirectoryItem } from "./services/directories.ts"
 
 /** 字段类型表：key -> 期望类型名；"array" 映射 Array.isArray 判定（typeof 不返回 "array"） */
 type FieldSpec = { readonly [key: string]: "string" | "number" | "boolean" | "array" }
@@ -192,7 +193,7 @@ export const Amui = Rpc.define({
       }),
     },
     /**
-     * 列项目根一级项目目录：{} → { projects }。projects 为 ~/Desktop/WorkStation
+     * 列项目根项目目录（一级 + 二级）：{} → { projects }。projects 为 ~/Desktop/WorkStation
      * 下非隐藏常规目录（跳过符号链接），含 name/path/mtime，按修改时间倒序；
      * path 可回传 docs.open 整体打开该项目。
      */
@@ -710,6 +711,40 @@ export const Amui = Rpc.define({
       output: objectShape<{ project: string; api: DocsSection; projectDoc: DocsSection; apollo: DocsSection }>({
         project: "string",
       }),
+    },
+    /**
+     * 读目录配置（2026-12-31）：{} → { home, configPath, items }。
+     * items 固定 6 项：前 4 项 api / projectDoc / apollo / project 可编辑（editable=true），
+     * 后 2 项 global（全局配置目录）/ memory（OpenChamber 记忆文件）只读展示；
+     * 配置文件 <configHome>/amui/directories.json 缺失或损坏时回退默认路径。
+     * 嵌套 item 结构由服务层返回值保证（objectShape 无嵌套 object 形态，仅校验 items 为数组）。
+     */
+    "directories.read": {
+      input: objectShape<Record<string, never>>({}),
+      output: objectShape<{ home: string; configPath: string; items: DirectoryItem[] }>({
+        home: "string",
+        configPath: "string",
+        items: "array",
+      }),
+    },
+    /**
+     * 写目录配置：{ api, projectDoc, apollo, project } → { ok }。
+     * 空串表示恢复默认（该键不落盘）；非空必须是已存在目录（绝对路径或 ~/ 开头，不含 .. 段，上限 4096 字符）。
+     * 校验失败抛 DirectoryConfigError，经 errors 声明的 directory_invalid 透传中文 message；
+     * 全部通过才原子写，保存后插件下一次请求即读新值（无需重启）。
+     */
+    "directories.write": {
+      input: objectShape<{ api: string; projectDoc: string; apollo: string; project: string }>({
+        api: "string",
+        projectDoc: "string",
+        apollo: "string",
+        project: "string",
+      }),
+      output: objectShape<{ ok: boolean }>({ ok: "boolean" }),
+      errors: {
+        // 路径非法（相对路径 / 含 ".." / 超长 / 目录不存在或不是目录），message 为中文原因
+        directory_invalid: objectShape<Record<string, never>>({}),
+      },
     },
   },
   events: {},

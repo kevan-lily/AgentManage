@@ -62,7 +62,14 @@ import {
   saveTaskCard,
   updateTaskStatus,
 } from "./services/taskboard.ts"
-import { DEFAULT_DOC_ROOTS, type DocRootSpec } from "./services/guard.ts"
+import type { DocRootSpec } from "./services/guard.ts"
+import {
+  DirectoryConfigError,
+  buildDirectoryReadResult,
+  resolveDocRoots,
+  resolveProjectDocsRoots,
+  writeDirectoryConfig,
+} from "./services/directories.ts"
 
 /** createHandlers 的依赖注入：后续任务的文件服务等都挂在 configHome 之下 */
 export interface HandlerDeps {
@@ -189,23 +196,36 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
       )
     },
     "docs.tree": async () => {
-      // 文档树：白名单根分组（全局配置 / 接口文档 / 项目文档），符号链接不跟随
-      return { groups: await buildDocTree(deps.docsRoots ?? DEFAULT_DOC_ROOTS) }
+      // 文档树：白名单根分组（全局配置 / 接口文档 / Apollo 配置 / 项目文档），根路径现读目录配置，符号链接不跟随
+      return { groups: await buildDocTree(resolveDocRoots(deps.configHome, deps.docsRoots)) }
     },
     "docs.read": async (input) => {
       // 读文档树内文件：rootId + 根内相对路径双门校验（白名单 + 防穿越），超 256KB 截断
-      const res = await readDocFile(deps.docsRoots ?? DEFAULT_DOC_ROOTS, input.rootId, input.path)
+      const res = await readDocFile(resolveDocRoots(deps.configHome, deps.docsRoots), input.rootId, input.path)
       return { text: res.text, exists: res.exists, truncated: res.truncated ?? false, mtime: res.mtime ?? 0 }
     },
     "docs.open": async (input) => {
       // 在本机 VSCode 打开白名单内文件/目录：与 docs.read 同源双门校验，失败不抛错
-      const res = await openDocInEditor(deps.docsRoots ?? DEFAULT_DOC_ROOTS, input.rootId, input.path)
+      const res = await openDocInEditor(resolveDocRoots(deps.configHome, deps.docsRoots), input.rootId, input.path)
       return { ok: res.ok, target: res.target, message: res.message ?? "" }
     },
     "workspace.projects": async () => {
-      // 列项目根（~/Desktop/WorkStation）一级项目目录，按修改时间倒序（首页项目概览数据源）
-      const list = await listWorkspaceProjects(deps.docsRoots ?? DEFAULT_DOC_ROOTS)
+      // 列项目根（默认 ~/Desktop/WorkStation，可在 directories.json 配置）一级与二级项目目录，按修改时间倒序（首页项目概览数据源）
+      const list = await listWorkspaceProjects(resolveDocRoots(deps.configHome, deps.docsRoots))
       return { projects: list.map((p) => ({ name: p.name, path: p.path, mtime: p.mtime ?? 0 })) }
+    },
+    "directories.read": async () => {
+      // 读目录配置（2026-12-31）：前 4 项可配置目录 + 后 2 项只读展示（全局配置目录 / 记忆文件）
+      return buildDirectoryReadResult(deps.configHome, deps.chamberMemoryPath ?? defaultMemoryPath())
+    },
+    "directories.write": async (input, context) => {
+      // 写目录配置：校验失败抛 DirectoryConfigError，转 directory_invalid 业务码透传中文原因
+      try {
+        return await writeDirectoryConfig(deps.configHome, input)
+      } catch (error) {
+        if (error instanceof DirectoryConfigError) throw context.error(error.code, error.message, {})
+        throw error
+      }
     },
     "notes.list": async () => {
       // 列每日笔记（amui/notes 下 YYYY-MM-DD.md）；目录缺失返回空数组，按日期倒序
@@ -356,7 +376,7 @@ export function createHandlers(deps: HandlerDeps): RpcHandlers<typeof Amui> {
     "projectDocs.tree": async (input) => {
       // 列项目三套文档目录树（只读扫描）；directory 校验由服务层抛中文错误，
       // 无匹配/根缺失给占位组、读失败兜底空，服务层不抛出非校验类异常
-      return buildProjectDocsTree(input.directory)
+      return buildProjectDocsTree(input.directory, resolveProjectDocsRoots(deps.configHome))
     },
     "gitlog.record": async (input, context) => {
       // 记录 git_admin 提交日志：入参校验与归一由服务层把关，原子写；

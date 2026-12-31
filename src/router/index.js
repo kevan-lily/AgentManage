@@ -86,6 +86,12 @@ const routes = [
     component: () => import('../components/config/McpEditor.vue')
   },
   {
+    // 目录配置（2026-12-31）：展示并配置插件读取的本机目录路径
+    path: '/directories',
+    name: 'Directories',
+    component: () => import('../components/config/DirectoryConfig.vue')
+  },
+  {
     path: '/project',
     name: 'ProjectList',
     component: () => import('../components/project/ProjectList.vue')

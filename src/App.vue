@@ -181,7 +181,7 @@ import { ElMessage } from 'element-plus'
 import {
   Odometer, Monitor, Guide, Postcard, Collection, Calendar, Search,
   MagicStick, Tickets, Lock, SetUp, Cpu, Avatar, Connection,
-  FolderOpened, Switch, Link, Refresh, DocumentChecked, Files,
+  Folder, FolderOpened, Switch, Link, Refresh, DocumentChecked, Files,
   Loading, Fold, Expand, Sunny, Moon, FullScreen
 } from '@element-plus/icons-vue'
 import { getThemeMode, cycleThemeMode } from './utils/theme.js'
@@ -264,6 +264,7 @@ const navSections = [
     { key: 'config-mcp', title: 'MCP 管理', icon: Connection }
   ] },
   { key: 'data', label: '数据', items: [
+    { key: 'directories', title: '目录配置', icon: Folder },
     { key: 'project', title: '项目配置', icon: FolderOpened },
     { key: 'import-export', title: '导入导出', icon: Switch }
   ] }
@@ -310,6 +311,7 @@ const pageConfigs = {
   'config-models': { title: '模型配置', icon: Cpu },
   'config-agents': { title: 'Agent 配置', icon: Avatar },
   'config-mcp': { title: 'MCP 管理', icon: Connection },
+  'directories': { title: '目录配置', icon: Folder },
   'project': { title: '项目配置', icon: FolderOpened },
   'import-export': { title: '导入导出', icon: Switch }
 }

@@ -117,6 +117,17 @@
               <span class="docs-preview-name" :title="selectedEntry.entry.name">{{ selectedEntry.entry.name }}</span>
               <span class="docs-preview-path" :title="previewPath">{{ previewPath }}</span>
               <span class="docs-preview-meta">{{ selectedMeta }}</span>
+              <el-button
+                size="small"
+                text
+                class="docs-copy-btn"
+                title="复制文档内容"
+                :disabled="!canCopy"
+                @click="copyPreview"
+              >
+                <el-icon><DocumentCopy /></el-icon>
+                复制
+              </el-button>
               <el-button size="small" text title="弹窗放大预览" @click="zoomVisible = true">
                 <el-icon><FullScreen /></el-icon>
                 放大
@@ -158,6 +169,17 @@
         <div class="docs-zoom-meta">
           <span class="docs-preview-path" :title="previewPath">{{ previewPath }}</span>
           <span class="docs-preview-meta">{{ selectedMeta }}</span>
+          <el-button
+            size="small"
+            text
+            class="docs-copy-btn"
+            title="复制文档内容"
+            :disabled="!canCopy"
+            @click="copyPreview"
+          >
+            <el-icon><DocumentCopy /></el-icon>
+            复制
+          </el-button>
           <el-button v-if="canOpenVscode" size="small" text @click="openInVscode">
             <el-icon><EditPen /></el-icon>
             VSCode 打开
@@ -194,6 +216,7 @@ import { ElMessage } from 'element-plus'
 import {
   CaretRight,
   Document,
+  DocumentCopy,
   EditPen,
   Folder,
   FolderOpened,
@@ -204,6 +227,7 @@ import { getAmuiRpc, getOpencodeClient } from '../../api/client.js'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 import { formatCreateTime, formatFileSize } from '../../utils/docMeta.js'
 import { renderMarkdown } from '../../utils/sessionMarkdown.js'
+import { copyText } from '../../utils/clipboard.js'
 
 const props = defineProps({
   // 当前任务卡根会话目录（rootDirectory；为空时父组件不渲染本组件）
@@ -327,6 +351,14 @@ const selectedMeta = computed(() => {
 
 // 放大弹窗标题：当前文件名，未选中时兜底
 const zoomTitle = computed(() => selectedEntry.value?.entry?.name || '文档预览')
+
+// 复制可用：有非空白原文，且不是读取失败 / 文件不存在提示文本（2026-12-31 预览复制按钮）
+const canCopy = computed(() => {
+  const text = (previewContent.value || '').trim()
+  if (!text) return false
+  if (text.startsWith('> 读取失败：') || text.startsWith('> 文件不存在')) return false
+  return true
+})
 
 // 当前套目录树扁平化（按收起状态裁剪子层），key 带套前缀保证三套互不干扰
 function flattenGroupEntries(group, sectionId) {
@@ -570,6 +602,18 @@ async function openInVscode() {
     ElMessage.warning('VSCode 打开失败: ' + (e?.message ?? e))
   }
 }
+
+// 复制当前预览文档原文（2026-12-31）：即时预览头部与放大弹窗共用；截断时提示仅复制前 256KB，失败提示手动复制
+async function copyPreview() {
+  if (!canCopy.value) return
+  const ok = await copyText(previewContent.value)
+  if (!ok) {
+    ElMessage.warning('复制失败，请手动选中内容复制')
+    return
+  }
+  if (previewTruncated.value) ElMessage.success('内容过长，已复制前 256KB')
+  else ElMessage.success('已复制文档内容')
+}
 </script>
 
 <style scoped>
@@ -787,6 +831,7 @@ async function openInVscode() {
 
 .docs-preview-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
@@ -818,6 +863,14 @@ async function openInVscode() {
   color: var(--am-text-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* 复制按钮（2026-12-31）：即时预览头部与放大弹窗共用，文字色随主题变量 */
+.docs-copy-btn {
+  color: var(--am-text-secondary);
+}
+.docs-copy-btn:hover:not(.is-disabled) {
+  color: var(--am-text);
 }
 
 .docs-preview-truncated {
@@ -967,6 +1020,7 @@ async function openInVscode() {
 
 .docs-zoom-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 0 0 8px;

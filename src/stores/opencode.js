@@ -176,7 +176,32 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     return rpc.docsOpen(rootId, path)
   }
 
-  // 项目根一级项目目录（~/Desktop/WorkStation，按修改时间倒序；项目概览数据源）
+  // 目录配置（2026-12-31）：directories.read 返回 { home, configPath, items }
+  const directories = ref(null)
+  const directoriesLoaded = ref(false)
+  async function loadDirectories() {
+    const rpc = await getAmuiRpc()
+    const res = await rpc.directoriesRead()
+    directories.value = res
+    directoriesLoaded.value = true
+    return res
+  }
+  async function saveDirectories(payload) {
+    const rpc = await getAmuiRpc()
+    return rpc.directoriesWrite(payload)
+  }
+  // 按 key 取目录配置项（未加载时返回 null）
+  function directoryItem(key) {
+    return (directories.value?.items || []).find((item) => item.key === key) || null
+  }
+  // 路径缩写：home 前缀替换为 ~
+  function abbreviateHome(path) {
+    const home = directories.value?.home || ''
+    if (home && typeof path === 'string' && path.startsWith(home)) return '~' + path.slice(home.length)
+    return path || ''
+  }
+
+  // 项目根项目目录（~/Desktop/WorkStation 一级 + 二级，按修改时间倒序；项目概览数据源）
   const workspaceProjects = ref([])
   const workspaceProjectsLoaded = ref(false)
   async function loadWorkspaceProjects() {
@@ -990,6 +1015,12 @@ export const useOpenCodeStore = defineStore('opencode', () => {
     workspaceProjects,
     workspaceProjectsLoaded,
     loadWorkspaceProjects,
+    directories,
+    directoriesLoaded,
+    loadDirectories,
+    saveDirectories,
+    directoryItem,
+    abbreviateHome,
     memoryEntries,
     memoryEntriesLoaded,
     loadMemoryEntries,

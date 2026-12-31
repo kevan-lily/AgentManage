@@ -14,7 +14,7 @@
     </template>
 
     <div class="stats-content" v-loading="loading">
-      <!-- 项目列表：读 ~/Desktop/WorkStation 一级目录，按修改时间倒序 -->
+      <!-- 项目列表：读 ~/Desktop/WorkStation 一级与二级目录（含 rc/ 下的项目），按修改时间倒序 -->
       <div class="project-list" v-if="projects.length > 0">
         <div
           v-for="project in projects"
@@ -39,7 +39,7 @@
       />
     </div>
 
-    <div class="root-hint">~/Desktop/WorkStation</div>
+    <div class="root-hint">{{ projectRootHint }}</div>
 
     <!-- 下半区：项目文档（docs.tree project 根，两级列表；点击在 VSCode 打开，完整预览在左栏工作文档树） -->
     <div class="doc-section" v-loading="docLoading">
@@ -76,12 +76,17 @@ import { ElMessage } from 'element-plus'
 import { Refresh, TopRight } from '@element-plus/icons-vue'
 import { useOpenCodeStore } from '../../stores/opencode.js'
 
-// 数据源：插件 workspace.projects（~/Desktop/WorkStation 一级项目目录，修改时间倒序）；
+// 数据源：插件 workspace.projects（~/Desktop/WorkStation 一级与二级项目目录，修改时间倒序）；
 // 点击项目 → docs.open 在本机 VSCode 打开整个项目目录。
 // 响应式红线：必须 computed 包装——setup 顶层直接解包 store ref 只会拿到当时的数组引用，
 // loadWorkspaceProjects 整体替换 .value 后旧引用断链（曾导致首屏偶发永远空列表）
 const store = useOpenCodeStore()
 const projects = computed(() => store.workspaceProjects)
+// 项目根提示（2026-12-31）：从目录配置取项目根缩写，未加载时回退默认文案
+const projectRootHint = computed(() => {
+  const item = store.directoryItem('project')
+  return item ? store.abbreviateHome(item.path) : '~/Desktop/WorkStation'
+})
 const loading = ref(false)
 
 async function loadProjects() {
@@ -210,6 +215,8 @@ async function openDocItem(item) {
 
 onMounted(() => {
   loadProjects()
+  // 项目根提示依赖目录配置（失败不阻塞项目列表）
+  if (!store.directoriesLoaded) store.loadDirectories().catch(() => {})
   ensureDocs()
 })
 </script>

@@ -21,9 +21,9 @@ const docsTs = readFileSync(join(root, 'plugin/src/services/docs.ts'), 'utf8')
 const listFnStart = docsTs.indexOf('export async function listWorkspaceProjects')
 const listFn = listFnStart >= 0 ? docsTs.slice(listFnStart, docsTs.indexOf('\n}', listFnStart) + 2) : ''
 check(
-  listFn.includes('existsSync(nodePath.join(spec.root, entry.name, ".git"))') &&
-    /if \(!existsSync\(nodePath\.join\(spec\.root, entry\.name, "\.git"\)\)\) continue/.test(listFn),
-  'listWorkspaceProjects 只收目录下存在 .git（目录或文件）的一级目录'
+  /existsSync\(nodePath\.join\(firstDir, "\.git"\)\)/.test(listFn) &&
+    /existsSync\(nodePath\.join\(secondDir, "\.git"\)\)/.test(listFn),
+  'listWorkspaceProjects 收一级与二级目录下存在 .git（目录或文件）的项目'
 )
 const docsTest = readFileSync(join(root, 'plugin/test/docs.test.ts'), 'utf8')
 check(

@@ -241,6 +241,25 @@ assert(
   '组件根元素不再自带 margin-top（间距由父级 .sg-docs-bar 提供）'
 )
 
+// ===== 预览复制按钮（2026-12-31）=====
+assert(bar.script.includes("from '../../utils/clipboard.js'"), 'ProjectDocsBar 引入 clipboard 工具')
+assert(bar.script.includes('copyText'), 'ProjectDocsBar 复用 copyText')
+assert(/function copyPreview\(\)/.test(bar.script), '含 copyPreview 函数')
+assert(/const canCopy = computed\(/.test(bar.script), '含 canCopy 计算属性')
+assert((bar.tpl.match(/@click="copyPreview"/g) || []).length === 2, '即时预览头部与放大弹窗各一处复制按钮')
+assert(bar.tpl.includes('title="复制文档内容"'), '复制按钮带 title 提示')
+assert(bar.tpl.includes(':disabled="!canCopy"'), '复制按钮在无内容/读取失败时禁用')
+assert(bar.script.includes('已复制文档内容'), '复制成功提示文案')
+assert(bar.script.includes('内容过长，已复制前 256KB'), '截断场景提示文案')
+assert(bar.script.includes('复制失败，请手动选中内容复制'), '复制失败提示文案')
+assert(
+  bar.script.includes('previewContent.value ||') && bar.script.includes('.trim()') &&
+    bar.script.includes("'> 读取失败：'") &&
+    bar.script.includes("'> 文件不存在'"),
+  'canCopy 排除空白与读取失败/文件不存在提示文本'
+)
+assert(bar.src.includes('.docs-copy-btn'), '复制按钮样式类 docs-copy-btn')
+
 // ===== 汇总 =====
 
 console.log(`\n共 ${passCount + failCount} 项断言：PASS ${passCount}，FAIL ${failCount}`)

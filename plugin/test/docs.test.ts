@@ -376,6 +376,31 @@ describe("DEFAULT_DOC_ROOTS：默认根清单与生产白名单规则", () => {
     expect(res[0].path).toBe("beta-app")
     expect(res[0].mtime).toBeGreaterThan(0)
   })
+
+  it("listWorkspaceProjects：一级目录不是 git 仓库时下探二级目录，path 为一级/二级", async () => {
+    const { roots, projectRoot } = makeFixtureRoots()
+    // 一级目录 rc-group 无 .git，其下两个二级 git 项目（2026-12-31 用户要求：首页项目概览支持二级目录）
+    mkdirSync(nodePath.join(projectRoot, "rc-group", "rc-fuse", ".git"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, "rc-group", "rc-actuator", ".git"), { recursive: true })
+    // 二级目录里没有 .git 的普通目录不算项目
+    mkdirSync(nodePath.join(projectRoot, "rc-group", "plain-sub"), { recursive: true })
+    // 隐藏二级目录与 node_modules 跳过
+    mkdirSync(nodePath.join(projectRoot, "rc-group", ".hidden-sub", ".git"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, "rc-group", "node_modules", ".git"), { recursive: true })
+    // 一级目录本身是 git 项目时不再下探其子目录（避免扫到仓库内部目录）
+    mkdirSync(nodePath.join(projectRoot, "top-app", ".git"), { recursive: true })
+    mkdirSync(nodePath.join(projectRoot, "top-app", "inner", ".git"), { recursive: true })
+    const now = Date.now()
+    utimesSync(nodePath.join(projectRoot, "rc-group", "rc-fuse"), now, now + 10_000)
+    const res = await listWorkspaceProjects(roots)
+    const byPath = Object.fromEntries(res.map((p) => [p.path, p]))
+    expect(Object.keys(byPath).sort()).toEqual(["rc-group/rc-actuator", "rc-group/rc-fuse", "top-app"])
+    expect(byPath["rc-group/rc-fuse"].name).toBe("rc-fuse")
+    expect(byPath["rc-group/rc-actuator"].name).toBe("rc-actuator")
+    expect(byPath["rc-group/rc-fuse"].mtime).toBeGreaterThan(0)
+    // 按修改时间倒序：rc-fuse 最新排第一
+    expect(res[0].path).toBe("rc-group/rc-fuse")
+  })
 })
 
 describe("handlers 接线：docs.*", () => {
